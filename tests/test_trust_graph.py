@@ -19,6 +19,7 @@ Coverage matrix:
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import time
 import uuid
@@ -1475,11 +1476,14 @@ class TestPerformance:
             ev = _ev(g, f"ev-{i}")
             fi = _fi(g, f"fi-{i}")
             _edge(g, ev, fi, EdgeType.EVIDENCE_TO_FINDING)
-        t0 = time.process_time()
-        generate_trust_graph_manifest(g)
-        elapsed_ms = (time.process_time() - t0) * 1000
+        # #939: a single process_time() sample also measured garbage collection
+        # of the heap earlier tests in the shard left behind (0.09 s on main's
+        # nightly, 1.4 s after the shards were re-balanced). Collect first, then
+        # take the best of 5 like the other tests here; the target is unchanged.
+        gc.collect()
+        elapsed_ms, samples = _best_of_ms(lambda: generate_trust_graph_manifest(g))
         assert elapsed_ms < 1000, (
-            f"10000-node manifest took {elapsed_ms:.1f}ms CPU time (target <1000ms)"
+            f"10000-node manifest took {elapsed_ms:.1f}ms (target <1000ms); samples {_ms(samples)}"
         )
 
     def test_100_node_manifest_under_50ms(self) -> None:

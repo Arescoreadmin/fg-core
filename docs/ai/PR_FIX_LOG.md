@@ -37,6 +37,10 @@
   - `products` lacks RLS in production only.
   - 54 remaining unprotected tenant tables.
   - Production FK state for envelopes/custody is UNKNOWN.
+- **CI hardening (outside the RLS scope, founder-approved):**
+  - **Symptom:** the full-suite re-partition caused by this PR's new test files moved `tests/test_trust_graph.py::test_10000_nodes_manifest_under_1000ms` into a heavier shard-6 process. Its single `time.process_time()` sample then also measured garbage collection of the inherited heap: 1.39 s and 1.41 s on two CI attempts, against 0.093 s on main's nightly. It passes locally in the same order.
+  - **Fix:** `gc.collect()` before sampling, then the #933 best-of-5 helper (`_best_of_ms`), with the 1000 ms target unchanged.
+  - **Check:** a forced 1.2 s slowdown still fails all 5 samples.
 - **Deployment:** a merge is expected to auto-deploy and apply 0211 at startup (Railway `checkSuites: false`). The old image against 0211 fails closed: writes 500, reads silently empty. Recovery is forward-only. Founder decision.
 - **Not done:** no production access, deployment or migration. Customer-data acceptance remains BLOCKED. Details: `docs/security/FG_FA_RLS_DRIFT_001.md`.
 
