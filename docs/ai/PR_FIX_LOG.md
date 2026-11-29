@@ -32,6 +32,15 @@
   - ORM/SQL column type divergence.
   - `SECURITY DEFINER` ownership.
 - **Not done:** no production access, deployment or migration. Customer-data acceptance remains BLOCKED. Details: `docs/security/FG_RLS_FAIL_CLOSED_001.md`.
+- **Final acceptance follow-up:**
+  - **CI root cause:** the `testing-module` `fg-fast` job (triggered by `tools/testing/policy/**`) did not pass `GITHUB_PR_BASE_SHA`. This predates the PR. The fix adds the env, plus a guard and 6 tests.
+  - **PostgreSQL CI:** both majors are asserted against the server, an unset database URL fails instead of skipping, JUnit is uploaded, and the PG18 step runs `!cancelled()`. Counts: PG16 263, PG18 215.
+  - **Runtime module** (`tests/test_rls_fail_closed_runtime_postgres.py`, 9 tests): full app, real credentials, restricted runtime role, real `init_db`.
+  - **Pre-existing control-plane v2 write defects found** (500 on PostgreSQL on `main` too): `with db.begin()` on an already-begun Session, and the ledger `seq` overflowing `::INTEGER`. Recorded separately.
+  - **Semantic guard:** now models UPDATE and DELETE, with conservative role handling. It found `assessments_activation_migration` (0199): a lead row can be moved into any tenant. 34 open findings are classified, none accepted.
+  - **0210 under a lock:** fails after 5.0 s, nothing partial, not recorded, and the retry is clean (PG16 and PG18).
+  - **Deployment coupling:** the Railway `api` service watches `main` with `checkSuites: false`, so merge is expected to deploy. Founder decision.
+  - **Older image on 0210:** starts, but governance writes fail closed (500). Recovery is forward-only.
 
 ## ci(testing-module): FG-CI-NIGHTLY-REPAIR-001 — restore scheduled security and full-suite runs
 

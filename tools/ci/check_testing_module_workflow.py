@@ -26,6 +26,11 @@ that lets a lane be cancelled, skipped or lost without failing the run:
   ``evidence-provenance.json`` before upload; consumers resolve the producing
   attempt (``tools/ci/testing_module_evidence.py``), download by artifact id
   only (never a name, pattern or ``run_attempt``) and verify before use.
+* PR base metadata (FG-RLS-FAIL-CLOSED-001): in every workflow with a
+  ``pull_request`` trigger, a job that runs a Make target reaching
+  ``pr-base-mainline-check`` must receive
+  ``GITHUB_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}``
+  (workflow, job or step env). Without it the gate fails closed on every PR.
 """
 
 from __future__ import annotations
@@ -232,6 +237,78 @@ def check(repo: Path = REPO) -> list[str]:
         ):
             errors.append(f"{VERDICT_JOB}: must run tools/ci/testing_module_verdict.py")
     errors.extend(_check_evidence_provenance(jobs, total))
+    errors.extend(check_pr_base_propagation(repo))
+    return errors
+
+
+PR_BASE_GATE = "pr-base-mainline-check"
+PR_BASE_ENV = "GITHUB_PR_BASE_SHA"
+PR_BASE_VALUE = "${{ github.event.pull_request.base.sha }}"
+_MAKE_TARGET_RE = re.compile(
+    r"^([A-Za-z0-9_.-]+(?:[ \t]+[A-Za-z0-9_.-]+)*)[ \t]*:(?!=)(.*)$"
+)
+_MAKE_INVOCATION_RE = re.compile(
+    r"\bmake\b((?:[ \t]+-[A-Za-z]+)*)((?:[ \t]+[A-Za-z0-9_.-]+)+)"
+)
+
+
+def _make_prerequisites(makefile: str) -> dict[str, set[str]]:
+    """target -> direct prerequisites (backslash continuations joined)."""
+    graph: dict[str, set[str]] = {}
+    for line in makefile.replace("\\\n", " ").splitlines():
+        if line.startswith(("\t", "#", ".")) or "=" in line.split(":", 1)[0]:
+            continue
+        m = _MAKE_TARGET_RE.match(line)
+        if not m:
+            continue
+        deps = set(m.group(2).split("#", 1)[0].replace("|", " ").split())
+        for target in m.group(1).split():
+            graph.setdefault(target, set()).update(deps)
+    return graph
+
+
+def targets_reaching(makefile: str, gate: str = PR_BASE_GATE) -> set[str]:
+    """Every Make target whose prerequisite closure includes *gate*."""
+    graph = _make_prerequisites(makefile)
+    reach = {gate}
+    changed = True
+    while changed:
+        changed = False
+        for target, deps in graph.items():
+            if target not in reach and deps & reach:
+                reach.add(target)
+                changed = True
+    return reach
+
+
+def check_pr_base_propagation(repo: Path = REPO) -> list[str]:
+    errors: list[str] = []
+    gated = targets_reaching((repo / "Makefile").read_text())
+    for wf in sorted((repo / ".github" / "workflows").glob("*.yml")):
+        data = yaml.safe_load(wf.read_text()) or {}
+        if "pull_request" not in _on(data):
+            continue
+        wf_env = data.get("env") or {}
+        for jid, job in (data.get("jobs") or {}).items():
+            job_env = job.get("env") or {}
+            for step in _steps(job):
+                run = str(step.get("run", ""))
+                hits = {
+                    t
+                    for m in _MAKE_INVOCATION_RE.finditer(run)
+                    for t in m.group(2).split()
+                    if t in gated
+                }
+                if not hits:
+                    continue
+                env = {**wf_env, **job_env, **(step.get("env") or {})}
+                if str(env.get(PR_BASE_ENV, "")).strip() != PR_BASE_VALUE:
+                    name = step.get("name", "?")
+                    errors.append(
+                        f"{wf.name}/{jid}/{name}: runs make {sorted(hits)} (reaches"
+                        f" {PR_BASE_GATE}) on pull_request without"
+                        f" {PR_BASE_ENV}: {PR_BASE_VALUE}"
+                    )
     return errors
 
 

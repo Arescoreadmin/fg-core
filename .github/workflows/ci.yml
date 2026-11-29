@@ -376,12 +376,24 @@ jobs:
           build-venv: "true"
 
       - name: Run migration replay test
-        run: pytest -q -s tests/test_migrations_postgres_replay.py tests/test_rls_fail_closed_postgres.py
+        env:
+          FG_EXPECT_PG_MAJOR: "16"
+        run: >-
+          pytest -q -s tests/test_migrations_postgres_replay.py
+          tests/test_rls_fail_closed_postgres.py
+          tests/test_rls_fail_closed_runtime_postgres.py
+          --junitxml artifacts/ci/junit/migrations-replay-pg16.xml
 
       - name: Fail-closed RLS proof on PostgreSQL 18
+        # Runs even if the PostgreSQL 16 step failed; either failure fails the job.
+        if: ${{ !cancelled() }}
         env:
           FG_DB_URL: postgresql+psycopg://fg_user:fg_password@127.0.0.1:5433/frostgate
-        run: pytest -q tests/test_rls_fail_closed_postgres.py
+          FG_EXPECT_PG_MAJOR: "18"
+        run: >-
+          pytest -q tests/test_rls_fail_closed_postgres.py
+          tests/test_rls_fail_closed_runtime_postgres.py
+          --junitxml artifacts/ci/junit/rls-fail-closed-pg18.xml
 
       - name: Upload migration replay artifacts
         if: always()

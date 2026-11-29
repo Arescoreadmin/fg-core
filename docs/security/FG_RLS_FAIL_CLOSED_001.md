@@ -213,3 +213,122 @@ Rollback is forward-only:
 | Runtime role check at startup, dev parity (CI's app user is a superuser owner) | Unchanged | FG-RUNTIME-DB-ROLE-001 |
 
 Disproven hypothesis: production bypasses RLS through ownership or superuser rights. The runtime role is restricted and does not own the tables.
+
+## 11. Final acceptance review (PR #938 follow-up)
+
+### CI root cause and repair
+
+The `testing-module` workflow runs on `pull_request` only when `tools/testing/policy/**` changes. This PR registers `INV-RLS-002` there, which triggered it. Its `fg-fast` job runs `make fg-fast`, which reaches `pr-base-mainline-check`. That check fails closed in PR CI when `GITHUB_PR_BASE_SHA` is unset, and the job never set it: only `ci.yml` and `fg-required.yml` did. No pull request had run this job since 2026-07, so the defect predates #938.
+
+The repair adds `GITHUB_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}` to the job's `env`, the same canonical pattern `ci.yml` uses. On schedule and manual runs the value is empty, and the gate skips there as designed. No gate, timeout, concurrency, collection, provenance, retention or verdict rule changed.
+
+`tools/ci/check_testing_module_workflow.py` now fails when a workflow with a `pull_request` trigger runs a Make target that reaches `pr-base-mainline-check` without that exact value. The targets are derived from the Makefile dependency graph. It flags the pre-repair workflow, and 6 new tests cover it.
+
+**High-risk path detector.** It classifies `migrations/` and `.github/workflows/` as high-risk, so the full suite runs for this PR. It does not classify `tools/testing/policy/`, `api/db.py` or `tools/ci/check_core_rls.py`. Its diff falls back to "not high-risk" when `git diff` fails (`|| true`). These are observations; no change was made.
+
+### PostgreSQL CI
+
+Both majors run in the required Migrations Replay job (`CI Required`).
+
+| Step | Server | Tests |
+|---|---|---|
+| PG16 (`127.0.0.1:5432`) | 16 | replay + fail-closed + runtime: 48 + 206 + 9 = 263 |
+| PG18 service (`5433`) | 18 | 206 + 9 = 215 |
+
+- **Version check.** Each step sets `FG_EXPECT_PG_MAJOR`. The tests read `server_version_num` and assert the major, so the image tag is not trusted. With that variable set, a missing PostgreSQL URL fails instead of skipping.
+- **Artifacts.** JUnit is written to `artifacts/ci/junit/`, which the existing `if: always()` upload step collects.
+- **Failure handling.** The PG18 step runs `if: !cancelled()`, so it still runs after a PG16 failure, and either failure fails the job.
+- **Isolation and credentials.** Roles are created per test and dropped afterwards. Service containers are discarded with the runner. Only the CI test password is used.
+
+### Application path
+
+`bind_tenant_session` and `tenant_session` reuse `_TENANT_CONTEXT_SQL`, the canonical transaction-local `set_config(..., true)`.
+
+| Property | Proven by |
+|---|---|
+| The Session cannot be re-bound to another tenant | `RuntimeError` |
+| Re-bind after commit and after rollback | tests |
+| A savepoint rollback keeps the binding | test |
+| Two bound sessions running concurrently stay isolated | test |
+| A failed re-bind raises, and no unbound query runs | test; the pooled connection is clean afterwards |
+| The listener is scoped to its Session instance | — |
+| Closing the Session leaves no tenant on the pooled connection | — |
+
+Runtime consumers of the 13 tables (whole repository, excluding tests):
+- `api/control_plane_v2.py`, through `auth_ctx_db_session` (transaction-local binding);
+- the three governance routers (now `tenant_session`);
+- `services/remediation_authority`, which binds with `set_tenant_context` and makes one read whose value is unused;
+- the services and engines they call.
+
+No agent, job, worker or administrative path touches these tables.
+
+`tests/test_rls_fail_closed_runtime_postgres.py` covers runtime flows. It uses the full app, real canonical credentials and the production identity split (restricted `FG_DB_URL`, owner `FG_DB_MIGRATION_URL`, real `init_db`).
+- **Governance.** Ingest commits and re-reads; the adaptive-intelligence track and optimization recalculate work; isolation holds; rows persist. This includes the first request on a fresh pool.
+- **Control plane.** Commands, receipts (a tenant cannot receipt another tenant's command, and receipts inherit the command's tenant), heartbeats, and the ledger with chain verification are all exercised at the service layer under the route binding.
+
+The mutation that restores the unbound router fails 5 tests.
+
+**Pre-existing defects, not caused by 0210 (they reproduce on unchanged `main` with 0209).** The control-plane v2 write routes return 500 on PostgreSQL:
+1. `with db.begin():` on a Session the tenant binding already began (`InvalidRequestError`).
+2. `services.cp_ledger._next_seq()` returns about 1.8e15, bound as `::INTEGER` by the ORM `Integer` column. Every ledger append fails with `integer out of range`, even as superuser.
+
+Reads are unaffected and tenant-scoped. These defects block control-plane writes in production today, independent of #938. When they are fixed, the routes must use `bind_tenant_session` if they commit and then continue. They are recorded as a separate repair.
+
+### Policy review and the semantic guard
+
+All 13 tables have the permissive policy and the restrictive guard, with identical `USING` and `WITH CHECK`, no empty-context or missing-context wildcard, receipts scoped through the parent command, and no other permissive policy.
+
+The guard now models:
+- **Commands:** `SELECT`; `INSERT` (`WITH CHECK`); `UPDATE` (the existing row's `USING` and the new row's `WITH CHECK`); `DELETE`.
+- **Roles, conservatively:** every permissive policy counts regardless of its `TO` list, and only `PUBLIC` restrictive policies count. Neither the fresh schema nor production has any role-targeted policy.
+
+Limitations:
+- It evaluates one synthetic row with non-tenant columns set to NULL.
+- Visibility that depends on other attributes (`scope_type`, status) is tested only for that case.
+- Subquery policies are evaluated as superuser against whatever rows exist.
+- It is not an exhaustive proof of every combination of policies and data.
+
+The UPDATE and DELETE modelling found one more issue. In `assessments_activation_migration` (0199, in production), `WITH CHECK (NOT starts_with(tenant_id, 'lead:'))` lets an UPDATE of a `lead:` row move it into any non-lead tenant; only the application constrains the destination.
+
+The classified list (34 entries) covers:
+- the 8 null-tenant tables for read, update and delete, and for write where `WITH CHECK` also accepts NULL;
+- the `assessments` finding.
+
+**Each entry is an open defect owned by a follow-on item (FG-RLS-INDIRECT-AND-NULL-TENANT-001, FG-ASSESSMENT-ACTIVATION-RLS-001), not an accepted risk.**
+
+Reconciliation with the Phase B report:
+- The 5 known null-tenant tables are confirmed. Of the 6 it reported, `control_plane_event_ledger` is repaired by 0210.
+- 3 more are confirmed against the production policy text.
+
+### Migration deployment safety (disposable PG16 and PG18)
+
+`api.db_migrations.apply_migrations` applies all pending migrations, and their `schema_migrations` rows, in one transaction. `SET LOCAL lock_timeout = '5s'` therefore covers the rest of that transaction, and the 0210 row commits only with its policies.
+
+A test with a conflicting `ACCESS SHARE` lock on `fa_governance_optimization_snapshots` (near the end of 0210) showed, on both versions:
+1. The migration fails after **5.02–5.03 s** with "lock timeout".
+2. All 13 tables keep their old policies, including those already changed earlier in the same transaction.
+3. 0210 is **not** recorded.
+4. A retry after releasing the lock applies exactly `['0210']`.
+5. `lock_timeout` does not leak into the session.
+
+### Merge and deployment coupling (read-only inspection)
+
+- **Railway API service.** `.railway/railway.ts` defines `api` with source `github("Arescoreadmin/fg-core", { checkSuites: false })`. There is no branch filter (default branch `main`), and `checkSuites: false` means it does not wait for CI. `docs/INFRASTRUCTURE_SETUP.md` states that Railway and Vercel both watch `main`.
+- **Container start.** The image starts uvicorn, and startup runs `init_db`, which applies pending migrations through `FG_DB_MIGRATION_URL`. There is one replica, and the IaC sets no API health check.
+- **Images.** `release-images.yml` publishes images to GHCR on every push to `main`.
+- **Conclusion.** **Merging #938 is expected to build and deploy the API to production automatically, apply 0210 at startup, and replace the serving deployment.** Automatic deployment cannot be ruled out from the repository. The live Railway settings (source branch, auto-deploy, wait-for-CI, health check and failed-deploy behaviour) need operator verification. **This is a founder decision required before merge.**
+
+### Older application revision against a 0210 database (disposable PG18, restricted runtime role)
+
+The `main` (`987eb5762`) code was started against a database migrated through 0210:
+- **Startup:** succeeds. `init_db` runs; the migration check passes (0210 is extra); authentication works.
+- **Reads:** 200, tenant-scoped.
+- **Governance writes:** **500**, because RLS denies the unbound inserts. Nothing is persisted and no data is exposed. Governance features are unavailable.
+- **Control-plane writes:** 500, the pre-existing defects above.
+- **Ledger:** no events written.
+- **Readiness:** this harness returns 503 `startup_validation_failed` for every revision, including `main` on 0209. That comes from configuration (missing secrets) and a pre-existing auth-store probe failure for the test role, so readiness could not be established here.
+
+**Rolling back to the older image is therefore fail-closed but not operationally acceptable:** governance writes stop working. Recovery is forward-only:
+- keep 0210;
+- if the new release misbehaves, contain the service (stop traffic to governance writes or the API) rather than redeploy the old image for long;
+- fix forward with a reviewed change.

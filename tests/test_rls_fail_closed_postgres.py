@@ -85,29 +85,68 @@ ROWS_PER_TENANT = 2
 # Values that must never match a tenant row as context.
 BAD_CONTEXTS = [" ", "   ", "\t", "\n", "%", "*", "' OR '1'='1", "NULL", "true"]
 
-# Catalog guard: (table, finding) pairs that are known, classified and owned
-# by a follow-on item. Anything else that grants access without a matching
-# tenant context fails the guard. Keep this list visible and shrinking.
+# Catalog guard: (table, finding) pairs that are known and owned by a
+# follow-on item. These are OPEN findings awaiting repair, NOT accepted risk:
+# listing one here only stops this PR's guard from failing on a defect it does
+# not repair. Anything else that grants access without a matching tenant
+# context fails the guard. Keep this list visible and shrinking.
 _NULL_TENANT_FOLLOW_ON = "FG-RLS-INDIRECT-AND-NULL-TENANT-001"
+_ACTIVATION_FOLLOW_ON = "FG-ASSESSMENT-ACTIVATION-RLS-001"
+
+
+def _null_tenant(table: str, *labels: str) -> dict[tuple[str, str], str]:
+    return {(table, f"null_tenant_{lbl}"): _NULL_TENANT_FOLLOW_ON for lbl in labels}
+
+
 CLASSIFIED_EXCEPTIONS: dict[tuple[str, str], str] = {
-    # Tenant-less rows are visible to every tenant ("tenant_id IS NULL OR ...");
-    # the write side (WITH CHECK) of these four is strict.
-    ("deployment_environments", "null_tenant_read"): _NULL_TENANT_FOLLOW_ON,
-    ("deployment_events", "null_tenant_read"): _NULL_TENANT_FOLLOW_ON,
-    ("deployment_health_records", "null_tenant_read"): _NULL_TENANT_FOLLOW_ON,
-    ("deployment_records", "null_tenant_read"): _NULL_TENANT_FOLLOW_ON,
+    # "tenant_id IS NULL OR ..." in USING: tenant-less rows are visible to, and
+    # can be updated or deleted by, every tenant. WITH CHECK is strict here.
+    **_null_tenant("deployment_environments", "read", "update", "delete"),
+    **_null_tenant("deployment_events", "read", "update", "delete"),
+    **_null_tenant("deployment_health_records", "read", "update", "delete"),
+    **_null_tenant("deployment_records", "read", "update", "delete"),
     # Same, and WITH CHECK also accepts a tenant-less row from any tenant.
-    ("tenant_identity_binding_events", "null_tenant_read"): _NULL_TENANT_FOLLOW_ON,
-    ("tenant_identity_binding_events", "null_tenant_write"): _NULL_TENANT_FOLLOW_ON,
+    **_null_tenant(
+        "tenant_identity_binding_events",
+        "read",
+        "write",
+        "update",
+        "update_new_row",
+        "delete",
+    ),
     # Found by this guard (the production probe's regex only matched a column
     # literally named tenant_id): the same pattern on provisioned_tenant_id /
     # authority_tenant_id, read and write. All three exist in production.
-    ("assessment_activations", "null_tenant_read"): _NULL_TENANT_FOLLOW_ON,
-    ("assessment_activations", "null_tenant_write"): _NULL_TENANT_FOLLOW_ON,
-    ("internal_platform_authority_events", "null_tenant_read"): _NULL_TENANT_FOLLOW_ON,
-    ("internal_platform_authority_events", "null_tenant_write"): _NULL_TENANT_FOLLOW_ON,
-    ("platform_service_principal_events", "null_tenant_read"): _NULL_TENANT_FOLLOW_ON,
-    ("platform_service_principal_events", "null_tenant_write"): _NULL_TENANT_FOLLOW_ON,
+    **_null_tenant(
+        "assessment_activations",
+        "read",
+        "write",
+        "update",
+        "update_new_row",
+        "delete",
+    ),
+    **_null_tenant(
+        "internal_platform_authority_events",
+        "read",
+        "write",
+        "update",
+        "update_new_row",
+        "delete",
+    ),
+    **_null_tenant(
+        "platform_service_principal_events",
+        "read",
+        "write",
+        "update",
+        "update_new_row",
+        "delete",
+    ),
+    # 0199 assessments_activation_migration (PERMISSIVE FOR UPDATE, in
+    # production): WITH CHECK accepts any non-"lead:" tenant, so an UPDATE of a
+    # lead row may move it into an arbitrary tenant; only the application
+    # constrains the destination. Found by this guard's UPDATE modelling.
+    ("assessments", "fail_open_update_new_row"): _ACTIVATION_FOLLOW_ON,
+    ("assessments", "cross_tenant_update_new_row"): _ACTIVATION_FOLLOW_ON,
 }
 
 
@@ -121,20 +160,40 @@ def _url(engine: Engine) -> str:
 
 
 def _db_url() -> str:
+    """The test DSN. A CI step that declares FG_EXPECT_PG_MAJOR must not skip:
+    a missing or non-PostgreSQL URL fails there instead of passing silently."""
     url = os.getenv("FG_DB_URL", "")
     if not url.startswith("postgresql"):
+        if os.getenv("FG_EXPECT_PG_MAJOR"):
+            pytest.fail("FG_EXPECT_PG_MAJOR is set but FG_DB_URL is not PostgreSQL")
         pytest.skip("FG_DB_URL (PostgreSQL) not configured")
     return url
+
+
+def assert_expected_pg_major(engine: Engine) -> int:
+    """The server's real major version (not the image tag) matches the step."""
+    with engine.connect() as conn:
+        num = int(conn.execute(text("SHOW server_version_num")).scalar())
+    major = num // 10000
+    expected = os.getenv("FG_EXPECT_PG_MAJOR")
+    if expected:
+        assert major == int(expected), f"server major {major} != expected {expected}"
+    return major
 
 
 @pytest.fixture(scope="module")
 def su_engine() -> Iterator[Engine]:
     """Path A: ORM create_all, then migrations (CI replay and init_db order)."""
     engine = create_engine(_db_url(), future=True)
+    print(f"PostgreSQL major version: {assert_expected_pg_major(engine)}")
     Base.metadata.create_all(engine)
     apply_migrations(engine)
     yield engine
     engine.dispose()
+
+
+def test_server_is_the_expected_postgresql_major(su_engine: Engine) -> None:
+    assert assert_expected_pg_major(su_engine) in (16, 18)
 
 
 @dataclass
@@ -773,21 +832,38 @@ _GUARD_TENANT = "syn-guard-row-tenant"
 _GUARD_UUID = "00000000-0000-4000-8000-00000000000a"
 
 
-def _effective(policies: list[dict[str, Any]], cmd: str) -> str | None:
-    """PostgreSQL's combination for *cmd*: OR(permissive) AND AND(restrictive)."""
+def _effective(
+    policies: list[dict[str, Any]], cmd: str, *, check: bool = False
+) -> str | None:
+    """PostgreSQL's combination for *cmd*: OR(permissive) AND AND(restrictive).
+
+    *check* selects the new-row expression (WITH CHECK, falling back to USING
+    when a policy has none, as PostgreSQL does); otherwise the existing-row
+    expression (USING). Conservative on roles: every permissive policy counts
+    whatever its TO list (over-approximates grants), and only PUBLIC
+    restrictive policies count (under-approximates denials).
+    """
     applicable = [p for p in policies if p["cmd"] in (cmd, "*")]
 
     def expr(p: dict[str, Any]) -> str:
-        e = p["chk"] if cmd == "a" else p["qual"]
-        if cmd == "a" and e is None:
-            e = p["qual"]
+        e = (p["chk"] or p["qual"]) if check else p["qual"]
         return f"coalesce(({e}), false)" if e else "true"
 
     perm = [expr(p) for p in applicable if p["polpermissive"]]
     if not perm:
         return None  # default deny
-    restr = [expr(p) for p in applicable if not p["polpermissive"]]
+    restr = [expr(p) for p in applicable if not p["polpermissive"] and p["to_public"]]
     return " AND ".join([f"({' OR '.join(perm)})", *restr])
+
+
+# (label, command, new-row check?) — every row-level command PostgreSQL checks.
+_GUARD_CHECKS = (
+    ("read", "r", False),
+    ("write", "a", True),
+    ("update", "w", False),
+    ("update_new_row", "w", True),
+    ("delete", "d", False),
+)
 
 
 def _grants(conn, sql, row: dict[str, Any]) -> bool:
@@ -832,15 +908,14 @@ def _guard_findings(su: Engine) -> set[tuple[str, str]]:
     eng = create_engine(_url(su), future=True, poolclass=NullPool)
     try:
         for table, tenant_cols in tables:
-            # Only PUBLIC policies: what a role with no memberships (fg_app) gets.
-            pols = [p for p in _policies(su, table) if p["to_public"]]
+            pols = _policies(su, table)
             own = {
                 c: _GUARD_UUID if t == "uuid" else _GUARD_TENANT
                 for c, t in tenant_cols.items()
             }
             rows = {"own": own, "null": dict.fromkeys(tenant_cols)}
             checks = [
-                (lbl, _effective(pols, k)) for k, lbl in (("r", "read"), ("a", "write"))
+                (lbl, _effective(pols, k, check=c)) for lbl, k, c in _GUARD_CHECKS
             ]
             # A new backend per table, so the first context is really "never set".
             with eng.connect() as conn:
@@ -987,3 +1062,79 @@ def test_incremental_path_enforces_fail_closed_at_runtime(
         for e in h.extra_engines:
             e.dispose()
         _drop_role(path_b_engine, role)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Deployment safety: 0210 under a conflicting lock (bounded, atomic, retryable)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def db_at_0209(su_engine: Engine) -> Iterator[Engine]:
+    """A separate database migrated exactly to 0209, the production revision."""
+    name = f"fg_rls_lock_{uuid.uuid4().hex[:8]}"
+    admin = create_engine(_url(su_engine), future=True, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f"CREATE DATABASE {name}"))
+    engine = create_engine(make_url(_url(su_engine)).set(database=name), future=True)
+    try:
+        Base.metadata.create_all(engine)
+        with engine.begin() as conn:
+            _ensure_schema_migrations(conn)
+            for m in _load_migrations():
+                if m.version >= REPAIR_VERSION:
+                    break
+                _apply_sql(conn, m.path.read_text(encoding="utf-8"))
+                conn.execute(
+                    text("INSERT INTO schema_migrations (version) VALUES (:v)"),
+                    {"v": m.version},
+                )
+        yield engine
+    finally:
+        engine.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+        admin.dispose()
+
+
+def _applied(engine: Engine) -> set[str]:
+    with engine.connect() as conn:
+        return {
+            r[0] for r in conn.execute(text("SELECT version FROM schema_migrations"))
+        }
+
+
+def test_0210_under_lock_fails_bounded_atomic_and_retries_cleanly(
+    db_at_0209: Engine,
+) -> None:
+    import time
+
+    before = {t: _policies(db_at_0209, t) for t in TABLES}
+    assert REPAIR_VERSION not in _applied(db_at_0209)
+    # A busy table near the end of the migration, so earlier tables have
+    # already been changed inside the transaction when the lock wait expires.
+    locked = "fa_governance_optimization_snapshots"
+    holder = db_at_0209.connect()
+    tx = holder.begin()
+    holder.execute(text(f"LOCK TABLE {locked} IN ACCESS SHARE MODE"))
+    try:
+        start = time.monotonic()
+        with pytest.raises(DBAPIError) as exc:
+            apply_migrations(db_at_0209)
+        elapsed = time.monotonic() - start
+        assert "lock timeout" in str(exc.value).lower(), str(exc.value)
+        assert elapsed < 30, elapsed  # bounded by lock_timeout, not queued forever
+        print(f"0210 lock wait failed after {elapsed:.2f}s (lock_timeout 5s)")
+    finally:
+        tx.rollback()
+        holder.close()
+    # Nothing partial: every table keeps its old policy and 0210 is unrecorded.
+    assert {t: _policies(db_at_0209, t) for t in TABLES} == before
+    assert REPAIR_VERSION not in _applied(db_at_0209)
+    # Lock released: the retry applies the whole repair.
+    assert apply_migrations(db_at_0209) == [REPAIR_VERSION]
+    for table in TABLES:
+        names = [p["polname"] for p in _policies(db_at_0209, table)]
+        assert f"{table}_tenant_fail_closed" in names, (table, names)
+    with db_at_0209.connect() as conn:  # SET LOCAL did not leak into the session
+        assert conn.execute(text("SHOW lock_timeout")).scalar() == "0"
