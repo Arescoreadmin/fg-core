@@ -547,7 +547,7 @@ def test_fa_drift_empty_context_wildcard_is_caught(tmp_path):
         "    WITH CHECK (tenant_id = current_setting('app.tenant_id', true));\n"
     )
     failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
-    assert _codes(failures) == {"EMPTY_CONTEXT_WILDCARD"}
+    assert _codes(failures) == {"EMPTY_CONTEXT_WILDCARD", "FA_DRIFT_EXPRESSION"}
 
 
 @pytest.mark.parametrize(
@@ -611,3 +611,20 @@ def test_fa_tables_created_before_the_repair_stay_classified_by_the_census():
     first = check_core_rls.first_created_in(check_core_rls.MIGRATIONS_DIR)
     assert check_core_rls._is_excluded("fa_engagements", first)
     assert not check_core_rls._is_excluded("fa_new_thing", {"fa_new_thing": "0212"})
+
+
+def test_fa_drift_removed_tenant_comparison_is_caught(tmp_path):
+    d = _history(tmp_path)
+    p = d / _FA_DRIFT
+    sql = p.read_text(encoding="utf-8")
+    start = sql.index("-- fa_remediation_outcome (created by")
+    end = sql.index("\n-- fa_", start + 1)
+    block = sql[start:end].replace(
+        "\n        AND tenant_id = current_setting('app.tenant_id', true)", ""
+    )
+    p.write_text(sql[:start] + block + sql[end:])
+    failures = check_core_rls.fail_open_policy_failures(d)
+    assert failures == [
+        "FA_DRIFT_EXPRESSION       fa_remediation_outcome.fa_remediation_outcome_tenant_isolation",
+        "FA_DRIFT_EXPRESSION       fa_remediation_outcome.fa_remediation_outcome_tenant_fail_closed",
+    ]

@@ -274,6 +274,11 @@ _CREATE_TABLE_NAME_RE = re.compile(
     r"CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(?:public\.)?(\w+)\s*\(",
     re.IGNORECASE,
 )
+_FA_GUARD_RE = re.compile(
+    r"NULLIF\(\s*btrim\(\s*" + _CTX + r"\s*\)\s*,\s*''\s*\)\s+IS\s+NOT\s+NULL",
+    re.IGNORECASE,
+)
+_FA_TENANT_RE = re.compile(r"\btenant_id\s*=\s*" + _CTX, re.IGNORECASE)
 _RLS_FORCE_RE = re.compile(
     r"ALTER TABLE\s+(?:IF EXISTS\s+)?(\w+)\s+(NO\s+)?FORCE ROW LEVEL SECURITY",
     re.IGNORECASE,
@@ -374,6 +379,15 @@ def fail_open_policy_failures(migrations_dir: Path) -> list[str]:
                 failures.append(f"FAIL_CLOSED_NOT_{kind:<11}{table}.{name}")
             if not re.search(r"\bWITH\s+CHECK\b", body, re.IGNORECASE):
                 failures.append(f"FAIL_CLOSED_NO_WITH_CHECK  {table}.{name}")
+            if table in FA_DRIFT_REPAIRED_TABLES:
+                # USING and WITH CHECK each keep the non-blank guard and the
+                # tenant comparison (the shared 0210/0211 rule).
+                for clause in re.split(r"\bWITH\s+CHECK\b", body, flags=re.I):
+                    if not (
+                        _FA_GUARD_RE.search(clause) and _FA_TENANT_RE.search(clause)
+                    ):
+                        failures.append(f"FA_DRIFT_EXPRESSION       {table}.{name}")
+                        break
     return failures
 
 
