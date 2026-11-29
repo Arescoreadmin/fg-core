@@ -4,9 +4,7 @@ Status: implemented on branch `fix/fg-fa-rls-drift-001` (REPAIR work class). Not
 
 Invariant: `INV-RLS-002` (extended). Migration: `0211_fa_rls_drift_tenant_isolation.sql`. Base: `main` `11a17d234` (after #938, migration 0210).
 
-**Scope: 37 tables.**
-- **31 confirmed production omissions** (§3).
-- **6 preventive drift repairs**, added by founder scope amendment (§3a). These six are protected in production; they are **not** production omissions.
+**Scope: the 31 confirmed production omissions** (§3). Six further construction-order tables were evaluated under the founder scope amendment and **deferred** with evidence (§3a).
 
 ## 1. Authorization and evidence
 
@@ -67,20 +65,27 @@ ORM/migration schema divergence, recorded and not repaired here (FG-SCHEMA-AUTHO
 
 Production's actual foreign-key state for the envelope and custody tables is **UNKNOWN**. It depends on whether the 0201 deploy's `create_all` ran first, which a read-only schema check would answer.
 
-## 3a. Preventive repairs (founder scope amendment)
+## 3a. Six construction-order tables — evaluated, DEFERRED (founder scope amendment)
 
-The six tables are:
+The founder authorized adding six more `fa_*` tables with the same construction-order dependency, if they met the stated conditions:
 - `fa_connector_schedules`, `fa_drift_alerts` and `fa_drift_baselines` (ORM `api/db_models_drift.py`);
 - `fa_evidence_lifecycle_events`, `fa_legal_holds` and `fa_evidence_provenance` (ORM `api/db_models_field_assessment.py`).
 
+They fail one condition, so they are **deferred** with this evidence.
+
 | Check | Evidence |
 |---|---|
-| Same defect | No `CREATE TABLE` migration; only the ORM creates them. Their protection comes from the 0094/0095/0111 loops (and, for provenance, a `to_regclass`-guarded block in 0105), so it exists only if `create_all` ran before those migrations. In the migrate-first test history they first appear at startup, after every loop, and have no RLS. |
-| Production protection | The Phase B probe shows all six enabled + forced with the single 0111 policy `<table>_tenant_isolation`, not fail-open and active for `fg_app`. |
-| Tenant semantics | Direct, NOT NULL `tenant_id` (VARCHAR(255) on both paths), no foreign keys. Same rule as the 31. |
-| Consumers | Request paths only, all already under forced RLS in production: `api/field_assessment.py` (drift scheduling/alerts, evidence lifecycle, legal holds, provenance, verification bundle), the trust-monitoring engine and report-authority quality inputs. No background worker opens its own session. |
-| Behaviour change in production | None for real rows. The old and new rule differ only for a whitespace-only context, which no binding produces. The new restrictive guard repeats the rule. |
-| Architectural change | None: no application change, no privileged function, no FORCE change (already forced). |
+| Same defect | Yes. No `CREATE TABLE` migration; only the ORM creates them. Their protection comes from the 0094/0095/0111 loops (and, for provenance, a `to_regclass`-guarded block in 0105), so it exists only if `create_all` ran before those migrations. |
+| Production protection | Protected. The Phase B probe shows all six enabled + forced with the single 0111 policy `<table>_tenant_isolation`, not fail-open and active for `fg_app`. **They are not production omissions.** |
+| Tenant semantics | Direct, NOT NULL `tenant_id`, no foreign keys. Same rule as the 31. |
+| Consumers | Request paths only, already under forced RLS in production: `api/field_assessment.py` (drift scheduling, legal holds, lifecycle, provenance, verification bundle), trust monitoring and report-authority inputs. Proven at runtime under the existing policy (`tests/test_fa_rls_drift_runtime_postgres.py`: connector schedules, legal hold and lifecycle events). |
+| **Bounded scope** | **Fails.** On the path the repair is meant to prevent (migrations run before the application, e.g. `python -m api.db_migrations`, the CI "DB Postgres Verify" job and the compose `frostgate-migrate` service), these tables **do not exist when 0211 runs**. An unguarded statement breaks that runner: PR CI failed with `relation "fa_connector_schedules" does not exist`. A `to_regclass`-guarded statement would skip them, and the application's later `create_all` would create them without RLS with 0211 already recorded. That is the same flaw as 0105, so the repair would not prevent anything. Real prevention needs a schema-authority change, which is outside this PR. |
+
+**Proposed repair: FG-FA-RLS-CONSTRUCTION-ORDER-001.** Make RLS independent of table creation order for ORM-only `fa_*` tables, by one of:
+- (a) `CREATE TABLE IF NOT EXISTS` migrations matching the ORM (with FG-SCHEMA-AUTHORITY-001), followed by explicit RLS; or
+- (b) an RLS assertion step in `init_db` after `create_all`, which fails startup on an unprotected registered table.
+
+Then add the six to the registry and the census. The census here keeps them as a classified Path B gap, so the ratchet stays truthful. `tests/test_fa_rls_drift_postgres.py::test_migrations_only_runner_on_an_empty_database` proves the migrations-only path and that the six do not exist there.
 
 ## 4. Runtime consumer classification
 
@@ -94,13 +99,13 @@ The six tables are:
 | field assessment: customer receipts, scan import, evidence capture, custody | `auth_ctx_db_session` (transaction-local, once). Background scan tasks re-bind after every commit and rollback. Capture runs inside the bound import transaction. | PASS (receipts over HTTP; capture at the service layer under the route binding) | — |
 | field assessment: scan-authorization create, list, effective-status routes | `auth_ctx_db_session` | **Pre-existing defect, not RLS:** 500 on PostgreSQL on `main` and here, from `:param::uuid` in raw `text()` (never bound) and a VARCHAR = UUID comparison | Recorded: FG-FA-SCAN-AUTH-PG-BIND-001 |
 | digital twin builder | no API caller | NOT APPLICABLE (offline tooling) | — |
-| background workers / jobs / agent | none touch the 37 tables | NOT APPLICABLE | — |
+| background workers / jobs / agent | none touch the 31 tables | NOT APPLICABLE | — |
 
 `auth_ctx_db_session` was deliberately **not** changed globally. MSP routes switch tenant context inside one session, and re-binding after a commit could then return the MSP's own rows where a managed tenant's are expected. Post-commit work on other `fa_*` tables in `field_assessment.py` remains the existing "post-commit tenant-context" item.
 
 ## 5. Repair
 
-**Migration 0211.** For each of the 37 tables, in alphabetical order under `SET LOCAL lock_timeout = '5s'`:
+**Migration 0211.** For each of the 31 tables, in alphabetical order under `SET LOCAL lock_timeout = '5s'`:
 - `ENABLE` + `FORCE ROW LEVEL SECURITY`. FORCE matches the sibling `fa_*` tables and the fresh path. The runtime role is not the owner either way.
 - `<table>_tenant_isolation`: PERMISSIVE FOR ALL TO PUBLIC, replacing the fresh path's 0111 policy under the same name.
 - `<table>_tenant_fail_closed`: RESTRICTIVE.
@@ -132,10 +137,10 @@ There is no NULL-tenant, empty-context or administrative wildcard. Nothing else 
 
 | Suite | PG 16.13 | PG 18.4 |
 |---|---|---|
-| `tests/test_fa_rls_drift_postgres.py` (new, 37 tables × 2 paths) | 773 passed | 773 passed |
+| `tests/test_fa_rls_drift_postgres.py` (new, 31 tables × 2 paths + migrations-only runner) | 654 passed | 654 passed |
 | `tests/test_fa_rls_drift_runtime_postgres.py` (new) | 16 passed | 16 passed |
-| CI-equivalent Migrations Replay set (replay + #938 modules + new) | 1052 passed, 0 skipped (#938: 263) | 1004 passed, 0 skipped (#938: 215; no replay module, as in CI) |
-| `tests/tools/test_core_rls.py` | 56 passed (36 before) | — |
+| CI-equivalent Migrations Replay set (replay + #938 modules + new) | 933 passed, 0 skipped (#938: 263) | 885 passed, 0 skipped (#938: 215; no replay module, as in CI) |
+| `tests/tools/test_core_rls.py` | 55 passed (36 before) | — |
 | SQLite suites of the eight routers' consumers (33 files) | 4155 passed, 0 failed | — |
 
 **What the new PostgreSQL module proves, per table on both paths (A–T):**
@@ -161,7 +166,7 @@ There is no NULL-tenant, empty-context or administrative wildcard. Nothing else 
 - **`tenant_session` behaviour:** a blank or changed tenant does no work, and work stays bound across rollback-retry and savepoints.
 - **Field-assessment tables:** customer receipts over HTTP, and scan evidence capture (authorization, envelopes, custody, reference checks) under the route binding, invisible to another tenant.
 
-**Mutations (17 executed, all detected against the final 37-table 0211; every file restored and the code tree verified against HEAD):**
+**Mutations (15 executed, all detected; run against the 31-table 0211, and again against the interim 37-table version; every file restored and the code tree verified against HEAD):**
 
 | # | Mutation | Static guard | PostgreSQL / runtime proof |
 |---|---|---|---|
@@ -180,11 +185,9 @@ There is no NULL-tenant, empty-context or administrative wildcard. Nothing else 
 | 12 | Path B pre-creates ORM tables | n/a | 4 failed |
 | 13 | Drop the engagement check (authorizations) | FAIL | 4 failed |
 | 14 | Null-tenant visibility on `fa_evidence` | FAIL | 4 failed; #938 semantic guard 1 failed |
-| 16 | Omit preventive `fa_legal_holds` from 0211 | FAIL | 18 failed |
-| 17 | Empty-context wildcard on preventive `fa_drift_alerts` | FAIL | 10 failed |
 
 **Locking and atomicity (PG16 and PG18).**
-- **Lock conflict:** the database was built at 0210 with data, and a conflicting lock was held on `fa_verifications`. 0211 fails after 5.06–5.07 s with "lock timeout". No table changes, 0211 is not recorded, and the retry applies `['0211']` in 0.08 s (37 tables).
+- **Lock conflict:** the database was built at 0210 with data, and a conflicting lock was held on `fa_verifications`. 0211 fails after 5.06–5.07 s with "lock timeout". No table changes, 0211 is not recorded, and the retry applies `['0211']` in 0.07–0.08 s.
 - **Data preserved:** row digests, indexes and constraints are identical before and after, and `lock_timeout` does not leak.
 - **Single transaction:** the runner applies all pending migrations in one transaction. A database still at 0209 gets 0210 + 0211 together, and the #938 lock test covers that combined run.
 
@@ -206,14 +209,14 @@ Rollback therefore fails closed but makes the features silently look empty. Reco
 | 2 | Migration timing | `api.main` lifespan → `init_db()` before the server accepts requests: `create_all` (migration identity), then every pending migration **in one transaction**, then grants to `fg_app`. A database at 0209 gets 0210 + 0211 together; at 0210, 0211 alone. |
 | 3 | Old/new overlap | 1 replica. The new container commits 0211 during its own startup while the old container still serves until Railway switches traffic and stops it. The `api` service declares **no Railway healthcheck** in the repository config (the image has a Docker `HEALTHCHECK` on `/health`). The switch timing, overlap and draining are Railway service settings not visible in the repository, so the overlap length is **UNKNOWN**. |
 | 4 | Readiness | `/health` is liveness only. `/health/ready` returned 503 in the local harness for every revision, so readiness gating is **not established**. |
-| 5 | In-flight assessment work | Requests on the old container during the overlap that write the 37 tables fail with 500 (RLS denial, transaction rolled back, nothing partial). Background scan tasks already bind per transaction; scan-evidence capture on the old code runs inside its bound transaction and is unaffected. |
+| 5 | In-flight assessment work | Requests on the old container during the overlap that write the 31 tables fail with 500 (RLS denial, transaction rolled back, nothing partial). Background scan tasks already bind per transaction; scan-evidence capture on the old code runs inside its bound transaction and is unaffected. |
 | 6 | Write interruption | For the overlap duration only: the eight routers' writes on the old container. |
 | 7 | Silent empty results | The old container's reads on the eight routers return 200 with empty data (proven), e.g. dashboards and lists look empty. No cross-tenant data. |
 | 8 | Single replica | No mixed-version fleet beyond the old/new switch. A failed startup (e.g. lock timeout) leaves the old container serving and the schema unchanged. |
 | 9 | Maintenance window | Recommended: low traffic, no active assessment or scan sessions, operator present. |
 | 10 | Failure containment | `lock_timeout 5s` per statement; migration is all-or-nothing (proven). On a startup failure, keep the old container, find the lock holder (`pg_locks`), retry. |
 | 11 | Forward-only recovery | Fix forward in the application. **Never** drop or loosen the 0211/0210 policies. Re-deploying the previous image is **not** a safe recovery: it fails closed (500 on writes, empty reads) on these features. |
-| 12 | Catalog verification (read-only) | All 37 tables `relrowsecurity` and `relforcerowsecurity` true, exactly `<t>_tenant_isolation` (permissive) + `<t>_tenant_fail_closed` (restrictive), both with WITH CHECK; `schema_migrations` max `0211`. |
+| 12 | Catalog verification (read-only) | All 31 tables `relrowsecurity` and `relforcerowsecurity` true, exactly `<t>_tenant_isolation` (permissive) + `<t>_tenant_fail_closed` (restrictive), both with WITH CHECK; `schema_migrations` max `0211`. |
 | 13 | Smoke validation | `/health`; on a synthetic tenant: create + read evidence, verification request, freshness record, remediation outcome, governance-chain execute; a second synthetic tenant sees none of it. |
 
 **Option: application-binding-first (two deploys).**

@@ -685,7 +685,8 @@ def test_scan_evidence_capture_under_the_route_binding(rt: Runtime) -> None:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Preventive tables (protected in production; same rule now stated in 0211)
+# Construction-order tables (protected in production by the 0111 policy;
+# their 0211-style repair is deferred: FG-FA-RLS-CONSTRUCTION-ORDER-001)
 # ─────────────────────────────────────────────────────────────────────────────
 
 

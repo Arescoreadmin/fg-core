@@ -212,22 +212,6 @@ FAIL_CLOSED_POLICY_TABLES: dict[str, str] = {
 # at least one construction path), so the guard must also verify that the
 # referenced rows belong to the row's tenant. Runtime proof:
 # tests/test_fa_rls_drift_postgres.py, tests/test_fa_rls_drift_runtime_postgres.py.
-# Preventive (founder scope amendment): ORM-only fa_* tables (no CREATE TABLE
-# migration) protected in production and on a fresh install only because the
-# ORM created them before the 0094/0095/0111 loops. Not production omissions.
-# 0211 states their protection explicitly. Checked whenever the history under
-# check contains the loop migration their protection otherwise depends on.
-FA_DRIFT_PREVENTIVE_TABLES: frozenset[str] = frozenset(
-    {
-        "fa_connector_schedules",
-        "fa_drift_alerts",
-        "fa_drift_baselines",
-        "fa_evidence_lifecycle_events",
-        "fa_evidence_provenance",
-        "fa_legal_holds",
-    }
-)
-_FA_LOOP_MIGRATION = "0095_fa_rls_all_tables_replay_repair.sql"
 FA_DRIFT_REPAIR_MIGRATION = "0211_fa_rls_drift_tenant_isolation.sql"
 _FA_DIRECT: tuple[str, ...] = ()
 FA_DRIFT_REPAIRED_TABLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
@@ -283,7 +267,6 @@ FA_DRIFT_REPAIRED_TABLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "direct+fk",
         ("fa_engagements",),
     ),
-    **{t: ("orm", "direct", _FA_DIRECT) for t in sorted(FA_DRIFT_PREVENTIVE_TABLES)},
 }
 # Name only: a CREATE TABLE body may contain ';' (in comments or defaults),
 # which _CREATE_TABLE_RE cannot span.
@@ -353,10 +336,6 @@ def first_created_in(migrations_dir: Path) -> dict[str, str]:
 def fail_open_policy_failures(migrations_dir: Path) -> list[str]:
     final = final_policies(migrations_dir)
     created = set(first_created_in(migrations_dir))
-    if (migrations_dir / _FA_LOOP_MIGRATION).exists() and created & (
-        set(FA_DRIFT_REPAIRED_TABLES) - FA_DRIFT_PREVENTIVE_TABLES
-    ):
-        created |= FA_DRIFT_PREVENTIVE_TABLES  # created by the ORM, always present
     failures: list[str] = []
     for (table, policy), (fname, body) in sorted(final.items()):
         if (table, policy) in _FAIL_OPEN_ACKNOWLEDGED:
