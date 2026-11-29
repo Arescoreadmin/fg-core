@@ -1,3 +1,49 @@
+## fix(security): FG-FA-RLS-DRIFT-001 — enforce field-assessment tenant isolation and migration parity
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED on `main` `11a17d234`. P0 from FG-PRODUCTION-RLS-PROOF-001. Its Phase B evidence (checksums verified) stays outside the repository.
+- **Finding:** production had no RLS on 31 `fa_*` tables, created by 0123–0203. This was migration-history drift: the 0094/0095/0111 catalog loops only cover `fa_*` tables that exist when they run.
+  - A fresh `init_db` (all models created first) protected the 29 ORM tables.
+  - The two SQL-only tables (`fa_scan_authorizations`, `fa_customer_authorization_receipts`) were unprotected everywhere.
+  - `check_core_rls.py` skipped every `fa_*` table, and its `CREATE TABLE` regex silently missed the receipts table.
+- **Reproduction on unchanged `main`** (PG 16.13 and 18.4, NOSUPERUSER/NOBYPASSRLS non-owner role):
+  - Incremental path: all 31 tables expose both tenants with no, empty or foreign context, and accept cross-tenant UPDATE.
+  - Fresh path: the 2 SQL-only tables do the same.
+  - Over HTTP on a fresh install: the eight routers that open unbound sessions on these tables returned 500 on every write and empty 200s on reads (8/31 calls), including "0 controls recalculated".
+- **Scope amendment (founder), evaluated and DEFERRED:** six ORM-only `fa_*` tables (`fa_connector_schedules`, `fa_drift_alerts`, `fa_drift_baselines`, `fa_evidence_lifecycle_events`, `fa_evidence_provenance`, `fa_legal_holds`) have the construction-order dependency but are protected in production.
+  - They do not exist when migrations run without the ORM. PR CI "DB Postgres Verify" and the compose `frostgate-migrate` service failed with `relation "fa_connector_schedules" does not exist`.
+  - A guarded statement would skip them and leave the drift in place.
+  - Real prevention needs a schema-authority change: FG-FA-RLS-CONSTRUCTION-ORDER-001.
+  - New test: the migrations-only runner on an empty database.
+- **Fix:**
+  - **Migration 0211.** ENABLE + FORCE on the 31 tables, plus the 0210 fail-closed pair (permissive + RESTRICTIVE, USING = WITH CHECK). On the four reference-bearing tables (receipts, authorizations, envelopes, custody), the guard's WITH CHECK also requires the referenced engagement, receipt, authorization, scan result or envelope to belong to the row's tenant; foreign keys are checked without RLS. `lock_timeout` is 5 s, and the migration is forward-only.
+  - **Routers.** evidence authority, verification workflow, evidence freshness, freshness score history, control effectiveness, explainability, remediation effectiveness and governance chain now use `api.db.tenant_session`. That is 96 session blocks, each with `tenant_id` from `require_bound_tenant`.
+- **Guards:**
+  - **Static (fg-fast):** `check_core_rls.py` carries the `FA_DRIFT_REPAIRED_TABLES` registry. For those tables it requires ENABLE, FORCE, the policy pair with WITH CHECK, the guard expression in every clause, and each referenced relation in the WITH CHECK. From 0212 on, an `fa_*` tenant table must state its RLS explicitly. 19 new unit tests; 55 in total.
+  - **`tests/test_fa_rls_drift_postgres.py`** (654 per PG version) has two independently built databases: fresh `init_db` and historical incremental replay. It covers:
+    - A–T per table on both paths;
+    - the reference checks;
+    - a two-path census ratchet: every unprotected tenant table must be a classified gap;
+    - parity of the two paths, and the exact ORM/migration type divergence;
+    - a 0211 lock/atomicity/data-preservation proof;
+    - a measured query plan.
+  - **`tests/test_fa_rls_drift_runtime_postgres.py`** (16, PG16 and PG18): full app, real keys, restricted role, real `init_db`, all eight routers plus field-assessment receipts and scan evidence capture.
+  - **CI:** both modules are added to the PG16 and PG18 Migrations Replay steps. **This changes the CI workflow** (`.github/workflows/ci.yml`; test lists only).
+  - **Invariant:** INV-RLS-002 extended.
+  - **Mutations:** 15/15 detected, files restored and the tree verified clean. Three static blind spots were found and fixed: the receipts parse, ENABLE state, and the tenant comparison.
+- **Found, not repaired (tracked):**
+  - **P0:** the scan-authorization REST routes (create, activate, revoke, list, effective-status) return 500 on PostgreSQL on `main` (12 `:param::type` binds; VARCHAR = UUID). They are the only writers of the active authorization that network, DNS/email and web-headers scans require, which are 3 Offer A connectors. FG-FA-SCAN-AUTH-PG-BIND-001; separate PR proposed.
+  - Connector-schedule POST returns 500 on PostgreSQL on `main` (post-commit refresh with cleared context, `ObjectDeletedError`). Part of the post-commit tenant-context item.
+  - Verification requests accept another tenant's evidence id, with no exposure. FG-VERIFICATION-EVIDENCE-REF-001.
+  - `products` lacks RLS in production only.
+  - 54 remaining unprotected tenant tables.
+  - Production FK state for envelopes/custody is UNKNOWN.
+- **CI hardening (outside the RLS scope, founder-approved):**
+  - **Symptom:** the full-suite re-partition caused by this PR's new test files moved `tests/test_trust_graph.py::test_10000_nodes_manifest_under_1000ms` into a heavier shard-6 process. Its single `time.process_time()` sample then also measured garbage collection of the inherited heap: 1.39 s and 1.41 s on two CI attempts, against 0.093 s on main's nightly. It passes locally in the same order.
+  - **Fix:** `gc.collect()` before sampling, then the #933 best-of-5 helper (`_best_of_ms`), with the 1000 ms target unchanged.
+  - **Check:** a forced 1.2 s slowdown still fails all 5 samples.
+- **Deployment:** a merge is expected to auto-deploy and apply 0211 at startup (Railway `checkSuites: false`). The old image against 0211 fails closed: writes 500, reads silently empty. Recovery is forward-only. Founder decision.
+- **Not done:** no production access, deployment or migration. Customer-data acceptance remains BLOCKED. Details: `docs/security/FG_FA_RLS_DRIFT_001.md`.
+
 ## fix(security): FG-RLS-FAIL-CLOSED-001 — enforce fail-closed PostgreSQL tenant policies
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED on `main` `987eb5762`. P0 item from FG-PRODUCTION-RLS-PROOF-001 (the production read-only catalog probe of 2026-11-28; that evidence stays outside the repository).

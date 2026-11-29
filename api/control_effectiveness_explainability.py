@@ -14,7 +14,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from services.control_effectiveness_explainability.engine import ExplainabilityEngine
 from services.control_effectiveness_explainability.schemas import (
     ControlExplainResponse,
@@ -24,7 +24,6 @@ from services.control_effectiveness_explainability.schemas import (
     RankingsResponse,
     ScoreContributorsResponse,
 )
-from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["control-effectiveness-explainability"])
 
@@ -40,7 +39,7 @@ router = APIRouter(tags=["control-effectiveness-explainability"])
 )
 def get_executive_dashboard(request: Request) -> ExecutiveDashboardResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return ExplainabilityEngine(db, tenant_id).get_executive_dashboard()
 
 
@@ -59,7 +58,7 @@ def get_priorities(
     offset: int = Query(default=0, ge=0),
 ) -> PrioritiesResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return ExplainabilityEngine(db, tenant_id).get_priorities(
             limit=limit, offset=offset
         )
@@ -76,7 +75,7 @@ def get_priorities(
 )
 def get_rankings(request: Request) -> RankingsResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return ExplainabilityEngine(db, tenant_id).get_rankings()
 
 
@@ -95,7 +94,7 @@ def explain_control(
     request: Request,
 ) -> ControlExplainResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         result = ExplainabilityEngine(db, tenant_id).explain(control_id)
         if result is None:
             raise HTTPException(status_code=404, detail="Control not found")
@@ -117,7 +116,7 @@ def get_contributors(
     request: Request,
 ) -> ScoreContributorsResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         result = ExplainabilityEngine(db, tenant_id).get_contributors(control_id)
         if result is None:
             raise HTTPException(status_code=404, detail="Control not found")
@@ -139,7 +138,7 @@ def get_actions(
     request: Request,
 ) -> GovernanceActionsResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         result = ExplainabilityEngine(db, tenant_id).get_actions(control_id)
         if result is None:
             raise HTTPException(status_code=404, detail="Control not found")

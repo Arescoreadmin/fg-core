@@ -454,3 +454,177 @@ def test_main_fails_when_fail_open_policy_is_added(tmp_path, monkeypatch):
         check_core_rls, "MIGRATIONS_DIR", _history(tmp_path, extra=extra)
     )
     assert check_core_rls.main() == 1
+
+
+# ---------------------------------------------------------------------------
+# FG-FA-RLS-DRIFT-001 — the 31 fa_* tables production showed without RLS
+# ---------------------------------------------------------------------------
+
+_FA_DRIFT = check_core_rls.FA_DRIFT_REPAIR_MIGRATION
+
+
+def test_fa_drift_registry_is_the_production_set():
+    assert len(check_core_rls.FA_DRIFT_REPAIRED_TABLES) == 31
+    assert all(t.startswith("fa_") for t in check_core_rls.FA_DRIFT_REPAIRED_TABLES)
+    assert not set(check_core_rls.FA_DRIFT_REPAIRED_TABLES) & set(
+        check_core_rls.FAIL_CLOSED_POLICY_TABLES
+    )
+    fk = {
+        t: rels
+        for t, (_, kind, rels) in check_core_rls.FA_DRIFT_REPAIRED_TABLES.items()
+        if kind == "direct+fk"
+    }
+    assert fk == {
+        "fa_scan_authorizations": (
+            "fa_engagements",
+            "fa_customer_authorization_receipts",
+        ),
+        "fa_customer_authorization_receipts": ("fa_engagements",),
+        "fa_scan_evidence_envelopes": (
+            "fa_engagements",
+            "fa_scan_results",
+            "fa_scan_authorizations",
+            "fa_customer_authorization_receipts",
+        ),
+        "fa_evidence_custody_events": ("fa_scan_evidence_envelopes",),
+    }
+
+
+def test_fa_drift_omitted_repair_migration_is_caught(tmp_path):
+    failures = check_core_rls.fail_open_policy_failures(
+        _history(tmp_path, without={_FA_DRIFT})
+    )
+    unforced = {f.split()[1] for f in failures if f.startswith("FA_DRIFT_NOT_FORCED")}
+    disabled = {f.split()[1] for f in failures if f.startswith("FA_DRIFT_NOT_ENABLED")}
+    unpaired = {f.split()[1].rstrip(":") for f in failures if "POLICY_SET" in f}
+    assert unforced == unpaired == set(check_core_rls.FA_DRIFT_REPAIRED_TABLES)
+    assert disabled <= unforced
+
+
+def test_fa_drift_table_omitted_from_the_migration_is_caught(tmp_path):
+    d = _history(tmp_path)
+    p = d / _FA_DRIFT
+    sql = p.read_text(encoding="utf-8")
+    start = sql.index("-- fa_verifications (created by")
+    end = sql.index("\n-- fa_", start + 1) if "\n-- fa_" in sql[start + 1 :] else None
+    p.write_text(
+        sql[:start] + (sql[end:] if end else "\nSET LOCAL lock_timeout TO DEFAULT;\n")
+    )
+    failures = check_core_rls.fail_open_policy_failures(d)
+    assert {f.split()[1].rstrip(":") for f in failures} == {"fa_verifications"}
+    assert _codes(failures) == {
+        "FA_DRIFT_NOT_ENABLED",
+        "FA_DRIFT_NOT_FORCED",
+        "FAIL_CLOSED_POLICY_SET",
+    }
+
+
+def test_fa_drift_later_disable_rls_is_caught(tmp_path):
+    extra = "ALTER TABLE fa_evidence DISABLE ROW LEVEL SECURITY;\n"
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert failures == ["FA_DRIFT_NOT_ENABLED      fa_evidence"]
+
+
+def test_fa_drift_later_no_force_is_caught(tmp_path):
+    extra = "ALTER TABLE fa_evidence NO FORCE ROW LEVEL SECURITY;\n"
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert failures == ["FA_DRIFT_NOT_FORCED       fa_evidence"]
+
+
+def test_fa_drift_dropped_restrictive_guard_is_caught(tmp_path):
+    extra = "DROP POLICY fa_remediation_outcome_tenant_fail_closed ON fa_remediation_outcome;\n"
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert _codes(failures) == {"FAIL_CLOSED_POLICY_SET"}
+
+
+def test_fa_drift_empty_context_wildcard_is_caught(tmp_path):
+    extra = (
+        "DROP POLICY IF EXISTS fa_evidence_tenant_isolation ON fa_evidence;\n"
+        "CREATE POLICY fa_evidence_tenant_isolation ON fa_evidence\n"
+        "    AS PERMISSIVE FOR ALL TO PUBLIC\n"
+        "    USING (tenant_id = current_setting('app.tenant_id', true)"
+        " OR current_setting('app.tenant_id', true) = '')\n"
+        "    WITH CHECK (tenant_id = current_setting('app.tenant_id', true));\n"
+    )
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert _codes(failures) == {"EMPTY_CONTEXT_WILDCARD", "FA_DRIFT_EXPRESSION"}
+
+
+@pytest.mark.parametrize(
+    "table, rel",
+    [
+        ("fa_customer_authorization_receipts", "fa_engagements"),
+        ("fa_scan_authorizations", "fa_engagements"),
+        ("fa_scan_authorizations", "fa_customer_authorization_receipts"),
+        ("fa_scan_evidence_envelopes", "fa_engagements"),
+        ("fa_scan_evidence_envelopes", "fa_scan_results"),
+        ("fa_scan_evidence_envelopes", "fa_scan_authorizations"),
+        ("fa_scan_evidence_envelopes", "fa_customer_authorization_receipts"),
+        ("fa_evidence_custody_events", "fa_scan_evidence_envelopes"),
+    ],
+)
+def test_fa_drift_weakened_indirect_ownership_check_is_caught(tmp_path, table, rel):
+    """A guard whose WITH CHECK no longer consults the referenced relation lets
+    a tenant attach its rows to another tenant's engagement or receipt
+    (foreign keys are checked without RLS)."""
+    d = _history(tmp_path)
+    p = d / _FA_DRIFT
+    sql = p.read_text(encoding="utf-8")
+    block_start = sql.index(f"CREATE POLICY {table}_tenant_fail_closed")
+    block_end = sql.index(");\n", block_start) + 3
+    block = sql[block_start:block_end].replace(f"FROM {rel} ", "FROM pg_class ")
+    p.write_text(sql[:block_start] + block + sql[block_end:])
+    failures = check_core_rls.fail_open_policy_failures(d)
+    assert failures == [
+        f"FA_DRIFT_FK_UNCHECKED     {table}: WITH CHECK does not verify"
+        f" the {rel} row belongs to the tenant"
+    ]
+
+
+def test_new_fa_table_without_explicit_rls_is_caught(tmp_path, monkeypatch):
+    """The 0094/0095 loops never see an fa_* table created after them on an
+    incrementally upgraded database: a new one must state its RLS."""
+    extra = (
+        "CREATE TABLE fa_new_thing (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL);\n"
+    )
+    monkeypatch.setattr(
+        check_core_rls, "MIGRATIONS_DIR", _history(tmp_path, extra=extra)
+    )
+    assert check_core_rls.main() == 1
+
+
+def test_new_fa_table_with_explicit_rls_passes(tmp_path, monkeypatch):
+    extra = (
+        "CREATE TABLE fa_new_thing (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL);\n"
+        "ALTER TABLE fa_new_thing ENABLE ROW LEVEL SECURITY;\n"
+        "CREATE POLICY fa_new_thing_tenant_isolation ON fa_new_thing\n"
+        "    USING (tenant_id = current_setting('app.tenant_id', true))\n"
+        "    WITH CHECK (tenant_id = current_setting('app.tenant_id', true));\n"
+    )
+    monkeypatch.setattr(
+        check_core_rls, "MIGRATIONS_DIR", _history(tmp_path, extra=extra)
+    )
+    assert check_core_rls.main() == 0
+
+
+def test_fa_tables_created_before_the_repair_stay_classified_by_the_census():
+    first = check_core_rls.first_created_in(check_core_rls.MIGRATIONS_DIR)
+    assert check_core_rls._is_excluded("fa_engagements", first)
+    assert not check_core_rls._is_excluded("fa_new_thing", {"fa_new_thing": "0212"})
+
+
+def test_fa_drift_removed_tenant_comparison_is_caught(tmp_path):
+    d = _history(tmp_path)
+    p = d / _FA_DRIFT
+    sql = p.read_text(encoding="utf-8")
+    start = sql.index("-- fa_remediation_outcome (created by")
+    end = sql.index("\n-- fa_", start + 1)
+    block = sql[start:end].replace(
+        "\n        AND tenant_id = current_setting('app.tenant_id', true)", ""
+    )
+    p.write_text(sql[:start] + block + sql[end:])
+    failures = check_core_rls.fail_open_policy_failures(d)
+    assert failures == [
+        "FA_DRIFT_EXPRESSION       fa_remediation_outcome.fa_remediation_outcome_tenant_isolation",
+        "FA_DRIFT_EXPRESSION       fa_remediation_outcome.fa_remediation_outcome_tenant_fail_closed",
+    ]

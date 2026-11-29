@@ -1,6 +1,9 @@
-"""CI check: every non-FA table with a tenant_id column must have RLS coverage.
+"""CI check: every table with a tenant_id column must have RLS coverage.
 
-FA tables are covered dynamically by migrations 0094/0095.
+fa_* tables that existed when the 0094/0095 catalog loops ran are covered by
+those loops. Every fa_* table created by a later migration must state its RLS
+explicitly, because the loops never see it on an incrementally upgraded
+database (FG-FA-RLS-DRIFT-001).
 Agent-phase2 tables are validated by check_agent_phase2_rls.py.
 Connector tables are validated by check_connectors_rls.py.
 
@@ -89,6 +92,17 @@ _NONSTANDARD_POLICY_TABLES: frozenset[str] = frozenset(
 # Prefixes whose tables are covered by dedicated dynamic migrations or
 # dedicated CI checks — exclude from this check to avoid double-reporting.
 _DYNAMIC_PREFIXES: tuple[str, ...] = ("fa_",)
+# A catalog loop only covers fa_* tables that exist when it runs (0094/0095:
+# ENABLE + FORCE; 0111: policy), so on an incrementally upgraded database
+# (production) an fa_* table created later gets nothing from them. Static
+# migration order cannot tell which tables existed then (the ORM created many
+# before their CREATE TABLE IF NOT EXISTS migration), so tables created up to
+# the FG-FA-RLS-DRIFT-001 repair are classified by the PostgreSQL census in
+# tests/test_fa_rls_drift_postgres.py (incremental replay) and by
+# FA_DRIFT_REPAIRED_TABLES. Every fa_* table first created by a migration from
+# this version on must state ENABLE ROW LEVEL SECURITY and its
+# <table>_tenant_isolation policy explicitly.
+_FA_EXPLICIT_RLS_FROM = "0212"
 
 # Tables covered by check_agent_phase2_rls.py (0024/0025 migrations).
 _AGENT_PHASE2_TABLES: frozenset[str] = frozenset(
@@ -186,6 +200,90 @@ FAIL_CLOSED_POLICY_TABLES: dict[str, str] = {
     "fa_governance_optimization_snapshots": "fa_gos_tenant_isolation",
 }
 
+# FG-FA-RLS-DRIFT-001 — the 31 fa_* tables that production showed without RLS
+# (FG-PRODUCTION-RLS-PROOF-001): created after the 0094/0095 loops, so an
+# incrementally upgraded database never protected them. Migration 0211 states
+# their protection explicitly. table -> (creating migration, ownership, the
+# relations the restrictive guard's WITH CHECK must consult). Every one has a
+# direct, NOT NULL tenant_id. Required final state: ENABLE + FORCE RLS and
+# exactly <table>_tenant_isolation (PERMISSIVE) + <table>_tenant_fail_closed
+# (RESTRICTIVE), both with WITH CHECK. "direct+fk" tables reference other
+# tenant-owned rows (by foreign keys, which PostgreSQL checks without RLS, on
+# at least one construction path), so the guard must also verify that the
+# referenced rows belong to the row's tenant. Runtime proof:
+# tests/test_fa_rls_drift_postgres.py, tests/test_fa_rls_drift_runtime_postgres.py.
+FA_DRIFT_REPAIR_MIGRATION = "0211_fa_rls_drift_tenant_isolation.sql"
+_FA_DIRECT: tuple[str, ...] = ()
+FA_DRIFT_REPAIRED_TABLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "fa_evidence": ("0123", "direct", _FA_DIRECT),
+    "fa_evidence_audit_events": ("0123", "direct", _FA_DIRECT),
+    "fa_evidence_ownership": ("0123", "direct", _FA_DIRECT),
+    "fa_evidence_relationships": ("0123", "direct", _FA_DIRECT),
+    "fa_evidence_trust_events": ("0123", "direct", _FA_DIRECT),
+    "fa_evidence_control_links": ("0129", "direct", _FA_DIRECT),
+    "fa_evidence_risk_links": ("0129", "direct", _FA_DIRECT),
+    "fa_verifications": ("0129", "direct", _FA_DIRECT),
+    "fa_verification_requests": ("0130", "direct", _FA_DIRECT),
+    "fa_verification_request_audits": ("0130", "direct", _FA_DIRECT),
+    "fa_verification_results": ("0130", "direct", _FA_DIRECT),
+    "fa_evidence_freshness_records": ("0131", "direct", _FA_DIRECT),
+    "fa_freshness_exceptions": ("0131", "direct", _FA_DIRECT),
+    "fa_freshness_policies": ("0131", "direct", _FA_DIRECT),
+    "fa_freshness_daily_snapshots": ("0132", "direct", _FA_DIRECT),
+    "fa_freshness_score_snapshots": ("0132", "direct", _FA_DIRECT),
+    "fa_freshness_trend_snapshots": ("0132", "direct", _FA_DIRECT),
+    "fa_control_effectiveness": ("0133", "direct", _FA_DIRECT),
+    "fa_control_effectiveness_history": ("0133", "direct", _FA_DIRECT),
+    "fa_control_ranking": ("0134", "direct", _FA_DIRECT),
+    "fa_remediation_learning": ("0135", "direct", _FA_DIRECT),
+    "fa_remediation_outcome": ("0135", "direct", _FA_DIRECT),
+    "fa_remediation_pattern": ("0135", "direct", _FA_DIRECT),
+    "fa_remediation_persistence": ("0135", "direct", _FA_DIRECT),
+    "fa_governance_chain_events": ("0136", "direct", _FA_DIRECT),
+    "fa_governance_chain_executions": ("0136", "direct", _FA_DIRECT),
+    "fa_governance_health_snapshots": ("0136", "direct", _FA_DIRECT),
+    "fa_scan_authorizations": (
+        "0200",
+        "direct+fk",
+        ("fa_engagements", "fa_customer_authorization_receipts"),
+    ),
+    "fa_evidence_custody_events": (
+        "0201",
+        "direct+fk",
+        ("fa_scan_evidence_envelopes",),
+    ),
+    "fa_scan_evidence_envelopes": (
+        "0201",
+        "direct+fk",
+        (
+            "fa_engagements",
+            "fa_scan_results",
+            "fa_scan_authorizations",
+            "fa_customer_authorization_receipts",
+        ),
+    ),
+    "fa_customer_authorization_receipts": (
+        "0203",
+        "direct+fk",
+        ("fa_engagements",),
+    ),
+}
+# Name only: a CREATE TABLE body may contain ';' (in comments or defaults),
+# which _CREATE_TABLE_RE cannot span.
+_CREATE_TABLE_NAME_RE = re.compile(
+    r"CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(?:public\.)?(\w+)\s*\(",
+    re.IGNORECASE,
+)
+_FA_GUARD_RE = re.compile(
+    r"NULLIF\(\s*btrim\(\s*" + _CTX + r"\s*\)\s*,\s*''\s*\)\s+IS\s+NOT\s+NULL",
+    re.IGNORECASE,
+)
+_FA_TENANT_RE = re.compile(r"\btenant_id\s*=\s*" + _CTX, re.IGNORECASE)
+_RLS_FORCE_RE = re.compile(
+    r"ALTER TABLE\s+(?:IF EXISTS\s+)?(\w+)\s+(NO\s+)?FORCE ROW LEVEL SECURITY",
+    re.IGNORECASE,
+)
+
 
 def final_policies(migrations_dir: Path) -> dict[tuple[str, str], tuple[str, str]]:
     """(table, policy) -> (migration file, policy body) after all migrations."""
@@ -203,13 +301,41 @@ def final_policies(migrations_dir: Path) -> dict[tuple[str, str], tuple[str, str
     return final
 
 
+def final_force_state(migrations_dir: Path) -> dict[str, bool]:
+    """table -> True (FORCE) / False (NO FORCE) after all explicit statements."""
+    state: dict[str, bool] = {}
+    for p in sorted(migrations_dir.glob("*.sql")):
+        sql = _SQL_LINE_COMMENT_RE.sub("", p.read_text(encoding="utf-8"))
+        for m in _RLS_FORCE_RE.finditer(sql):
+            state[m.group(1).lower()] = m.group(2) is None
+    return state
+
+
+def final_enable_state(migrations_dir: Path) -> dict[str, bool]:
+    """table -> True (ENABLE) / False (DISABLE) ROW LEVEL SECURITY at the end."""
+    state: dict[str, bool] = {}
+    for p in sorted(migrations_dir.glob("*.sql")):
+        sql = _SQL_LINE_COMMENT_RE.sub("", p.read_text(encoding="utf-8"))
+        ops = [(m.start(), True, m.group(1)) for m in _RLS_ENABLE_RE.finditer(sql)]
+        ops += [(m.start(), False, m.group(1)) for m in _RLS_DISABLE_RE.finditer(sql)]
+        for _, enabled, table in sorted(ops):
+            state[table.lower()] = enabled
+    return state
+
+
+def first_created_in(migrations_dir: Path) -> dict[str, str]:
+    """table -> migration version (4-digit prefix) of its first CREATE TABLE."""
+    first: dict[str, str] = {}
+    for p in sorted(migrations_dir.glob("*.sql")):
+        sql = _SQL_LINE_COMMENT_RE.sub("", p.read_text(encoding="utf-8"))
+        for m in _CREATE_TABLE_NAME_RE.finditer(sql):
+            first.setdefault(m.group(1).lower(), p.name[:4])
+    return first
+
+
 def fail_open_policy_failures(migrations_dir: Path) -> list[str]:
     final = final_policies(migrations_dir)
-    created = {
-        m.group(1).lower()
-        for p in sorted(migrations_dir.glob("*.sql"))
-        for m in _CREATE_TABLE_RE.finditer(p.read_text(encoding="utf-8"))
-    }
+    created = set(first_created_in(migrations_dir))
     failures: list[str] = []
     for (table, policy), (fname, body) in sorted(final.items()):
         if (table, policy) in _FAIL_OPEN_ACKNOWLEDGED:
@@ -217,7 +343,26 @@ def fail_open_policy_failures(migrations_dir: Path) -> list[str]:
         for code, pattern in _FAIL_OPEN_PATTERNS.items():
             if pattern.search(body):
                 failures.append(f"{code:<26}{table}.{policy} ({fname})")
-    for table, permissive in sorted(FAIL_CLOSED_POLICY_TABLES.items()):
+    pairs = dict(FAIL_CLOSED_POLICY_TABLES)
+    pairs.update({t: f"{t}_tenant_isolation" for t in FA_DRIFT_REPAIRED_TABLES})
+    forced = final_force_state(migrations_dir)
+    enabled = final_enable_state(migrations_dir)
+    for table, (_, _, consulted) in sorted(FA_DRIFT_REPAIRED_TABLES.items()):
+        if table not in created:
+            continue  # not part of the history under check
+        if enabled.get(table) is not True:
+            failures.append(f"FA_DRIFT_NOT_ENABLED      {table}")
+        if forced.get(table) is not True:
+            failures.append(f"FA_DRIFT_NOT_FORCED       {table}")
+        body = final.get((table, f"{table}_tenant_fail_closed"), ("", ""))[1]
+        check = re.split(r"\bWITH\s+CHECK\b", body, flags=re.IGNORECASE)[-1]
+        for rel in consulted:
+            if not re.search(rf"\bFROM\s+{rel}\b", check, re.IGNORECASE):
+                failures.append(
+                    f"FA_DRIFT_FK_UNCHECKED     {table}: WITH CHECK does not verify"
+                    f" the {rel} row belongs to the tenant"
+                )
+    for table, permissive in sorted(pairs.items()):
         if table not in created:
             continue  # not part of the history under check
         guard = f"{table}_tenant_fail_closed"
@@ -234,12 +379,22 @@ def fail_open_policy_failures(migrations_dir: Path) -> list[str]:
                 failures.append(f"FAIL_CLOSED_NOT_{kind:<11}{table}.{name}")
             if not re.search(r"\bWITH\s+CHECK\b", body, re.IGNORECASE):
                 failures.append(f"FAIL_CLOSED_NO_WITH_CHECK  {table}.{name}")
+            if table in FA_DRIFT_REPAIRED_TABLES:
+                # USING and WITH CHECK each keep the non-blank guard and the
+                # tenant comparison (the shared 0210/0211 rule).
+                for clause in re.split(r"\bWITH\s+CHECK\b", body, flags=re.I):
+                    if not (
+                        _FA_GUARD_RE.search(clause) and _FA_TENANT_RE.search(clause)
+                    ):
+                        failures.append(f"FA_DRIFT_EXPRESSION       {table}.{name}")
+                        break
     return failures
 
 
-def _is_excluded(table: str) -> bool:
+def _is_excluded(table: str, first_created: dict[str, str] | None = None) -> bool:
     if any(table.startswith(p) for p in _DYNAMIC_PREFIXES):
-        return True
+        created = (first_created or {}).get(table.lower())
+        return created is None or created < _FA_EXPLICIT_RLS_FROM
     return (
         table in _AGENT_PHASE2_TABLES
         or table in _CONNECTOR_TABLES
@@ -304,8 +459,9 @@ def main() -> int:
                 " (uses app.current_tenant_id; must use app.tenant_id)"
             )
     failures.extend(fail_open_policy_failures(MIGRATIONS_DIR))
+    first_created = first_created_in(MIGRATIONS_DIR)
     for table in sorted(tables_with_tenant):
-        if _is_excluded(table):
+        if _is_excluded(table, first_created):
             continue
         if table not in rls_enabled:
             failures.append(f"RLS_ENABLE_MISSING  {table}")
@@ -318,7 +474,7 @@ def main() -> int:
             print(f"  {f}")
         return 1
 
-    covered = sum(1 for t in tables_with_tenant if not _is_excluded(t))
+    covered = sum(1 for t in tables_with_tenant if not _is_excluded(t, first_created))
     print(f"core RLS check: OK ({covered} tables verified)")
     return 0
 

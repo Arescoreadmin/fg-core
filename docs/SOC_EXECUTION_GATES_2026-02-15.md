@@ -9156,3 +9156,36 @@ No gate is weakened. Residual risks added:
 - the activation-migration policy allows moving a lead assessment into any tenant;
 - merge is expected to deploy to production automatically (`checkSuites: false`).
 - `tools/ci/check_mcim_docs.py`: the MCIM changed-path allow-list applies only to changes touching `docs/architecture/MCIM_*`. It previously failed every pull request in the PR-triggered full suite. The document content checks are unchanged.
+
+## 2026-11-29 - fix(security): field-assessment tenant RLS and migration parity (FG-FA-RLS-DRIFT-001)
+
+**Scope:**
+- Migration `0211_fa_rls_drift_tenant_isolation.sql`: 31 `fa_*` tables, RLS enable/force and policies only. Six ORM-only construction-order tables, which are protected in production, were evaluated and deferred: FG-FA-RLS-CONSTRUCTION-ORDER-001.
+- Eight field-assessment routers (evidence authority, verification workflow, evidence freshness, freshness score history, control effectiveness, explainability, remediation effectiveness, governance chain) now bind the tenant per transaction through the existing `api.db.tenant_session`.
+- `tools/ci/check_core_rls.py`: registry and checks for the 31 tables, plus explicit RLS for new `fa_*` tables from 0212 on.
+- `.github/workflows/ci.yml`: the two new PostgreSQL modules are added to the existing PG16 and PG18 Migrations Replay steps. Test lists only; no gate, timeout or service change.
+- Invariant `INV-RLS-002` extended; tests and documentation.
+
+Unchanged: ownership, grants, roles, functions, auth, permissions, dependencies and deployment.
+
+**Finding:** production (read-only catalog probe, 2026-11-28, before 0210) had no RLS on 31 `fa_*` tables created after the 0094/0095/0111 catalog loops. Isolation there relied on application query filters, and the routers using these tables opened unbound sessions.
+
+**Security analysis:**
+
+1. **Fail-closed rule (0210's).** It applies on both construction paths. Missing, empty, blank, malformed or unknown context matches no row, and `tenant_id` is NOT NULL on all 31 tables.
+2. **Defense in depth.** A RESTRICTIVE guard stops an added permissive policy from widening access (proven). WITH CHECK denies cross-tenant writes and tenant reassignment, proven with immutability triggers disabled.
+3. **Indirect ownership.** The guard's WITH CHECK requires each referenced engagement, receipt, authorization, scan result and envelope to belong to the row's tenant. Foreign keys are checked without RLS.
+4. **No new privilege.** No BYPASSRLS, no ownership or grant change, no new functions. The binding is the canonical transaction-local `set_config(..., true)`; mutation 10 proves the tests catch a session-persistent binding.
+5. **Regression guards.** These are the static registry checks (fg-fast), the two-path PostgreSQL proof and census ratchet (Migrations Replay, PG16 + PG18), the runtime HTTP proof, and 15 executed mutations, all detected.
+6. **Availability.** The old image against 0211 fails closed: writes return 500 and reads come back empty, with no cross-tenant data. Recovery is forward-only.
+
+**Residual (tracked, not accepted):**
+- 54 tenant tables without RLS.
+- `products` (production-only drift).
+- FG-FA-SCAN-AUTH-PG-BIND-001 (P0: scan authorization unusable on PostgreSQL).
+- Connector-schedule POST post-commit refresh (pre-existing).
+- FG-FA-RLS-CONSTRUCTION-ORDER-001 (six ORM-only tables, protected in production).
+- FG-VERIFICATION-EVIDENCE-REF-001.
+- #938's carried items.
+
+**Not done:** no production change or verification. Customer-data acceptance remains BLOCKED.

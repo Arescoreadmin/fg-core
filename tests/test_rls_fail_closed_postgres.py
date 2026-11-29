@@ -1132,7 +1132,8 @@ def test_0210_under_lock_fails_bounded_atomic_and_retries_cleanly(
     assert {t: _policies(db_at_0209, t) for t in TABLES} == before
     assert REPAIR_VERSION not in _applied(db_at_0209)
     # Lock released: the retry applies the whole repair.
-    assert apply_migrations(db_at_0209) == [REPAIR_VERSION]
+    # (Later migrations, e.g. 0211, are pending too and apply in the same run.)
+    assert apply_migrations(db_at_0209)[0] == REPAIR_VERSION
     for table in TABLES:
         names = [p["polname"] for p in _policies(db_at_0209, table)]
         assert f"{table}_tenant_fail_closed" in names, (table, names)

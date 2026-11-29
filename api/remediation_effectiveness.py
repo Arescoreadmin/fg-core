@@ -21,7 +21,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from services.remediation_effectiveness.engine import (
     DuplicateRemediationOutcome,
     RemediationEffectivenessEngine,
@@ -38,7 +38,6 @@ from services.remediation_effectiveness.schemas import (
     TopSuccessesResponse,
     UpdateOutcomeRequest,
 )
-from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["remediation-effectiveness"])
 
@@ -66,7 +65,7 @@ def record_outcome(
     request: Request,
 ) -> RemediationOutcomeResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         try:
             return RemediationEffectivenessEngine(db, tenant_id).record_outcome(body)
         except DuplicateRemediationOutcome as exc:
@@ -92,7 +91,7 @@ def record_outcome(
 )
 def get_dashboard(request: Request) -> RemediationDashboardResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return RemediationEffectivenessEngine(db, tenant_id).get_dashboard()
 
 
@@ -112,7 +111,7 @@ def get_dashboard(request: Request) -> RemediationDashboardResponse:
 )
 def get_patterns(request: Request) -> PatternsResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return RemediationEffectivenessEngine(db, tenant_id).get_patterns()
 
 
@@ -135,7 +134,7 @@ def get_top_successes(
     limit: int = Query(default=10, ge=1, le=100),
 ) -> TopSuccessesResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return RemediationEffectivenessEngine(db, tenant_id).get_top_successes(
             limit=limit
         )
@@ -157,7 +156,7 @@ def get_top_successes(
 )
 def get_failures(request: Request) -> FailuresResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return RemediationEffectivenessEngine(db, tenant_id).get_failures()
 
 
@@ -177,7 +176,7 @@ def get_failures(request: Request) -> FailuresResponse:
 )
 def cgin_snapshot(request: Request) -> CGINRemediationSnapshot:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return RemediationEffectivenessEngine(db, tenant_id).cgin_snapshot()
 
 
@@ -200,7 +199,7 @@ def recalculate(
     control_id: str | None = Query(default=None),
 ) -> RecalculateResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return RemediationEffectivenessEngine(db, tenant_id).recalculate(
             control_id=control_id
         )
@@ -227,7 +226,7 @@ def list_outcomes(
     outcome_classification: str | None = Query(default=None),
 ) -> OutcomeListResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return RemediationEffectivenessEngine(db, tenant_id).list_outcomes(
             limit=limit,
             offset=offset,
@@ -255,7 +254,7 @@ def get_outcome(
     request: Request,
 ) -> RemediationOutcomeResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         result = RemediationEffectivenessEngine(db, tenant_id).get_outcome(
             remediation_id
         )
@@ -287,7 +286,7 @@ def update_outcome_status(
     tenant_id = require_bound_tenant(request)
     if body.status is None:
         # Nothing to update — fetch and return current
-        with Session(get_engine()) as db:
+        with tenant_session(tenant_id) as db:
             result = RemediationEffectivenessEngine(db, tenant_id).get_outcome(
                 remediation_id
             )
@@ -296,7 +295,7 @@ def update_outcome_status(
                     status_code=404, detail="Remediation outcome not found"
                 )
             return result
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         result = RemediationEffectivenessEngine(db, tenant_id).update_outcome_status(
             remediation_id, body.status
         )
