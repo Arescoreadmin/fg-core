@@ -18,10 +18,9 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request, status
-from sqlalchemy.orm import Session
 
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from services.governance_adaptive_intelligence.engine import (
     GovernanceAdaptiveIntelligenceEngine,
 )
@@ -56,7 +55,7 @@ router = APIRouter(tags=["governance-adaptive-intelligence"])
 )
 def get_dashboard(request: Request) -> AdaptiveDashboardResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceAdaptiveIntelligenceEngine(db, tenant_id).get_dashboard()
 
 
@@ -77,7 +76,7 @@ def list_recommendations(
     offset: int = Query(default=0, ge=0),
 ) -> list[RecommendationHistoryResponse]:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceAdaptiveIntelligenceEngine(db, tenant_id).list_recommendations(
             status=status, limit=limit, offset=offset
         )
@@ -99,7 +98,7 @@ def list_outcomes(
     offset: int = Query(default=0, ge=0),
 ) -> list[RecommendationOutcomeResponse]:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceAdaptiveIntelligenceEngine(db, tenant_id).list_outcomes(
             limit=limit, offset=offset
         )
@@ -117,7 +116,7 @@ def list_outcomes(
 )
 def get_accuracy(request: Request) -> AdaptiveAccuracyResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceAdaptiveIntelligenceEngine(db, tenant_id).get_accuracy()
 
 
@@ -133,7 +132,7 @@ def get_accuracy(request: Request) -> AdaptiveAccuracyResponse:
 )
 def get_calibration(request: Request) -> CalibrationResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceAdaptiveIntelligenceEngine(db, tenant_id).get_calibration()
 
 
@@ -149,7 +148,7 @@ def get_calibration(request: Request) -> CalibrationResponse:
 )
 def list_playbooks(request: Request) -> list[PlaybookResponse]:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceAdaptiveIntelligenceEngine(db, tenant_id).list_playbooks()
 
 
@@ -165,7 +164,7 @@ def list_playbooks(request: Request) -> list[PlaybookResponse]:
 )
 def list_strategy_profiles(request: Request) -> list[StrategyProfileResponse]:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceAdaptiveIntelligenceEngine(
             db, tenant_id
         ).list_strategy_profiles()
@@ -183,7 +182,7 @@ def list_strategy_profiles(request: Request) -> list[StrategyProfileResponse]:
 )
 def get_cgin_snapshot(request: Request) -> CGINAdaptiveSnapshot:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceAdaptiveIntelligenceEngine(db, tenant_id).get_cgin_snapshot()
 
 
@@ -203,7 +202,7 @@ def track_recommendation(
     request: Request,
 ):
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceAdaptiveIntelligenceEngine(db, tenant_id).track_recommendation(
             body
         )
@@ -225,7 +224,7 @@ def accept_recommendation(
     request: Request,
 ):
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceAdaptiveIntelligenceEngine(
             db, tenant_id
         ).accept_recommendation(body)
@@ -247,7 +246,7 @@ def execute_recommendation(
     request: Request,
 ):
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceAdaptiveIntelligenceEngine(
             db, tenant_id
         ).execute_recommendation(body)
@@ -269,7 +268,7 @@ def record_outcome(
     request: Request,
 ):
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceAdaptiveIntelligenceEngine(db, tenant_id).record_outcome(body)
 
 
@@ -289,7 +288,7 @@ def recalculate(
     request: Request,
 ):
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceAdaptiveIntelligenceEngine(db, tenant_id).recalculate(body)
 
 
@@ -309,7 +308,7 @@ def get_recommendation_detail(
     request: Request,
 ) -> RecommendationHistoryResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceAdaptiveIntelligenceEngine(
             db, tenant_id
         ).get_recommendation_detail(recommendation_id)

@@ -466,3 +466,56 @@ def test_download_by_id_without_merge_multiple_is_rejected(
         fake_repo,
         f"{job}: download-artifact by artifact-ids must set merge-multiple: true",
     )
+
+
+# ---------------------------------------------------------------------------
+# FG-RLS-FAIL-CLOSED-001 — PR base metadata reaches pr-base-mainline-check
+# ---------------------------------------------------------------------------
+
+
+def test_pr_base_gate_targets_come_from_the_makefile_graph() -> None:
+    reach = chk.targets_reaching((REPO / "Makefile").read_text())
+    assert {"pr-base-mainline-check", "fg-fast", "fg-fast-ci", "fg-fast-full"} <= reach
+    assert "fg-security-pytest" not in reach
+
+
+def test_every_pr_workflow_propagates_pr_base_sha() -> None:
+    assert chk.check_pr_base_propagation(REPO) == []
+
+
+def test_pr_fg_fast_without_pr_base_sha_is_rejected(fake_repo: Path) -> None:
+    """The shape on #938's first head: testing-module fg-fast had no env."""
+    _edit(fake_repo, lambda d: d["jobs"]["fg-fast"].pop("env"))
+    errors = _errors(fake_repo, "GITHUB_PR_BASE_SHA")
+    assert any("testing-module.yml/fg-fast/" in e for e in errors), errors
+
+
+def test_pr_base_sha_from_another_context_is_rejected(fake_repo: Path) -> None:
+    def mutate(d: dict[Any, Any]) -> None:
+        d["jobs"]["fg-fast"]["env"]["GITHUB_PR_BASE_SHA"] = "${{ github.sha }}"
+
+    _edit(fake_repo, mutate)
+    _errors(fake_repo, "GITHUB_PR_BASE_SHA")
+
+
+def test_step_level_pr_base_sha_is_accepted(fake_repo: Path) -> None:
+    def mutate(d: dict[Any, Any]) -> None:
+        env = d["jobs"]["fg-fast"].pop("env")
+        for step in d["jobs"]["fg-fast"]["steps"]:
+            if "make fg-fast" in str(step.get("run", "")):
+                step["env"] = {**(step.get("env") or {}), **env}
+
+    _edit(fake_repo, mutate)
+    assert chk.check(fake_repo) == []
+
+
+def test_workflow_without_pull_request_trigger_needs_no_pr_base(
+    fake_repo: Path,
+) -> None:
+    def mutate(d: dict[Any, Any]) -> None:
+        d["jobs"]["fg-fast"].pop("env")
+        on = d.get("on", d.get(True))
+        on.pop("pull_request")
+
+    _edit(fake_repo, mutate)
+    assert chk.check_pr_base_propagation(fake_repo) == []

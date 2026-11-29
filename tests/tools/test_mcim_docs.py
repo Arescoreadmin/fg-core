@@ -46,3 +46,30 @@ def test_seed_bootstrap_docs_use_canonical_generated_credentials() -> None:
     assert "seed_credentials']['audit_api_key" in collection
     assert "seedauditgwkey0_000000000000" not in quickstart
     assert "mint_key('audit:read'" not in collection
+
+
+# FG-RLS-FAIL-CLOSED-001: the changed-path scope rule applies only to a change
+# that touches the MCIM documents (it used to fail every unrelated PR in CI).
+
+
+def test_unrelated_pr_diff_is_not_an_mcim_scope_violation(monkeypatch) -> None:
+    from tools.ci import check_mcim_docs as chk
+
+    monkeypatch.setattr(
+        chk, "_pr_diff_files", lambda root: ["api/db.py", ".github/workflows/ci.yml"]
+    )
+    assert chk.validate_changed_paths(repo_root()) == []
+
+
+def test_mcim_doc_change_must_stay_in_scope(monkeypatch) -> None:
+    from tools.ci import check_mcim_docs as chk
+
+    doc = sorted(
+        p for p in chk.ALLOWED_CHANGED_PATHS if p.startswith(chk.MCIM_DOC_PREFIX)
+    )[0]
+    monkeypatch.setattr(chk, "_pr_diff_files", lambda root: [doc, "api/db.py"])
+    assert chk.validate_changed_paths(repo_root()) == [
+        "unexpected changed path 'api/db.py' with status 'diff'"
+    ]
+    monkeypatch.setattr(chk, "_pr_diff_files", lambda root: [doc])
+    assert chk.validate_changed_paths(repo_root()) == []

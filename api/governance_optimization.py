@@ -18,10 +18,9 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request, status
-from sqlalchemy.orm import Session
 
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from services.governance_optimization.engine import GovernanceOptimizationEngine
 from services.governance_optimization.schemas import (
     CGINOptimizationSnapshot,
@@ -48,7 +47,7 @@ router = APIRouter(tags=["governance-optimization"])
 )
 def get_dashboard(request: Request) -> OptimizationDashboardResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).get_dashboard()
 
 
@@ -70,7 +69,7 @@ def list_decisions(
     offset: int = Query(default=0, ge=0),
 ) -> list[OptimizationDecisionResponse]:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).list_decisions(
             optimization_type=optimization_type,
             target_type=target_type,
@@ -96,7 +95,7 @@ def list_aggregates(
     offset: int = Query(default=0, ge=0),
 ) -> list[OptimizationAggregateResponse]:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).list_aggregates(
             target_type=target_type, limit=limit, offset=offset
         )
@@ -119,7 +118,7 @@ def list_snapshots(
     offset: int = Query(default=0, ge=0),
 ) -> list[OptimizationSnapshotResponse]:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).list_snapshots(
             snapshot_type=snapshot_type, limit=limit, offset=offset
         )
@@ -137,7 +136,7 @@ def list_snapshots(
 )
 def get_recommendation_rankings(request: Request) -> list[OptimizationDecisionResponse]:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).list_decisions(
             optimization_type="RECOMMENDATION_RANKING"
         )
@@ -156,7 +155,7 @@ def get_recommendation_rankings(request: Request) -> list[OptimizationDecisionRe
 def get_control_priorities(request: Request) -> list[OptimizationDecisionResponse]:
     """Placeholder — control data requires running POST /rank-controls first."""
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).list_decisions(
             optimization_type="CONTROL_PRIORITIZATION"
         )
@@ -174,7 +173,7 @@ def get_control_priorities(request: Request) -> list[OptimizationDecisionRespons
 )
 def get_remediation_priorities(request: Request) -> list[OptimizationDecisionResponse]:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).list_decisions(
             optimization_type="REMEDIATION_PRIORITIZATION"
         )
@@ -192,7 +191,7 @@ def get_remediation_priorities(request: Request) -> list[OptimizationDecisionRes
 )
 def get_bridge_priorities(request: Request) -> list[OptimizationDecisionResponse]:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).list_decisions(
             optimization_type="BRIDGE_PRIORITIZATION"
         )
@@ -210,7 +209,7 @@ def get_bridge_priorities(request: Request) -> list[OptimizationDecisionResponse
 )
 def get_strategy_weights(request: Request) -> list[OptimizationDecisionResponse]:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).list_decisions(
             optimization_type="STRATEGY_WEIGHTING"
         )
@@ -228,7 +227,7 @@ def get_strategy_weights(request: Request) -> list[OptimizationDecisionResponse]
 )
 def get_cgin_snapshot(request: Request) -> CGINOptimizationSnapshot:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).get_cgin_snapshot()
 
 
@@ -248,7 +247,7 @@ def recalculate(
     request: Request,
 ):
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).recalculate(
             optimization_type=body.optimization_type
         )
@@ -270,7 +269,7 @@ def rank_recommendations(
     request: Request,
 ) -> list[OptimizationDecisionResponse]:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).rank_recommendations(
             persist=body.persist
         )
@@ -293,7 +292,7 @@ def rank_controls(
 ) -> list[OptimizationDecisionResponse]:
     """Placeholder — returns empty list until control effectiveness data is ingested."""
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).rank_controls(
             persist=body.persist
         )
@@ -315,7 +314,7 @@ def rank_remediations(
     request: Request,
 ) -> list[OptimizationDecisionResponse]:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).rank_remediations(
             persist=body.persist
         )
@@ -337,7 +336,7 @@ def rank_bridges(
     request: Request,
 ) -> list[OptimizationDecisionResponse]:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceOptimizationEngine(db, tenant_id).rank_bridges(
             persist=body.persist
         )

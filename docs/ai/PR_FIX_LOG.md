@@ -1,3 +1,48 @@
+## fix(security): FG-RLS-FAIL-CLOSED-001 — enforce fail-closed PostgreSQL tenant policies
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED on `main` `987eb5762`. P0 item from FG-PRODUCTION-RLS-PROOF-001 (the production read-only catalog probe of 2026-11-28; that evidence stays outside the repository).
+- **Finding:** in production these 13 policies are active for the restricted runtime role `fg_app`:
+  - `cp_commands_tenant_isolation`, `cp_event_ledger_tenant_isolation` and `cp_heartbeats_tenant_isolation` (0027) grant on `ctx IS NULL OR ctx = ''`. The ledger policy also grants on a tenant-less row.
+  - nine `fa_governance_*` policies (0139–0141) grant on `ctx = ''`.
+  - `cp_receipts_via_commands_isolation` is `USING (true)`.
+
+  `app.tenant_id` is transaction-local, so every reused pooled connection reports `''` after a commit or rollback.
+- **Reproduction on unchanged `main`:** synthetic tenants, a NOSUPERUSER/NOBYPASSRLS non-owner role and a real pool of size 1, on PG 16.13 and PG 18.4. Both gave 98 failed, 103 passed, 2 errors.
+  - Context emptied by commit: all 13 tables exposed both tenants, and cross-tenant inserts were accepted.
+  - Context never set: the control-plane tables and receipts were exposed.
+- **Fix:**
+  - **Migration 0210.** Each policy is re-created fail-closed: a non-blank context equal to the row tenant, and for receipts the tenant of the parent command. Each has `WITH CHECK`, plus a RESTRICTIVE `<table>_tenant_fail_closed` guard. On fresh databases, the loop-generated `<table>_tenant_isolation` policy on the 9 governance tables is dropped; production never had it. Force/enable state, ownership, grants and functions are unchanged. `lock_timeout` is 5 s.
+  - **`api/db.py`.** New `bind_tenant_session` and `tenant_session`: the existing transaction-local binding, re-applied at the start of each transaction of one Session.
+  - **Governance routes.** The learning, adaptive-intelligence and optimization routes (39 sessions) now use `tenant_session`. Previously they opened unbound sessions, and in production they only worked on a reused connection because of the wildcard.
+- **Guards:**
+  - `tools/ci/check_core_rls.py` (fg-fast) rejects any final `CREATE POLICY` with an empty-context or missing-context wildcard, a `COALESCE` context default, or an unconditional policy. It also requires the 13 tables' permissive + restrictive pair with `WITH CHECK`.
+  - `tests/test_rls_fail_closed_postgres.py` holds 203 PostgreSQL tests: A–P per table, a catalog-wide semantic guard, and path A vs path B parity.
+  - CI: added to the required Migrations Replay job, plus a pg18 service step. **This changes the CI workflow** (`.github/workflows/ci.yml`).
+  - Invariant `INV-RLS-002`.
+  - CI follow-up: editing `tools/testing/policy/` triggers the `testing-module` workflow on a PR, and its `fg-fast` job failed at `pr-base-mainline-check` (`GITHUB_PR_BASE_SHA` not set). This is a latent workflow defect: no PR had run that job since 2026-07. The fix adds the same `GITHUB_PR_BASE_SHA` env that `ci.yml` uses to that job. **This changes the CI workflow** (`.github/workflows/testing-module.yml`).
+- **Validation (local, disposable PG):**
+  - 240/240 per PG version (the new PG module plus `test_core_rls`).
+  - With the replay suite: 48 + 204 = 252.
+  - 10/10 mutations detected on both versions; files restored by SHA-256.
+  - Full gate results are in the PR description.
+- **Adjacent, not repaired:**
+  - Null-tenant exposure on 8 tables: the 5 known plus 3 found by the semantic guard (`assessment_activations`, `internal_platform_authority_events`, `platform_service_principal_events`). Classified in `CLASSIFIED_EXCEPTIONS`.
+  - 86 tables without RLS; path B reproduces the 31 `fa_*` drift tables.
+  - Unbound-session routes on unprotected `fa_*` tables (P0, FG-FA-RLS-DRIFT-001).
+  - ORM/SQL column type divergence.
+  - `SECURITY DEFINER` ownership.
+- **Not done:** no production access, deployment or migration. Customer-data acceptance remains BLOCKED. Details: `docs/security/FG_RLS_FAIL_CLOSED_001.md`.
+- **Final acceptance follow-up:**
+  - **CI root cause:** the `testing-module` `fg-fast` job (triggered by `tools/testing/policy/**`) did not pass `GITHUB_PR_BASE_SHA`. This predates the PR. The fix adds the env, plus a guard and 6 tests.
+  - **PostgreSQL CI:** both majors are asserted against the server, an unset database URL fails instead of skipping, JUnit is uploaded, and the PG18 step runs `!cancelled()`. Counts: PG16 263, PG18 215.
+  - **Runtime module** (`tests/test_rls_fail_closed_runtime_postgres.py`, 9 tests): full app, real credentials, restricted runtime role, real `init_db`.
+  - **Pre-existing control-plane v2 write defects found** (500 on PostgreSQL on `main` too): `with db.begin()` on an already-begun Session, and the ledger `seq` overflowing `::INTEGER`. Recorded separately.
+  - **Semantic guard:** now models UPDATE and DELETE, with conservative role handling. It found `assessments_activation_migration` (0199): a lead row can be moved into any tenant. 34 open findings are classified, none accepted.
+  - **0210 under a lock:** fails after 5.0 s, nothing partial, not recorded, and the retry is clean (PG16 and PG18).
+  - **Deployment coupling:** the Railway `api` service watches `main` with `checkSuites: false`, so merge is expected to deploy. Founder decision.
+  - **Older image on 0210:** starts, but governance writes fail closed (500). Recovery is forward-only.
+  - **Full-suite shard 1 on a pull request:** `tests/tools/test_mcim_docs.py::test_full_mcim_check_passes` failed. In PR CI, `tools/ci/check_mcim_docs.py` checked every PR's diff against the MCIM-docs allow-list, so any PR that did not edit MCIM docs failed. This is a latent defect: the testing-module full suite had not completed on a PR since July. The scope rule now applies only when the change touches `docs/architecture/MCIM_*`. 2 regression tests. **This changes a test-only gate's behaviour (called out).**
+
 ## ci(testing-module): FG-CI-NIGHTLY-REPAIR-001 — restore scheduled security and full-suite runs
 
 - **Finding:** audit gap 011 (`docs/audits` 2026-11-18, "Scheduled security timeout prevents full suite", P1 REPAIR). Roadmap check: `--work-class REPAIR` authorized.

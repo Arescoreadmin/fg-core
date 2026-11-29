@@ -4,5 +4,6 @@ api/control_plane.py:
   - "INV-TENANT-001"
 migrations/:
   - "INV-RLS-001"
+  - "INV-RLS-002"
 security/:
   - "INV-RLS-001"
