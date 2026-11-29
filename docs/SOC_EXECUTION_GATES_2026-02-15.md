@@ -9121,6 +9121,7 @@ There are no auth, permission, tenant-resolution, contract, schema, migration, d
 - the governance learning, adaptive-intelligence and optimization routers, which now bind the tenant per transaction;
 - `tools/ci/check_core_rls.py`: the fail-open policy check;
 - `.github/workflows/ci.yml`: the Migrations Replay job also runs the new PostgreSQL module, and adds a PostgreSQL 18 service plus a step for it;
+- `.github/workflows/testing-module.yml`: the `fg-fast` job now receives `GITHUB_PR_BASE_SHA` (as in `ci.yml`), so its `pr-base-mainline-check` can run on pull requests. This fixes a latent defect exposed by editing `tools/testing/policy/`. No gate is weakened;
 - invariant `INV-RLS-002`, tests and documentation.
 
 Ownership, grants, functions, auth, permissions, dependencies and deployment are unchanged.

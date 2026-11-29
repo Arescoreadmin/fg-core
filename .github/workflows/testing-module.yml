@@ -43,6 +43,10 @@ jobs:
     timeout-minutes: 35  # lowered from 55→35 after lane runner deduplication fix: make fg-fast (~20 min) + required-tests-gate step (~1 min) + lane runner (required_tests_gate.py only, ~1 min) = ~24 min; 35 min gives headroom. Previous 55 min accounted for removed fg-contract(~2 min) + fg-security(~21 min) + gap-audit(~1 min) in the lane runner. See docs/ci/CI_OPTIMIZATION_PLAN.md DUP-01/DUP-02/DUP-03.
     permissions:
       contents: read
+    env:
+      # Immutable PR base for `make fg-fast` -> pr-base-mainline-check (same as
+      # ci.yml). Empty on schedule/dispatch, where the gate skips.
+      GITHUB_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
     steps:
       - name: Checkout (full history)

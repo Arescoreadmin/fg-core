@@ -19,6 +19,7 @@
   - `tests/test_rls_fail_closed_postgres.py` holds 203 PostgreSQL tests: A–P per table, a catalog-wide semantic guard, and path A vs path B parity.
   - CI: added to the required Migrations Replay job, plus a pg18 service step. **This changes the CI workflow** (`.github/workflows/ci.yml`).
   - Invariant `INV-RLS-002`.
+  - CI follow-up: editing `tools/testing/policy/` triggers the `testing-module` workflow on a PR, and its `fg-fast` job failed at `pr-base-mainline-check` (`GITHUB_PR_BASE_SHA` not set). This is a latent workflow defect: no PR had run that job since 2026-07. The fix adds the same `GITHUB_PR_BASE_SHA` env that `ci.yml` uses to that job. **This changes the CI workflow** (`.github/workflows/testing-module.yml`).
 - **Validation (local, disposable PG):**
   - 240/240 per PG version (the new PG module plus `test_core_rls`).
   - With the replay suite: 48 + 204 = 252.
