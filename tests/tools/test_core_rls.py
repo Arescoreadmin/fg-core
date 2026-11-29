@@ -332,3 +332,125 @@ def test_migration_0111_uses_correct_guc():
         "0111 must not reference app.current_tenant_id in executable SQL"
     )
     assert "app.tenant_id" in sql_code, "0111 must reference app.tenant_id"
+
+
+# ---------------------------------------------------------------------------
+# FG-RLS-FAIL-CLOSED-001 — fail-open tenant policy guard
+# ---------------------------------------------------------------------------
+
+import shutil  # noqa: E402
+
+import pytest  # noqa: E402
+
+_REPAIR = "0210_rls_fail_closed_tenant_policies.sql"
+
+
+def _history(tmp_path, *, without=(), extra: str | None = None):
+    """Copy of the real migration history, optionally edited."""
+    d = tmp_path / "postgres"
+    d.mkdir()
+    for p in sorted(check_core_rls.MIGRATIONS_DIR.glob("*.sql")):
+        if p.name not in without:
+            shutil.copy(p, d / p.name)
+    if extra is not None:
+        (d / "9999_test_regression.sql").write_text(extra)
+    return d
+
+
+def _codes(failures: list[str]) -> set[str]:
+    return {f.split()[0] for f in failures}
+
+
+def test_fail_open_guard_passes_on_actual_migrations():
+    assert check_core_rls.fail_open_policy_failures(check_core_rls.MIGRATIONS_DIR) == []
+
+
+def test_fail_open_guard_detects_omitted_repair_migration(tmp_path):
+    failures = check_core_rls.fail_open_policy_failures(
+        _history(tmp_path, without={_REPAIR})
+    )
+    flagged = {f.split()[1].split(" ")[0] for f in failures if "WILDCARD" in f}
+    assert "fa_governance_learning_records.fa_glr_tenant_isolation" in flagged
+    assert "control_plane_commands.cp_commands_tenant_isolation" in flagged
+    assert any(
+        f.startswith("UNCONDITIONAL_POLICY") and "control_plane_command_receipts" in f
+        for f in failures
+    )
+    wildcard_tables = {
+        f.split()[1].split(".")[0]
+        for f in failures
+        if f.startswith(("EMPTY_CONTEXT", "MISSING_CONTEXT", "UNCONDITIONAL"))
+    }
+    assert wildcard_tables == set(check_core_rls.FAIL_CLOSED_POLICY_TABLES)
+
+
+@pytest.mark.parametrize(
+    "using, code",
+    [
+        (
+            "tenant_id = current_setting('app.tenant_id', true)"
+            " OR current_setting('app.tenant_id', true) = ''",
+            "EMPTY_CONTEXT_WILDCARD",
+        ),
+        (
+            "current_setting('app.tenant_id', true) IS NULL"
+            " OR tenant_id = current_setting('app.tenant_id', true)",
+            "MISSING_CONTEXT_WILDCARD",
+        ),
+        (
+            "tenant_id = COALESCE(current_setting('app.tenant_id', true), tenant_id)",
+            "COALESCE_CONTEXT_DEFAULT",
+        ),
+        ("true", "UNCONDITIONAL_POLICY"),
+    ],
+)
+def test_fail_open_guard_detects_each_pattern_on_any_table(tmp_path, using, code):
+    extra = f"CREATE POLICY t_any_isolation ON some_new_table\n    USING ({using});\n"
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert [f for f in failures if f.startswith(code)] == [
+        f"{code:<26}some_new_table.t_any_isolation (9999_test_regression.sql)"
+    ]
+
+
+def test_fail_open_guard_detects_reintroduced_policy_after_repair(tmp_path):
+    extra = (
+        "DROP POLICY IF EXISTS fa_glr_tenant_isolation"
+        " ON fa_governance_learning_records;\n"
+        "CREATE POLICY fa_glr_tenant_isolation ON fa_governance_learning_records\n"
+        "    AS PERMISSIVE FOR ALL TO PUBLIC\n"
+        "    USING (tenant_id = current_setting('app.tenant_id', true)"
+        " OR current_setting('app.tenant_id', true) = '')\n"
+        "    WITH CHECK (tenant_id = current_setting('app.tenant_id', true));\n"
+    )
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert _codes(failures) == {"EMPTY_CONTEXT_WILDCARD"}
+
+
+def test_fail_open_guard_requires_the_restrictive_guard(tmp_path):
+    extra = (
+        "DROP POLICY IF EXISTS control_plane_heartbeats_tenant_fail_closed"
+        " ON control_plane_heartbeats;\n"
+    )
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert _codes(failures) == {"FAIL_CLOSED_POLICY_SET"}
+
+
+def test_fail_open_guard_requires_with_check(tmp_path):
+    extra = (
+        "DROP POLICY IF EXISTS fa_gpb_tenant_isolation ON fa_governance_playbooks;\n"
+        "CREATE POLICY fa_gpb_tenant_isolation ON fa_governance_playbooks\n"
+        "    AS PERMISSIVE FOR ALL TO PUBLIC\n"
+        "    USING (tenant_id = current_setting('app.tenant_id', true));\n"
+    )
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert failures == [
+        "FAIL_CLOSED_NO_WITH_CHECK  fa_governance_playbooks.fa_gpb_tenant_isolation"
+    ]
+
+
+def test_main_fails_when_fail_open_policy_is_added(tmp_path, monkeypatch):
+    extra = "CREATE POLICY t_open ON control_plane_heartbeats USING (true);\n"
+    monkeypatch.setattr(
+        check_core_rls, "MIGRATIONS_DIR", _history(tmp_path, extra=extra)
+    )
+    assert check_core_rls.main() == 1

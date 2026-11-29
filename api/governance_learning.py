@@ -18,10 +18,9 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request, status
-from sqlalchemy.orm import Session
 
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from services.governance_learning.engine import GovernanceLearningEngine
 from services.governance_learning.schemas import (
     IngestOutcomeRequest,
@@ -49,7 +48,7 @@ router = APIRouter(tags=["governance-learning"])
 )
 def get_dashboard(request: Request) -> LearningDashboardResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceLearningEngine(db, tenant_id).get_dashboard()
 
 
@@ -72,7 +71,7 @@ def list_learning_records(
     offset: int = Query(default=0, ge=0),
 ) -> LearningRecordListResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceLearningEngine(db, tenant_id).list_records(
             learning_category=learning_category,
             remediation_category=remediation_category,
@@ -98,7 +97,7 @@ def list_aggregates(
     offset: int = Query(default=0, ge=0),
 ) -> LearningAggregateListResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceLearningEngine(db, tenant_id).list_aggregates(
             limit=limit, offset=offset
         )
@@ -116,7 +115,7 @@ def list_aggregates(
 )
 def get_recommendations(request: Request) -> RecommendationListResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceLearningEngine(db, tenant_id).get_recommendations()
 
 
@@ -135,7 +134,7 @@ def get_top_performers(
     limit: int = Query(default=5, ge=1, le=50),
 ) -> LearningAggregateListResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceLearningEngine(db, tenant_id).get_top_performers(limit=limit)
 
 
@@ -154,7 +153,7 @@ def get_top_failures(
     limit: int = Query(default=5, ge=1, le=50),
 ) -> LearningAggregateListResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceLearningEngine(db, tenant_id).get_failures(limit=limit)
 
 
@@ -170,7 +169,7 @@ def get_top_failures(
 )
 def get_momentum(request: Request) -> GovernanceMomentumResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceLearningEngine(db, tenant_id).get_momentum()
 
 
@@ -186,7 +185,7 @@ def get_momentum(request: Request) -> GovernanceMomentumResponse:
 )
 def get_cgin_snapshot(request: Request) -> LearningCGINSnapshot:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceLearningEngine(db, tenant_id).get_cgin_snapshot()
 
 
@@ -206,7 +205,7 @@ def ingest_outcome(
     request: Request,
 ):
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceLearningEngine(db, tenant_id).ingest_outcome(body)
 
 
@@ -226,5 +225,5 @@ def recalculate(
     request: Request,
 ):
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return GovernanceLearningEngine(db, tenant_id).recalculate(body)

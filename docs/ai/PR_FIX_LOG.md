@@ -1,3 +1,37 @@
+## fix(security): FG-RLS-FAIL-CLOSED-001 — enforce fail-closed PostgreSQL tenant policies
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED on `main` `987eb5762`. P0 item from FG-PRODUCTION-RLS-PROOF-001 (the production read-only catalog probe of 2026-11-28; that evidence stays outside the repository).
+- **Finding:** in production these 13 policies are active for the restricted runtime role `fg_app`:
+  - `cp_commands_tenant_isolation`, `cp_event_ledger_tenant_isolation` and `cp_heartbeats_tenant_isolation` (0027) grant on `ctx IS NULL OR ctx = ''`. The ledger policy also grants on a tenant-less row.
+  - nine `fa_governance_*` policies (0139–0141) grant on `ctx = ''`.
+  - `cp_receipts_via_commands_isolation` is `USING (true)`.
+
+  `app.tenant_id` is transaction-local, so every reused pooled connection reports `''` after a commit or rollback.
+- **Reproduction on unchanged `main`:** synthetic tenants, a NOSUPERUSER/NOBYPASSRLS non-owner role and a real pool of size 1, on PG 16.13 and PG 18.4. Both gave 98 failed, 103 passed, 2 errors.
+  - Context emptied by commit: all 13 tables exposed both tenants, and cross-tenant inserts were accepted.
+  - Context never set: the control-plane tables and receipts were exposed.
+- **Fix:**
+  - **Migration 0210.** Each policy is re-created fail-closed: a non-blank context equal to the row tenant, and for receipts the tenant of the parent command. Each has `WITH CHECK`, plus a RESTRICTIVE `<table>_tenant_fail_closed` guard. On fresh databases, the loop-generated `<table>_tenant_isolation` policy on the 9 governance tables is dropped; production never had it. Force/enable state, ownership, grants and functions are unchanged. `lock_timeout` is 5 s.
+  - **`api/db.py`.** New `bind_tenant_session` and `tenant_session`: the existing transaction-local binding, re-applied at the start of each transaction of one Session.
+  - **Governance routes.** The learning, adaptive-intelligence and optimization routes (39 sessions) now use `tenant_session`. Previously they opened unbound sessions, and in production they only worked on a reused connection because of the wildcard.
+- **Guards:**
+  - `tools/ci/check_core_rls.py` (fg-fast) rejects any final `CREATE POLICY` with an empty-context or missing-context wildcard, a `COALESCE` context default, or an unconditional policy. It also requires the 13 tables' permissive + restrictive pair with `WITH CHECK`.
+  - `tests/test_rls_fail_closed_postgres.py` holds 203 PostgreSQL tests: A–P per table, a catalog-wide semantic guard, and path A vs path B parity.
+  - CI: added to the required Migrations Replay job, plus a pg18 service step. **This changes the CI workflow** (`.github/workflows/ci.yml`).
+  - Invariant `INV-RLS-002`.
+- **Validation (local, disposable PG):**
+  - 240/240 per PG version (the new PG module plus `test_core_rls`).
+  - With the replay suite: 48 + 204 = 252.
+  - 10/10 mutations detected on both versions; files restored by SHA-256.
+  - Full gate results are in the PR description.
+- **Adjacent, not repaired:**
+  - Null-tenant exposure on 8 tables: the 5 known plus 3 found by the semantic guard (`assessment_activations`, `internal_platform_authority_events`, `platform_service_principal_events`). Classified in `CLASSIFIED_EXCEPTIONS`.
+  - 86 tables without RLS; path B reproduces the 31 `fa_*` drift tables.
+  - Unbound-session routes on unprotected `fa_*` tables (P0, FG-FA-RLS-DRIFT-001).
+  - ORM/SQL column type divergence.
+  - `SECURITY DEFINER` ownership.
+- **Not done:** no production access, deployment or migration. Customer-data acceptance remains BLOCKED. Details: `docs/security/FG_RLS_FAIL_CLOSED_001.md`.
+
 ## ci(testing-module): FG-CI-NIGHTLY-REPAIR-001 — restore scheduled security and full-suite runs
 
 - **Finding:** audit gap 011 (`docs/audits` 2026-11-18, "Scheduled security timeout prevents full suite", P1 REPAIR). Roadmap check: `--work-class REPAIR` authorized.

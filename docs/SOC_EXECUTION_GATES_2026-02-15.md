@@ -9112,3 +9112,36 @@ There are no auth, permission, tenant-resolution, contract, schema, migration, d
 8. **Concurrent admission serialized (review follow-up).** Two overlapping requests could both pass the live-run check and both execute (reproduced on real PostgreSQL). The engagement row is now locked `FOR UPDATE` from that check through the initiation commit, with a bounded `lock_timeout`; the loser receives a controlled 409 and writes nothing. The lock is tenant-scoped by RLS and never held during the connector's work. Proven with overlapping sessions, a burst, lock release on every outcome, tenant scoping and lease supersession.
 9. **Failure details no longer persisted or logged.** Persisted failure reasons, audit rejection reasons and logs carry only a stable code and the exception class; previously a database error's SQL text and bound parameters were persisted. Proven for application and database exceptions. Other `field_assessment` scanners still persist exception text (recorded, separate authorization).
 
+
+## 2026-11-28 - fix(security): fail-closed PostgreSQL tenant policies (FG-RLS-FAIL-CLOSED-001)
+
+**Scope:**
+- migration `0210_rls_fail_closed_tenant_policies.sql` (13 tables, RLS policies only);
+- `api/db.py`: `bind_tenant_session` and `tenant_session` on the existing transaction-local binding;
+- the governance learning, adaptive-intelligence and optimization routers, which now bind the tenant per transaction;
+- `tools/ci/check_core_rls.py`: the fail-open policy check;
+- `.github/workflows/ci.yml`: the Migrations Replay job also runs the new PostgreSQL module, and adds a PostgreSQL 18 service plus a step for it;
+- invariant `INV-RLS-002`, tests and documentation.
+
+Ownership, grants, functions, auth, permissions, dependencies and deployment are unchanged.
+
+**Finding:** production (read-only catalog probe, 2026-11-28) has 12 tenant policies that grant access when `app.tenant_id` is missing or empty, plus `USING (true)` on `control_plane_command_receipts`. All are active for the restricted runtime role. A reused pooled connection reports `''` after commit. On synthetic data, that exposed every tenant in all 13 tables and accepted cross-tenant writes. No production breach was established.
+
+**Security analysis:**
+
+1. **Fail-closed rule.** A row is visible or writable only when the context is non-blank and equal to its tenant. For receipts, the tenant is that of the parent command. Missing, empty, whitespace-only, unknown or malformed context matches nothing. There is no NULL-tenant or administrative wildcard.
+2. **Defense in depth.** A RESTRICTIVE guard per table means a later permissive policy cannot widen access (proven). `WITH CHECK` on both policies blocks cross-tenant inserts and moving a row to another tenant.
+3. **No new privilege.** No BYPASSRLS, no ownership change, no FORCE change, no new functions. The binding helper reuses the canonical `set_config(..., true)` statement.
+4. **Legitimate paths.** The governance routes previously depended on the wildcard; they now bind the server-resolved tenant per transaction. The control-plane tenant-less "global admin" path is unreachable in production and gets no replacement.
+5. **Regression guards.**
+   - The static check in `fg-fast`.
+   - The PostgreSQL proof and the catalog-wide semantic guard in the required Migrations Replay job, on PostgreSQL 16 and 18.
+   - Ten mutations, each detected.
+6. **Residual risk.**
+   - 86 tables without RLS.
+   - Null-tenant exposure on 8 tables (3 newly found).
+   - Superuser-owned `SECURITY DEFINER` lookups.
+   - Unbound-session routes on unprotected tables.
+   - Deployment holds a 5-second lock on each table, and whether Railway keeps the previous deployment serving if startup fails is unverified.
+
+   Customer-data acceptance remains BLOCKED.

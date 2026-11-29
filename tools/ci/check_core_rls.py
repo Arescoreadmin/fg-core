@@ -7,6 +7,11 @@ Connector tables are validated by check_connectors_rls.py.
 This check validates all remaining non-FA tables with tenant_id have:
   1. ALTER TABLE <table> ENABLE ROW LEVEL SECURITY; (in any migration)
   2. CREATE POLICY <table>_tenant_isolation ON <table> (in any migration)
+
+and, for every table including fa_* (FG-RLS-FAIL-CLOSED-001), that no final
+CREATE POLICY definition grants access on a missing or empty tenant context
+or unconditionally, and that the tables repaired by migration 0210 keep their
+fail-closed permissive + restrictive policy pair with WITH CHECK.
 """
 
 from __future__ import annotations
@@ -74,8 +79,9 @@ _NONSTANDARD_POLICY_TABLES: frozenset[str] = frozenset(
         # 0081_portal_grant_audit_append_only.sql: portal_grant_audit_select +
         # portal_grant_audit_insert (append-only; tenant scope via portal_grants FK)
         "portal_grant_audit_events",
-        # 0027: control_plane_command_receipts — no tenant_id col; RLS-enabled but
-        # no tenant policy (receipts reference commands by id, not tenant-scoped directly)
+        # 0027: control_plane_command_receipts — no tenant_id col; tenant scope via
+        # the parent command (0210: cp_receipts_via_commands_isolation joins
+        # control_plane_commands on command_id under the bound tenant)
         "control_plane_command_receipts",
     }
 )
@@ -123,6 +129,112 @@ _PLATFORM_IDENTITY_TABLES: frozenset[str] = frozenset(
         "tenant_lifecycle_transitions",
     }
 )
+
+
+# FG-RLS-FAIL-CLOSED-001 — fail-open tenant policy guard (all tables, incl. fa_*).
+#
+# Computes the final definition of every policy created by a plain
+# CREATE POLICY statement (migration order, DROP POLICY honoured) and rejects
+# definitions that grant access on a missing or empty tenant context or
+# unconditionally. Policies created by dynamic SQL inside DO blocks are not
+# visible here. The semantic catalog guard in
+# tests/test_rls_fail_closed_postgres.py evaluates every policy on a migrated
+# PostgreSQL database instead.
+_POLICY_CREATE_RE = re.compile(
+    r"CREATE\s+POLICY\s+(\w+)\s+ON\s+(?:public\.)?(\w+)\b(.*?);",
+    re.IGNORECASE | re.DOTALL,
+)
+_POLICY_DROP_RE = re.compile(
+    r"DROP\s+POLICY\s+(?:IF\s+EXISTS\s+)?(\w+)\s+ON\s+(?:public\.)?(\w+)",
+    re.IGNORECASE,
+)
+_CTX = r"current_setting\(\s*'app\.tenant_id'\s*(?:,\s*true\s*)?\)"
+_FAIL_OPEN_PATTERNS: dict[str, re.Pattern[str]] = {
+    # ... OR current_setting('app.tenant_id', true) = ''   (reused pooled connection)
+    "EMPTY_CONTEXT_WILDCARD": re.compile(_CTX + r"\s*=\s*''", re.IGNORECASE),
+    # ... OR current_setting('app.tenant_id', true) IS NULL (context never set)
+    "MISSING_CONTEXT_WILDCARD": re.compile(_CTX + r"\s+IS\s+NULL", re.IGNORECASE),
+    # COALESCE(current_setting(...), <default>) turns a missing context into a value
+    "COALESCE_CONTEXT_DEFAULT": re.compile(
+        r"COALESCE\s*\(\s*(?:NULLIF\s*\(\s*)?" + _CTX, re.IGNORECASE
+    ),
+    "UNCONDITIONAL_POLICY": re.compile(
+        r"\b(?:USING|WITH\s+CHECK)\s*\(\s*true\s*\)", re.IGNORECASE
+    ),
+}
+# Final policies allowed to match a pattern above. Each entry must name its
+# reason; the set is empty after migration 0210 and should stay that way.
+_FAIL_OPEN_ACKNOWLEDGED: dict[tuple[str, str], str] = {}
+
+# Tables repaired by 0210: the final state must be exactly the corrected
+# permissive policy plus the <table>_tenant_fail_closed RESTRICTIVE guard,
+# both with WITH CHECK. tests/test_rls_fail_closed_postgres.py proves the
+# runtime behaviour of the same set.
+FAIL_CLOSED_POLICY_TABLES: dict[str, str] = {
+    "control_plane_commands": "cp_commands_tenant_isolation",
+    "control_plane_event_ledger": "cp_event_ledger_tenant_isolation",
+    "control_plane_heartbeats": "cp_heartbeats_tenant_isolation",
+    "control_plane_command_receipts": "cp_receipts_via_commands_isolation",
+    "fa_governance_learning_records": "fa_glr_tenant_isolation",
+    "fa_governance_learning_aggregates": "fa_gla_tenant_isolation",
+    "fa_governance_recommendation_history": "fa_grh_tenant_isolation",
+    "fa_governance_recommendation_outcomes": "fa_gro_tenant_isolation",
+    "fa_governance_accuracy_aggregates": "fa_gaa_tenant_isolation",
+    "fa_governance_playbooks": "fa_gpb_tenant_isolation",
+    "fa_governance_optimization_decisions": "fa_god_tenant_isolation",
+    "fa_governance_optimization_aggregates": "fa_goa_tenant_isolation",
+    "fa_governance_optimization_snapshots": "fa_gos_tenant_isolation",
+}
+
+
+def final_policies(migrations_dir: Path) -> dict[tuple[str, str], tuple[str, str]]:
+    """(table, policy) -> (migration file, policy body) after all migrations."""
+    final: dict[tuple[str, str], tuple[str, str]] = {}
+    for p in sorted(migrations_dir.glob("*.sql")):
+        sql = _SQL_LINE_COMMENT_RE.sub("", p.read_text(encoding="utf-8"))
+        events = [(m.start(), True, m) for m in _POLICY_CREATE_RE.finditer(sql)]
+        events += [(m.start(), False, m) for m in _POLICY_DROP_RE.finditer(sql)]
+        for _, created, m in sorted(events, key=lambda e: e[0]):
+            key = (m.group(2).lower(), m.group(1).lower())
+            if created:
+                final[key] = (p.name, m.group(3))
+            else:
+                final.pop(key, None)
+    return final
+
+
+def fail_open_policy_failures(migrations_dir: Path) -> list[str]:
+    final = final_policies(migrations_dir)
+    created = {
+        m.group(1).lower()
+        for p in sorted(migrations_dir.glob("*.sql"))
+        for m in _CREATE_TABLE_RE.finditer(p.read_text(encoding="utf-8"))
+    }
+    failures: list[str] = []
+    for (table, policy), (fname, body) in sorted(final.items()):
+        if (table, policy) in _FAIL_OPEN_ACKNOWLEDGED:
+            continue
+        for code, pattern in _FAIL_OPEN_PATTERNS.items():
+            if pattern.search(body):
+                failures.append(f"{code:<26}{table}.{policy} ({fname})")
+    for table, permissive in sorted(FAIL_CLOSED_POLICY_TABLES.items()):
+        if table not in created:
+            continue  # not part of the history under check
+        guard = f"{table}_tenant_fail_closed"
+        names = {p for (t, p) in final if t == table}
+        if names != {permissive, guard}:
+            failures.append(
+                f"FAIL_CLOSED_POLICY_SET     {table}: {sorted(names)}"
+                f" (expected {sorted({permissive, guard})})"
+            )
+            continue
+        for name, kind in ((permissive, "PERMISSIVE"), (guard, "RESTRICTIVE")):
+            body = final[(table, name)][1]
+            if not re.search(rf"\bAS\s+{kind}\b", body, re.IGNORECASE):
+                failures.append(f"FAIL_CLOSED_NOT_{kind:<11}{table}.{name}")
+            if not re.search(r"\bWITH\s+CHECK\b", body, re.IGNORECASE):
+                failures.append(f"FAIL_CLOSED_NO_WITH_CHECK  {table}.{name}")
+    return failures
 
 
 def _is_excluded(table: str) -> bool:
@@ -191,6 +303,7 @@ def main() -> int:
                 f"WRONG_GUC_NAME      {p.name}"
                 " (uses app.current_tenant_id; must use app.tenant_id)"
             )
+    failures.extend(fail_open_policy_failures(MIGRATIONS_DIR))
     for table in sorted(tables_with_tenant):
         if _is_excluded(table):
             continue

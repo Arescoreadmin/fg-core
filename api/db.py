@@ -5,6 +5,7 @@ import logging
 import os
 import sqlite3
 from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
@@ -2045,6 +2046,11 @@ def get_db(*, sqlite_path: str | None = None) -> Iterator[Session]:
     yield from get_db_no_request(sqlite_path=sqlite_path)
 
 
+# Transaction-local (is_local=true): cleared by COMMIT/ROLLBACK, never left on a
+# pooled connection for its next user.
+_TENANT_CONTEXT_SQL = text("SELECT set_config('app.tenant_id', :tenant_id, true)")
+
+
 def set_tenant_context(session: Session, tenant_id: str) -> None:
     """
     Optional: Postgres-only session context binding via set_config.
@@ -2055,7 +2061,41 @@ def set_tenant_context(session: Session, tenant_id: str) -> None:
         return
     if not tenant_id:
         raise RuntimeError("tenant_id required")
-    session.execute(
-        text("SELECT set_config('app.tenant_id', :tenant_id, true)"),
-        {"tenant_id": tenant_id},
-    )
+    session.execute(_TENANT_CONTEXT_SQL, {"tenant_id": tenant_id})
+
+
+def bind_tenant_session(session: Session, tenant_id: str) -> None:
+    """Bind *tenant_id* for every transaction of *session* (Postgres only).
+
+    ``set_tenant_context`` is transaction-local: a commit or rollback clears it,
+    and later statements on the same Session run with an empty context, which
+    the fail-closed RLS policies (FG-RLS-FAIL-CLOSED-001, migration 0210)
+    answer with no rows. This applies the same transaction-local binding now
+    and again at the start of each later transaction of this Session, so the
+    binding never outlives the Session and never reaches a pooled connection's
+    next user. A Session is bound to one tenant for its lifetime.
+    """
+    if not tenant_id or not tenant_id.strip():
+        raise RuntimeError("tenant_id required")
+    bound = session.info.get("fg_tenant_id")
+    if bound is not None and bound != tenant_id:
+        raise RuntimeError("session already bound to another tenant")
+    session.info["fg_tenant_id"] = tenant_id
+    bind = getattr(session, "bind", None)
+    if bind is None or getattr(bind.dialect, "name", "") != "postgresql":
+        return
+    if bound is None:
+
+        def _bind_new_transaction(_session: Session, _transaction, connection) -> None:
+            connection.execute(_TENANT_CONTEXT_SQL, {"tenant_id": tenant_id})
+
+        sa_event.listen(session, "after_begin", _bind_new_transaction)
+    set_tenant_context(session, tenant_id)
+
+
+@contextmanager
+def tenant_session(tenant_id: str) -> Iterator[Session]:
+    """A Session on the runtime engine bound to *tenant_id* for its lifetime."""
+    with Session(get_engine()) as db:
+        bind_tenant_session(db, tenant_id)
+        yield db

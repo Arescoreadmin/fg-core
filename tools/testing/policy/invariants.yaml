@@ -12,3 +12,14 @@
   enforced_by:
     - test_nodeid: "tests/security/test_testing_runs_rls.py::test_rls_policy_rejects_unbound_reads"
       lane: "fg-security"
+- id: "INV-RLS-002"
+  severity: "critical"
+  description: "Tenant RLS policies fail closed: a missing, empty, blank or unknown app.tenant_id grants no tenant row, and no permissive policy can widen the repaired tables (FG-RLS-FAIL-CLOSED-001)"
+  owner: "security-platform"
+  enforced_by:
+    - test_nodeid: "tests/tools/test_core_rls.py::test_fail_open_guard_passes_on_actual_migrations"
+      lane: "fg-fast"
+    - test_nodeid: "tests/test_rls_fail_closed_postgres.py::test_catalog_has_no_unclassified_fail_open_policy"
+      lane: "migrations-replay"
+    - test_nodeid: "tests/test_rls_fail_closed_postgres.py::test_m_reused_pooled_connection_stays_isolated"
+      lane: "migrations-replay"

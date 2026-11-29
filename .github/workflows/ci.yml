@@ -338,6 +338,21 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=20
+      # FG-RLS-FAIL-CLOSED-001: production runs PostgreSQL 18; the fail-closed
+      # RLS proof runs on both supported majors.
+      postgres18:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: fg_user
+          POSTGRES_PASSWORD: fg_password
+          POSTGRES_DB: frostgate
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U fg_user -d frostgate"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     env:
       FG_ENV: test
       FG_DB_BACKEND: postgres
@@ -361,7 +376,12 @@ jobs:
           build-venv: "true"
 
       - name: Run migration replay test
-        run: pytest -q -s tests/test_migrations_postgres_replay.py
+        run: pytest -q -s tests/test_migrations_postgres_replay.py tests/test_rls_fail_closed_postgres.py
+
+      - name: Fail-closed RLS proof on PostgreSQL 18
+        env:
+          FG_DB_URL: postgresql+psycopg://fg_user:fg_password@127.0.0.1:5433/frostgate
+        run: pytest -q tests/test_rls_fail_closed_postgres.py
 
       - name: Upload migration replay artifacts
         if: always()
