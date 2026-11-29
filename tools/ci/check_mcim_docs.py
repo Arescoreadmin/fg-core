@@ -374,13 +374,25 @@ def _status_files(root: Path) -> list[tuple[str, str]]:
     return entries
 
 
+MCIM_DOC_PREFIX = "docs/architecture/MCIM_"
+
+
 def validate_changed_paths(root: Path) -> list[str]:
+    """An MCIM documentation change must stay within ALLOWED_CHANGED_PATHS.
+
+    The scope rule applies only to a change that touches the MCIM documents.
+    It used to apply to every change, so in pull-request CI (where
+    GITHUB_BASE_REF is set) it failed every PR that did not edit MCIM docs
+    (FG-RLS-FAIL-CLOSED-001, PR #938, nightly shard 1).
+    """
     errors: list[str] = []
     pr_files = _pr_diff_files(root)
     if pr_files is not None:
         entries: list[tuple[str, str]] = [("diff", p) for p in pr_files]
     else:
         entries = _status_files(root)
+    if not any(path.startswith(MCIM_DOC_PREFIX) for _, path in entries):
+        return errors  # not an MCIM documentation change
     for status, path in entries:
         if status == "??" and any(
             path.startswith(prefix) for prefix in IGNORED_STATUS_PREFIXES

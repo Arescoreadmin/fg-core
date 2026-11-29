@@ -41,6 +41,7 @@
   - **0210 under a lock:** fails after 5.0 s, nothing partial, not recorded, and the retry is clean (PG16 and PG18).
   - **Deployment coupling:** the Railway `api` service watches `main` with `checkSuites: false`, so merge is expected to deploy. Founder decision.
   - **Older image on 0210:** starts, but governance writes fail closed (500). Recovery is forward-only.
+  - **Full-suite shard 1 on a pull request:** `tests/tools/test_mcim_docs.py::test_full_mcim_check_passes` failed. In PR CI, `tools/ci/check_mcim_docs.py` checked every PR's diff against the MCIM-docs allow-list, so any PR that did not edit MCIM docs failed. This is a latent defect: the testing-module full suite had not completed on a PR since July. The scope rule now applies only when the change touches `docs/architecture/MCIM_*`. 2 regression tests. **This changes a test-only gate's behaviour (called out).**
 
 ## ci(testing-module): FG-CI-NIGHTLY-REPAIR-001 — restore scheduled security and full-suite runs
 

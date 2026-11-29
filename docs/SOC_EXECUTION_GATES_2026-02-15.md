@@ -9155,3 +9155,4 @@ No gate is weakened. Residual risks added:
 - control-plane v2 write routes fail on PostgreSQL (pre-existing);
 - the activation-migration policy allows moving a lead assessment into any tenant;
 - merge is expected to deploy to production automatically (`checkSuites: false`).
+- `tools/ci/check_mcim_docs.py`: the MCIM changed-path allow-list applies only to changes touching `docs/architecture/MCIM_*`. It previously failed every pull request in the PR-triggered full suite. The document content checks are unchanged.

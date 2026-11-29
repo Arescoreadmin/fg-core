@@ -224,6 +224,8 @@ The repair adds `GITHUB_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}` 
 
 `tools/ci/check_testing_module_workflow.py` now fails when a workflow with a `pull_request` trigger runs a Make target that reaches `pr-base-mainline-check` without that exact value. The targets are derived from the Makefile dependency graph. It flags the pre-repair workflow, and 6 new tests cover it.
 
+**Full-suite shard on pull requests.** Because this PR touches `migrations/` and workflows, the PR-triggered full suite ran. Shard 1 failed one test, `test_mcim_docs.py::test_full_mcim_check_passes`. `check_mcim_docs.py` applied an MCIM-docs-only changed-path allow-list to every PR diff. The scope rule now applies only to changes touching `docs/architecture/MCIM_*`, and 2 regression tests cover it. The other 9 shards passed.
+
 **High-risk path detector.** It classifies `migrations/` and `.github/workflows/` as high-risk, so the full suite runs for this PR. It does not classify `tools/testing/policy/`, `api/db.py` or `tools/ci/check_core_rls.py`. Its diff falls back to "not high-risk" when `git diff` fails (`|| true`). These are observations; no change was made.
 
 ### PostgreSQL CI
