@@ -495,8 +495,10 @@ def test_fa_drift_omitted_repair_migration_is_caught(tmp_path):
         _history(tmp_path, without={_FA_DRIFT})
     )
     unforced = {f.split()[1] for f in failures if f.startswith("FA_DRIFT_NOT_FORCED")}
+    disabled = {f.split()[1] for f in failures if f.startswith("FA_DRIFT_NOT_ENABLED")}
     unpaired = {f.split()[1].rstrip(":") for f in failures if "POLICY_SET" in f}
     assert unforced == unpaired == set(check_core_rls.FA_DRIFT_REPAIRED_TABLES)
+    assert disabled <= unforced
 
 
 def test_fa_drift_table_omitted_from_the_migration_is_caught(tmp_path):
@@ -510,7 +512,17 @@ def test_fa_drift_table_omitted_from_the_migration_is_caught(tmp_path):
     )
     failures = check_core_rls.fail_open_policy_failures(d)
     assert {f.split()[1].rstrip(":") for f in failures} == {"fa_verifications"}
-    assert _codes(failures) == {"FA_DRIFT_NOT_FORCED", "FAIL_CLOSED_POLICY_SET"}
+    assert _codes(failures) == {
+        "FA_DRIFT_NOT_ENABLED",
+        "FA_DRIFT_NOT_FORCED",
+        "FAIL_CLOSED_POLICY_SET",
+    }
+
+
+def test_fa_drift_later_disable_rls_is_caught(tmp_path):
+    extra = "ALTER TABLE fa_evidence DISABLE ROW LEVEL SECURITY;\n"
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert failures == ["FA_DRIFT_NOT_ENABLED      fa_evidence"]
 
 
 def test_fa_drift_later_no_force_is_caught(tmp_path):

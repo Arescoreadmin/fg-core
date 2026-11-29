@@ -306,6 +306,18 @@ def final_force_state(migrations_dir: Path) -> dict[str, bool]:
     return state
 
 
+def final_enable_state(migrations_dir: Path) -> dict[str, bool]:
+    """table -> True (ENABLE) / False (DISABLE) ROW LEVEL SECURITY at the end."""
+    state: dict[str, bool] = {}
+    for p in sorted(migrations_dir.glob("*.sql")):
+        sql = _SQL_LINE_COMMENT_RE.sub("", p.read_text(encoding="utf-8"))
+        ops = [(m.start(), True, m.group(1)) for m in _RLS_ENABLE_RE.finditer(sql)]
+        ops += [(m.start(), False, m.group(1)) for m in _RLS_DISABLE_RE.finditer(sql)]
+        for _, enabled, table in sorted(ops):
+            state[table.lower()] = enabled
+    return state
+
+
 def first_created_in(migrations_dir: Path) -> dict[str, str]:
     """table -> migration version (4-digit prefix) of its first CREATE TABLE."""
     first: dict[str, str] = {}
@@ -329,9 +341,12 @@ def fail_open_policy_failures(migrations_dir: Path) -> list[str]:
     pairs = dict(FAIL_CLOSED_POLICY_TABLES)
     pairs.update({t: f"{t}_tenant_isolation" for t in FA_DRIFT_REPAIRED_TABLES})
     forced = final_force_state(migrations_dir)
+    enabled = final_enable_state(migrations_dir)
     for table, (_, _, consulted) in sorted(FA_DRIFT_REPAIRED_TABLES.items()):
         if table not in created:
             continue  # not part of the history under check
+        if enabled.get(table) is not True:
+            failures.append(f"FA_DRIFT_NOT_ENABLED      {table}")
         if forced.get(table) is not True:
             failures.append(f"FA_DRIFT_NOT_FORCED       {table}")
         body = final.get((table, f"{table}_tenant_fail_closed"), ("", ""))[1]
