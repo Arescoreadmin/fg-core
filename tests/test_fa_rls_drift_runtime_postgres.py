@@ -682,3 +682,145 @@ def test_scan_evidence_capture_under_the_route_binding(rt: Runtime) -> None:
             ), t
     finally:
         db.close()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Preventive tables (protected in production; same rule now stated in 0211)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_connector_schedules_under_the_route_binding(
+    rt: Runtime,
+) -> None:
+    """Scheduler service with the binding auth_ctx_db_session applies. (The
+    POST route itself returns 500 on PostgreSQL on unchanged main too: it
+    reads the committed row back on a connection whose transaction-local
+    context the commit cleared -> ObjectDeletedError. The table is already
+    forced in production; tracked with the post-commit tenant-context item.)"""
+    from api.db import get_sessionmaker, set_tenant_context
+    from services.connectors.drift.scheduler import list_schedules, upsert_schedule
+
+    eng_a = _engagement(rt, "A")
+    before = rt.rows("fa_connector_schedules")
+    db = get_sessionmaker()()
+    try:
+        set_tenant_context(db, rt.tenants["A"])
+        schedule, is_new = upsert_schedule(
+            db,
+            tenant_id=rt.tenants["A"],
+            engagement_id=eng_a,
+            source_type="web_headers",
+            cron_expression="0 3 * * 1",
+            created_by="syn",
+        )
+        assert is_new and schedule.tenant_id == rt.tenants["A"]
+        db.commit()
+        set_tenant_context(db, rt.tenants["A"])  # re-bind for the next unit of work
+        assert [
+            x.engagement_id
+            for x in list_schedules(db, tenant_id=rt.tenants["A"], engagement_id=eng_a)
+        ] == [eng_a]
+        db.rollback()
+        set_tenant_context(db, rt.tenants["B"])
+        assert list_schedules(db, tenant_id=rt.tenants["A"], engagement_id=eng_a) == []
+        db.rollback()
+        with pytest.raises(DBAPIError, match="row-level security"):
+            set_tenant_context(db, rt.tenants["B"])
+            upsert_schedule(
+                db,
+                tenant_id=rt.tenants["A"],
+                engagement_id=eng_a,
+                source_type="dns_email",
+                cron_expression="0 4 * * 1",
+                created_by="syn",
+            )
+            db.flush()
+        db.rollback()
+    finally:
+        db.close()
+    assert rt.rows("fa_connector_schedules") == {"A": before["A"] + 1, "B": before["B"]}
+    assert (
+        _fa(rt, "GET", f"/engagements/{eng_a}/connector-schedules", "A").status_code
+        == 200
+    )
+    assert (
+        _fa(rt, "GET", f"/engagements/{eng_a}/connector-schedules", "B").status_code
+        == 404
+    )
+
+
+def test_legal_hold_and_lock_write_lifecycle_tables_under_the_route_binding(
+    rt: Runtime,
+) -> None:
+    from api.db import get_sessionmaker, set_tenant_context
+    from services.field_assessment.evidence_lifecycle import evidence_lifecycle_svc
+
+    eng_a = _engagement(rt, "A")
+    obs = _fa(
+        rt,
+        "POST",
+        f"/engagements/{eng_a}/observations",
+        "A",
+        json={
+            "domain": "ai_governance",
+            "observation_type": "gap",
+            "severity": "high",
+            "title": "syn",
+            "description": "synthetic",
+        },
+    )
+    assert obs.status_code == 201, obs.text
+    obs_id = obs.json()["id"]
+    db = get_sessionmaker()()
+    try:
+        set_tenant_context(db, rt.tenants["A"])  # what auth_ctx_db_session does
+        evidence_lifecycle_svc.apply_legal_hold(
+            db,
+            tenant_id=rt.tenants["A"],
+            engagement_id=eng_a,
+            evidence_type="field_observation",
+            evidence_id=obs_id,
+            reason="synthetic hold",
+            actor="syn",
+            actor_type="human",
+        )
+        db.commit()
+    finally:
+        db.close()
+    with rt.su.connect() as conn:
+        holds = conn.execute(
+            text("SELECT tenant_id FROM fa_legal_holds WHERE engagement_id = :e"),
+            {"e": eng_a},
+        ).fetchall()
+        events = conn.execute(
+            text(
+                "SELECT tenant_id FROM fa_evidence_lifecycle_events"
+                " WHERE engagement_id = :e"
+            ),
+            {"e": eng_a},
+        ).fetchall()
+    assert {h[0] for h in holds} == {rt.tenants["A"]} and holds
+    assert {e[0] for e in events} == {rt.tenants["A"]} and events
+    db = get_sessionmaker()()
+    try:
+        set_tenant_context(db, rt.tenants["B"])
+        for t in ("fa_legal_holds", "fa_evidence_lifecycle_events"):
+            assert (
+                db.execute(
+                    text(f"SELECT count(*) FROM {t} WHERE engagement_id = :e"),
+                    {"e": eng_a},
+                ).scalar()
+                == 0
+            ), t
+        with pytest.raises(DBAPIError, match="row-level security"):
+            db.execute(
+                text(
+                    "INSERT INTO fa_legal_holds (id, tenant_id, engagement_id,"
+                    " evidence_type, evidence_id, action, reason, actor, actor_type,"
+                    " created_at, schema_version) VALUES (:i, :t, :e,"
+                    " 'field_observation', :o, 'apply', 'x', 'x', 'human', 'x', '1')"
+                ),
+                {"i": str(uuid.uuid4()), "t": rt.tenants["A"], "e": eng_a, "o": obs_id},
+            )
+    finally:
+        db.close()

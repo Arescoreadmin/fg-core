@@ -20,8 +20,18 @@
 -- filters only. Verified in production (FG-PRODUCTION-RLS-PROOF-001, before
 -- 0210/0211): relrowsecurity = false and no policy on all 31.
 --
--- This migration states the protection explicitly per table, so both paths end
--- with the same state:
+-- Six further fa_* tables have the same construction-order dependency but are
+-- protected in production (preventive repair, not a production omission):
+-- fa_connector_schedules, fa_drift_alerts, fa_drift_baselines,
+-- fa_evidence_lifecycle_events, fa_evidence_provenance, fa_legal_holds. They
+-- have no CREATE TABLE migration; only the ORM creates them, so they are
+-- protected only when create_all ran before the loops (every deploy so far).
+-- A database migrated before the application first starts has them without
+-- RLS. Their existing policy is replaced by the same rule (the only difference
+-- is that a whitespace-only context no longer matches) plus the guard.
+--
+-- This migration states the protection explicitly for all 37 tables, so both
+-- paths end with the same state:
 --
 --   ENABLE + FORCE ROW LEVEL SECURITY (FORCE matches the sibling fa_* tables
 --   and the fresh path; the runtime role is not the owner either way).
@@ -31,7 +41,7 @@
 -- with the 0210 rule: a row is visible or writable only when app.tenant_id is a
 -- non-blank value equal to the row's tenant_id. Missing, empty,
 -- whitespace-only, unknown or malformed context matches no row. There is no
--- NULL-tenant (tenant_id is NOT NULL on all 31), empty-context or
+-- NULL-tenant (tenant_id is NOT NULL on all 37), empty-context or
 -- administrative wildcard. The restrictive guard keeps a later permissive
 -- policy from widening access. WITH CHECK denies cross-tenant writes and moving
 -- a row to another tenant.
@@ -66,6 +76,36 @@
 --
 -- Rollback: forward-only. Removing these policies re-opens cross-tenant access.
 SET LOCAL lock_timeout = '5s';
+
+-- fa_connector_schedules (created by the ORM; no CREATE TABLE migration; preventive)
+ALTER TABLE fa_connector_schedules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fa_connector_schedules FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS fa_connector_schedules_tenant_isolation ON fa_connector_schedules;
+CREATE POLICY fa_connector_schedules_tenant_isolation ON fa_connector_schedules
+    AS PERMISSIVE FOR ALL TO PUBLIC
+    USING (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    )
+    WITH CHECK (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    );
+DROP POLICY IF EXISTS fa_connector_schedules_tenant_fail_closed ON fa_connector_schedules;
+CREATE POLICY fa_connector_schedules_tenant_fail_closed ON fa_connector_schedules
+    AS RESTRICTIVE FOR ALL TO PUBLIC
+    USING (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    )
+    WITH CHECK (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    );
 
 -- fa_control_effectiveness (created by 0133)
 ALTER TABLE fa_control_effectiveness ENABLE ROW LEVEL SECURITY;
@@ -190,6 +230,66 @@ CREATE POLICY fa_customer_authorization_receipts_tenant_fail_closed ON fa_custom
             WHERE e.id = fa_customer_authorization_receipts.engagement_id
               AND e.tenant_id = fa_customer_authorization_receipts.tenant_id
         )
+    );
+
+-- fa_drift_alerts (created by the ORM; no CREATE TABLE migration; preventive)
+ALTER TABLE fa_drift_alerts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fa_drift_alerts FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS fa_drift_alerts_tenant_isolation ON fa_drift_alerts;
+CREATE POLICY fa_drift_alerts_tenant_isolation ON fa_drift_alerts
+    AS PERMISSIVE FOR ALL TO PUBLIC
+    USING (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    )
+    WITH CHECK (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    );
+DROP POLICY IF EXISTS fa_drift_alerts_tenant_fail_closed ON fa_drift_alerts;
+CREATE POLICY fa_drift_alerts_tenant_fail_closed ON fa_drift_alerts
+    AS RESTRICTIVE FOR ALL TO PUBLIC
+    USING (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    )
+    WITH CHECK (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    );
+
+-- fa_drift_baselines (created by the ORM; no CREATE TABLE migration; preventive)
+ALTER TABLE fa_drift_baselines ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fa_drift_baselines FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS fa_drift_baselines_tenant_isolation ON fa_drift_baselines;
+CREATE POLICY fa_drift_baselines_tenant_isolation ON fa_drift_baselines
+    AS PERMISSIVE FOR ALL TO PUBLIC
+    USING (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    )
+    WITH CHECK (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    );
+DROP POLICY IF EXISTS fa_drift_baselines_tenant_fail_closed ON fa_drift_baselines;
+CREATE POLICY fa_drift_baselines_tenant_fail_closed ON fa_drift_baselines
+    AS RESTRICTIVE FOR ALL TO PUBLIC
+    USING (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    )
+    WITH CHECK (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
     );
 
 -- fa_evidence (created by 0123)
@@ -347,6 +447,36 @@ CREATE POLICY fa_evidence_freshness_records_tenant_fail_closed ON fa_evidence_fr
         AND tenant_id = current_setting('app.tenant_id', true)
     );
 
+-- fa_evidence_lifecycle_events (created by the ORM; no CREATE TABLE migration; preventive)
+ALTER TABLE fa_evidence_lifecycle_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fa_evidence_lifecycle_events FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS fa_evidence_lifecycle_events_tenant_isolation ON fa_evidence_lifecycle_events;
+CREATE POLICY fa_evidence_lifecycle_events_tenant_isolation ON fa_evidence_lifecycle_events
+    AS PERMISSIVE FOR ALL TO PUBLIC
+    USING (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    )
+    WITH CHECK (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    );
+DROP POLICY IF EXISTS fa_evidence_lifecycle_events_tenant_fail_closed ON fa_evidence_lifecycle_events;
+CREATE POLICY fa_evidence_lifecycle_events_tenant_fail_closed ON fa_evidence_lifecycle_events
+    AS RESTRICTIVE FOR ALL TO PUBLIC
+    USING (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    )
+    WITH CHECK (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    );
+
 -- fa_evidence_ownership (created by 0123)
 ALTER TABLE fa_evidence_ownership ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fa_evidence_ownership FORCE ROW LEVEL SECURITY;
@@ -365,6 +495,36 @@ CREATE POLICY fa_evidence_ownership_tenant_isolation ON fa_evidence_ownership
     );
 DROP POLICY IF EXISTS fa_evidence_ownership_tenant_fail_closed ON fa_evidence_ownership;
 CREATE POLICY fa_evidence_ownership_tenant_fail_closed ON fa_evidence_ownership
+    AS RESTRICTIVE FOR ALL TO PUBLIC
+    USING (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    )
+    WITH CHECK (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    );
+
+-- fa_evidence_provenance (created by the ORM; no CREATE TABLE migration; preventive)
+ALTER TABLE fa_evidence_provenance ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fa_evidence_provenance FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS fa_evidence_provenance_tenant_isolation ON fa_evidence_provenance;
+CREATE POLICY fa_evidence_provenance_tenant_isolation ON fa_evidence_provenance
+    AS PERMISSIVE FOR ALL TO PUBLIC
+    USING (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    )
+    WITH CHECK (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    );
+DROP POLICY IF EXISTS fa_evidence_provenance_tenant_fail_closed ON fa_evidence_provenance;
+CREATE POLICY fa_evidence_provenance_tenant_fail_closed ON fa_evidence_provenance
     AS RESTRICTIVE FOR ALL TO PUBLIC
     USING (
         tenant_id IS NOT NULL
@@ -695,6 +855,36 @@ CREATE POLICY fa_governance_health_snapshots_tenant_isolation ON fa_governance_h
     );
 DROP POLICY IF EXISTS fa_governance_health_snapshots_tenant_fail_closed ON fa_governance_health_snapshots;
 CREATE POLICY fa_governance_health_snapshots_tenant_fail_closed ON fa_governance_health_snapshots
+    AS RESTRICTIVE FOR ALL TO PUBLIC
+    USING (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    )
+    WITH CHECK (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    );
+
+-- fa_legal_holds (created by the ORM; no CREATE TABLE migration; preventive)
+ALTER TABLE fa_legal_holds ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fa_legal_holds FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS fa_legal_holds_tenant_isolation ON fa_legal_holds;
+CREATE POLICY fa_legal_holds_tenant_isolation ON fa_legal_holds
+    AS PERMISSIVE FOR ALL TO PUBLIC
+    USING (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    )
+    WITH CHECK (
+        tenant_id IS NOT NULL
+        AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL
+        AND tenant_id = current_setting('app.tenant_id', true)
+    );
+DROP POLICY IF EXISTS fa_legal_holds_tenant_fail_closed ON fa_legal_holds;
+CREATE POLICY fa_legal_holds_tenant_fail_closed ON fa_legal_holds
     AS RESTRICTIVE FOR ALL TO PUBLIC
     USING (
         tenant_id IS NOT NULL

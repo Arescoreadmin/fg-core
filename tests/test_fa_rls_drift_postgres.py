@@ -66,10 +66,17 @@ from tests.test_rls_fail_closed_postgres import (
     _url,
     assert_expected_pg_major,
 )
-from tools.ci.check_core_rls import FA_DRIFT_REPAIR_MIGRATION, FA_DRIFT_REPAIRED_TABLES
+from tools.ci.check_core_rls import (
+    FA_DRIFT_PREVENTIVE_TABLES,
+    FA_DRIFT_REPAIR_MIGRATION,
+    FA_DRIFT_REPAIRED_TABLES,
+)
 
 REPAIR_VERSION = FA_DRIFT_REPAIR_MIGRATION[:4]  # "0211"
-TABLES = sorted(FA_DRIFT_REPAIRED_TABLES)
+TABLES = sorted(FA_DRIFT_REPAIRED_TABLES)  # 37
+# The 31 production omissions; the other 6 are preventive (protected in
+# production, unprotected when migrations run before the ORM creates them).
+PRODUCTION_OMISSIONS = sorted(set(TABLES) - FA_DRIFT_PREVENTIVE_TABLES)
 FK_TABLES = sorted(
     t for t, (_, kind, _) in FA_DRIFT_REPAIRED_TABLES.items() if kind == "direct+fk"
 )
@@ -78,15 +85,15 @@ SQL_ONLY = {"fa_scan_authorizations", "fa_customer_authorization_receipts"}
 ROWS_PER_TENANT = 2
 PATHS = ("A", "B")
 
-# Tenant tables without RLS after 0211, by construction path. A ratchet: a new
-# unprotected tenant table fails the census, and a table that gains RLS must
-# be removed here. These are OPEN gaps owned by follow-on items, NOT accepted.
-#   * 54 = production's 86 unprotected tables minus the 31 repaired here minus
-#     products (protected on both paths here; unprotected in production:
-#     production-only drift, see docs/security/FG_FA_RLS_DRIFT_001.md).
-#   * 6 more on Path B only: fa_* tables the ORM created before the 0094/0095
-#     loops in every real history (protected in production and on a fresh
-#     install), unprotected only when migrations run before any ORM create_all.
+# Tenant tables without RLS after 0211, identical on both construction paths.
+# A ratchet: a new unprotected tenant table fails the census, and a table that
+# gains RLS must be removed here. These are OPEN gaps owned by follow-on items,
+# NOT accepted: production's 86 unprotected tables minus the 31 repaired here
+# minus products (protected on both paths here; unprotected in production:
+# production-only drift, see docs/security/FG_FA_RLS_DRIFT_001.md). Before the
+# six preventive repairs Path B also had fa_connector_schedules,
+# fa_drift_alerts, fa_drift_baselines, fa_evidence_lifecycle_events,
+# fa_evidence_provenance and fa_legal_holds here.
 REMAINING_GAP = frozenset(
     """
     ai_query_log billing_accounts billing_event_ledger billing_subscription_links
@@ -109,16 +116,6 @@ REMAINING_GAP = frozenset(
     subscription_event_ledger subscription_items tenant_identity_governance_actions
     tenant_lifecycle_transitions tenants
     """.split()
-)
-CONSTRUCTION_ORDER_GAP = frozenset(
-    {
-        "fa_connector_schedules",
-        "fa_drift_alerts",
-        "fa_drift_baselines",
-        "fa_evidence_lifecycle_events",
-        "fa_evidence_provenance",
-        "fa_legal_holds",
-    }
 )
 # tenant_id is VARCHAR(255) in the ORM and TEXT in the SQL migration for these
 # (ORM/migration schema divergence, FG-SCHEMA-AUTHORITY-001). Equality against
@@ -220,8 +217,10 @@ def built(su_engine: Engine) -> Iterator[dict[str, Built]]:
         # Path B: historical incremental upgrade, no ORM pre-creation.
         b, b_name = _new_database(su_engine, "fg_fa_pathb")
         _apply_one_by_one(b, REPAIR_VERSION)
+        # Startup of the new code: create_all, then the runner. The six ORM-only
+        # tables first exist here, after every catalog loop.
+        Base.metadata.create_all(b, checkfirst=True)
         before = _state(b)
-        Base.metadata.create_all(b, checkfirst=True)  # startup of the new code
         out["B"] = Built("B", b, b_name, before, apply_migrations(b))
         yield out
     finally:
@@ -245,16 +244,19 @@ def test_registry_covers_exactly_the_tables_0211_names() -> None:
     import re
 
     named = set(re.findall(r"ALTER TABLE (\w+) FORCE ROW LEVEL SECURITY", sql))
-    assert named == set(TABLES) and len(TABLES) == 31
+    assert named == set(TABLES) and len(TABLES) == 37
 
 
 def test_incremental_history_reproduces_the_production_drift(
     built: dict[str, Built],
 ) -> None:
-    """Before 0211, Path B has no RLS and no policy on all 31 tables, exactly as
-    the production probe found. This also guards the fixture: if Path B were
-    built by pre-creating ORM tables (the fresh shortcut), 0094/0095 would
-    enable RLS on the 29 ORM tables and this would fail."""
+    """Before 0211, Path B has no RLS and no policy on the 31 production
+    omissions, exactly as the production probe found, nor on the 6 preventive
+    tables (protected in production only because the ORM created them before
+    the loops). This also guards the fixture: if Path B were built by
+    pre-creating ORM tables (the fresh shortcut), 0094/0095 would enable RLS
+    on the ORM tables and this would fail."""
+    assert len(PRODUCTION_OMISSIONS) == 31 and len(FA_DRIFT_PREVENTIVE_TABLES) == 6
     assert built["B"].before_repair == dict.fromkeys(TABLES, ((False, False), 0))
     assert built["B"].applied_by_runner == [REPAIR_VERSION]
 
@@ -334,7 +336,7 @@ def _unprotected_tenant_tables(engine: Engine) -> set[str]:
 def test_census_every_unprotected_tenant_table_is_a_classified_gap(
     built: dict[str, Built], path: str
 ) -> None:
-    expected = REMAINING_GAP | (CONSTRUCTION_ORDER_GAP if path == "B" else frozenset())
+    expected = REMAINING_GAP
     found = _unprotected_tenant_tables(built[path].engine)
     assert not (found & set(TABLES))
     assert not sorted(found - expected), (

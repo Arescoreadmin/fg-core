@@ -463,8 +463,16 @@ def test_main_fails_when_fail_open_policy_is_added(tmp_path, monkeypatch):
 _FA_DRIFT = check_core_rls.FA_DRIFT_REPAIR_MIGRATION
 
 
-def test_fa_drift_registry_is_the_production_set():
-    assert len(check_core_rls.FA_DRIFT_REPAIRED_TABLES) == 31
+def test_fa_drift_registry_is_the_production_set_plus_the_preventive_six():
+    assert len(check_core_rls.FA_DRIFT_REPAIRED_TABLES) == 37
+    assert len(check_core_rls.FA_DRIFT_PREVENTIVE_TABLES) == 6
+    assert check_core_rls.FA_DRIFT_PREVENTIVE_TABLES <= set(
+        check_core_rls.FA_DRIFT_REPAIRED_TABLES
+    )
+    assert all(
+        check_core_rls.FA_DRIFT_REPAIRED_TABLES[t][0] == "orm"
+        for t in check_core_rls.FA_DRIFT_PREVENTIVE_TABLES
+    )
     assert all(t.startswith("fa_") for t in check_core_rls.FA_DRIFT_REPAIRED_TABLES)
     assert not set(check_core_rls.FA_DRIFT_REPAIRED_TABLES) & set(
         check_core_rls.FAIL_CLOSED_POLICY_TABLES
@@ -497,7 +505,11 @@ def test_fa_drift_omitted_repair_migration_is_caught(tmp_path):
     unforced = {f.split()[1] for f in failures if f.startswith("FA_DRIFT_NOT_FORCED")}
     disabled = {f.split()[1] for f in failures if f.startswith("FA_DRIFT_NOT_ENABLED")}
     unpaired = {f.split()[1].rstrip(":") for f in failures if "POLICY_SET" in f}
-    assert unforced == unpaired == set(check_core_rls.FA_DRIFT_REPAIRED_TABLES)
+    assert unpaired == set(check_core_rls.FA_DRIFT_REPAIRED_TABLES)
+    # 0105 forces fa_evidence_provenance only IF to_regclass(...) IS NOT NULL
+    # (a no-op when the ORM has not created it yet: the drift itself). The
+    # static parse cannot see that condition; the PostgreSQL proof covers it.
+    assert unforced == unpaired - {"fa_evidence_provenance"}
     assert disabled <= unforced
 
 
@@ -628,3 +640,10 @@ def test_fa_drift_removed_tenant_comparison_is_caught(tmp_path):
         "FA_DRIFT_EXPRESSION       fa_remediation_outcome.fa_remediation_outcome_tenant_isolation",
         "FA_DRIFT_EXPRESSION       fa_remediation_outcome.fa_remediation_outcome_tenant_fail_closed",
     ]
+
+
+def test_fa_drift_preventive_table_guard_dropped_is_caught(tmp_path):
+    extra = "DROP POLICY fa_legal_holds_tenant_fail_closed ON fa_legal_holds;\n"
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert _codes(failures) == {"FAIL_CLOSED_POLICY_SET"}
+    assert "fa_legal_holds" in failures[0]
