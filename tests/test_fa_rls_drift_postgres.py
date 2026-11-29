@@ -1060,7 +1060,9 @@ def test_0211_under_lock_fails_bounded_atomic_and_retries_cleanly(
     assert REPAIR_VERSION not in _applied(db_at_0210)
     start = time.monotonic()
     assert apply_migrations(db_at_0210) == [REPAIR_VERSION]
-    print(f"0211 applied in {time.monotonic() - start:.2f}s on 31 tables x 3 rows")
+    print(
+        f"0211 applied in {time.monotonic() - start:.2f}s on {len(TABLES)} tables x 3 rows"
+    )
     assert all(s == ((True, True), 2) for s in _state(db_at_0210).values())
     assert _fingerprint(db_at_0210) == before_data  # rows, indexes, constraints
     with db_at_0210.connect() as conn:  # SET LOCAL did not leak into the session
