@@ -18,10 +18,9 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy.orm import Session
 
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from services.governance_chain.engine import GovernanceChainEngine
 from services.governance_chain.schemas import (
     CGINChainSnapshotBundle,
@@ -62,7 +61,7 @@ def _actor(request: Request) -> str:
 )
 def get_governance_health(request: Request) -> GovernanceHealthResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         engine = GovernanceChainEngine(db, tenant_id=tenant_id)
         try:
             return engine.get_latest_health()
@@ -82,7 +81,7 @@ def get_governance_health(request: Request) -> GovernanceHealthResponse:
 )
 def get_chain_diagnostics(request: Request) -> ChainDiagnosticsResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         engine = GovernanceChainEngine(db, tenant_id=tenant_id)
         return engine.get_diagnostics()
 
@@ -99,7 +98,7 @@ def get_chain_diagnostics(request: Request) -> ChainDiagnosticsResponse:
 )
 def get_cgin_snapshot(request: Request) -> CGINChainSnapshotBundle:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         engine = GovernanceChainEngine(db, tenant_id=tenant_id)
         return engine.get_cgin_snapshot()
 
@@ -122,7 +121,7 @@ def list_executions(
     offset: int = Query(0, ge=0),
 ) -> ChainExecutionListResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         engine = GovernanceChainEngine(db, tenant_id=tenant_id)
         return engine.list_executions(
             bridge_type=bridge_type, success=success, limit=limit, offset=offset
@@ -141,7 +140,7 @@ def list_executions(
 )
 def get_execution(request: Request, execution_id: str) -> ChainExecutionResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         engine = GovernanceChainEngine(db, tenant_id=tenant_id)
         try:
             return engine.get_execution(execution_id)
@@ -163,7 +162,7 @@ def list_events_by_correlation(
     request: Request, correlation_id: str
 ) -> ChainEventListResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         engine = GovernanceChainEngine(db, tenant_id=tenant_id)
         return engine.list_events_by_correlation(correlation_id)
 
@@ -185,7 +184,7 @@ def execute_bridge(
 ) -> ChainExecutionResponse:
     tenant_id = require_bound_tenant(request)
     actor = _actor(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         engine = GovernanceChainEngine(db, tenant_id=tenant_id)
         try:
             return engine.execute_bridge(body, actor_id=actor, actor_type="human")
@@ -209,7 +208,7 @@ def recalculate_health(
     body: RecalculateHealthRequest,
 ) -> GovernanceHealthResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         engine = GovernanceChainEngine(db, tenant_id=tenant_id)
         return engine.generate_governance_health_snapshot(body)
 
@@ -230,7 +229,7 @@ def get_health_history(
     offset: int = Query(0, ge=0),
 ) -> GovernanceHealthHistoryResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         engine = GovernanceChainEngine(db, tenant_id=tenant_id)
         return engine.list_health_history(limit=limit, offset=offset)
 
@@ -248,6 +247,6 @@ def get_health_history(
 )
 def validate_chain(request: Request) -> ChainValidationResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         engine = GovernanceChainEngine(db, tenant_id=tenant_id)
         return engine.validate_chain()

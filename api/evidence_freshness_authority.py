@@ -20,12 +20,11 @@ Security invariants:
 
 from __future__ import annotations
 
-from sqlalchemy.orm import Session
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from services.evidence_freshness_authority.engine import EvidenceFreshnessEngine
 from services.evidence_freshness_authority.schemas import (
     CreateFreshnessExceptionRequest,
@@ -85,8 +84,7 @@ def create_policy(
     request: Request,
 ) -> FreshnessPolicyResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceFreshnessEngine(db, tenant_id=tenant_id)
         return svc.create_policy(
             req, actor_id=_actor(request), actor_type=_actor_type(request)
@@ -106,8 +104,7 @@ def list_policies(
     offset: int = Query(default=0, ge=0),
 ) -> FreshnessPolicyListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceFreshnessEngine(db, tenant_id=tenant_id)
         return svc.list_policies(
             evidence_type=evidence_type,
@@ -127,8 +124,7 @@ def get_policy(
     request: Request,
 ) -> FreshnessPolicyResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceFreshnessEngine(db, tenant_id=tenant_id)
         try:
             return svc.get_policy(policy_id)
@@ -147,8 +143,7 @@ def update_policy(
     request: Request,
 ) -> FreshnessPolicyResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceFreshnessEngine(db, tenant_id=tenant_id)
         try:
             return svc.update_policy(
@@ -175,8 +170,7 @@ def get_dashboard(
     request: Request,
 ) -> FreshnessDashboardResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceFreshnessEngine(db, tenant_id=tenant_id)
         return svc.get_dashboard()
 
@@ -190,8 +184,7 @@ def get_cgin_snapshot(
     request: Request,
 ) -> FreshnessCGINSnapshot:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceFreshnessEngine(db, tenant_id=tenant_id)
         return svc.get_cgin_snapshot()
 
@@ -213,8 +206,7 @@ def create_exception(
     request: Request,
 ) -> FreshnessExceptionResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceFreshnessEngine(db, tenant_id=tenant_id)
         return svc.create_exception(
             req, actor_id=_actor(request), actor_type=_actor_type(request)
@@ -234,8 +226,7 @@ def list_exceptions(
     offset: int = Query(default=0, ge=0),
 ) -> FreshnessExceptionListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceFreshnessEngine(db, tenant_id=tenant_id)
         return svc.list_exceptions(
             evidence_id=evidence_id,
@@ -256,8 +247,7 @@ def revoke_exception(
     request: Request,
 ) -> FreshnessExceptionResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceFreshnessEngine(db, tenant_id=tenant_id)
         try:
             return svc.revoke_exception(
@@ -292,8 +282,7 @@ def create_freshness_record(
     request: Request,
 ) -> FreshnessRecordResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceFreshnessEngine(db, tenant_id=tenant_id)
         try:
             return svc.create_freshness_record(
@@ -319,8 +308,7 @@ def list_freshness_records(
     offset: int = Query(default=0, ge=0),
 ) -> FreshnessRecordListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceFreshnessEngine(db, tenant_id=tenant_id)
         return svc.list_freshness_records(
             freshness_state=freshness_state,
@@ -340,8 +328,7 @@ def get_freshness_record(
     request: Request,
 ) -> FreshnessRecordResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceFreshnessEngine(db, tenant_id=tenant_id)
         try:
             return svc.get_freshness_record(evidence_id)
@@ -360,8 +347,7 @@ def update_freshness_record(
     request: Request,
 ) -> FreshnessRecordResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceFreshnessEngine(db, tenant_id=tenant_id)
         try:
             return svc.update_freshness_record(
@@ -384,8 +370,7 @@ def recompute_freshness(
     request: Request,
 ) -> FreshnessRecordResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceFreshnessEngine(db, tenant_id=tenant_id)
         try:
             return svc.recompute_freshness(

@@ -13,7 +13,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from services.control_effectiveness.engine import ControlEffectivenessEngine
 from services.control_effectiveness.schemas import (
     CGINEffectivenessSnapshot,
@@ -25,7 +25,6 @@ from services.control_effectiveness.schemas import (
     RecalculateRequest,
     RecalculateResponse,
 )
-from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["control-effectiveness"])
 
@@ -41,7 +40,7 @@ router = APIRouter(tags=["control-effectiveness"])
 )
 def get_dashboard(request: Request) -> ControlEffectivenessDashboardResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return ControlEffectivenessEngine(db, tenant_id).get_dashboard()
 
 
@@ -56,7 +55,7 @@ def get_dashboard(request: Request) -> ControlEffectivenessDashboardResponse:
 )
 def get_cgin_snapshot(request: Request) -> CGINEffectivenessSnapshot:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return ControlEffectivenessEngine(db, tenant_id).get_cgin_snapshot()
 
 
@@ -76,7 +75,7 @@ def recalculate(
     request: Request,
 ) -> RecalculateResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         engine = ControlEffectivenessEngine(db, tenant_id)
         if req.control_id is not None:
             try:
@@ -107,7 +106,7 @@ def list_effectiveness(
     offset: int = Query(default=0, ge=0),
 ) -> ControlEffectivenessListResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return ControlEffectivenessEngine(db, tenant_id).list_effectiveness(
             limit=limit, offset=offset
         )
@@ -128,7 +127,7 @@ def get_effectiveness(
     request: Request,
 ) -> ControlEffectivenessResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         try:
             return ControlEffectivenessEngine(db, tenant_id).get_effectiveness(
                 control_id
@@ -154,7 +153,7 @@ def get_history(
     offset: int = Query(default=0, ge=0),
 ) -> ControlEffectivenessHistoryResponse:
     tenant_id = require_bound_tenant(request)
-    with Session(get_engine()) as db:
+    with tenant_session(tenant_id) as db:
         return ControlEffectivenessEngine(db, tenant_id).get_history(
             control_id, limit=limit, offset=offset
         )

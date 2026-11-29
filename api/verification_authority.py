@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from services.verification_authority.engine import VerificationAuthorityEngine
 from services.verification_authority.schemas import (
     AssignVerificationRequest,
@@ -86,8 +86,7 @@ def create_request(
 ) -> VerificationRequestResponse:
     """Create a new verification workflow request."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = _get_svc(tenant_id, db)
         try:
             return svc.create_request(
@@ -113,8 +112,7 @@ def list_requests(
 ) -> VerificationRequestListResponse:
     """List verification workflow requests for the tenant."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = _get_svc(tenant_id, db)
         return svc.list_requests(
             evidence_id=evidence_id,
@@ -134,8 +132,7 @@ def list_requests(
 def get_dashboard(request: Request) -> WorkflowDashboardResponse:
     """Workflow authority dashboard metrics."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = _get_svc(tenant_id, db)
         return svc.get_dashboard_metrics()
 
@@ -149,8 +146,7 @@ def get_dashboard(request: Request) -> WorkflowDashboardResponse:
 def get_cgin_snapshot(request: Request) -> WorkflowCginSnapshot:
     """CGIN canonical snapshot for verification workflow."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = _get_svc(tenant_id, db)
         return svc.get_cgin_snapshot()
 
@@ -168,8 +164,7 @@ def get_queue(
 ) -> QueueResponse:
     """Get verification workflow queue for a specific state."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = _get_svc(tenant_id, db)
         return svc.get_queue(workflow_state=state, limit=limit)
 
@@ -192,8 +187,7 @@ def get_queue(
 def get_request(req_id: str, request: Request) -> VerificationRequestResponse:
     """Get a single verification workflow request."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = _get_svc(tenant_id, db)
         try:
             return svc.get_request(req_id)
@@ -219,8 +213,7 @@ def assign_verification(
 ) -> VerificationRequestResponse:
     """Assign a verifier to a verification request."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = _get_svc(tenant_id, db)
         try:
             return svc.assign_verification(
@@ -250,8 +243,7 @@ def transition_workflow(
 ) -> VerificationRequestResponse:
     """Transition a verification request to a new workflow state."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = _get_svc(tenant_id, db)
         try:
             return svc.transition_workflow(
@@ -281,8 +273,7 @@ def escalate_verification(
 ) -> VerificationRequestResponse:
     """Escalate a verification request."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = _get_svc(tenant_id, db)
         try:
             return svc.escalate_verification(
@@ -312,8 +303,7 @@ def record_result(
 ) -> VerificationResultResponse:
     """Record a verification decision result."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = _get_svc(tenant_id, db)
         try:
             return svc.record_result(
@@ -342,8 +332,7 @@ def set_sla_deadlines(
 ) -> WorkflowSlaStatusResponse:
     """Set SLA deadlines for a verification request."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = _get_svc(tenant_id, db)
         try:
             return svc.set_sla_deadlines(
@@ -366,8 +355,7 @@ def set_sla_deadlines(
 def get_sla_status(req_id: str, request: Request) -> WorkflowSlaStatusResponse:
     """Get SLA status for a verification request."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = _get_svc(tenant_id, db)
         try:
             return svc.get_sla_status(req_id)
@@ -392,8 +380,7 @@ def list_audit_trail(
 ) -> VerificationAuditListResponse:
     """List audit trail for a verification request."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = _get_svc(tenant_id, db)
         try:
             return svc.list_audit_trail(req_id, limit=limit)

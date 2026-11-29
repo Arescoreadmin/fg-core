@@ -19,10 +19,9 @@ Security invariants:
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy.orm import Session
 
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from api.observability.metrics import (
     EVIDENCE_ARCHIVED_TOTAL,
     EVIDENCE_CONTROL_LINKS_TOTAL,
@@ -120,8 +119,7 @@ def _actor_type(request: Request) -> str:
 def evidence_dashboard(request: Request) -> EvidenceDashboardResponse:
     """Evidence posture dashboard for the tenant."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         return svc.dashboard()
 
@@ -144,8 +142,7 @@ def list_evidence_for_entity(
 ) -> EvidenceRelationshipListResponse:
     """List all evidence relationships for a governed entity (finding, control, etc.)."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         return svc.list_evidence_for_entity(entity_type, entity_id)
 
@@ -174,8 +171,7 @@ def evidence_status_report(
     recompute status independently.
     """
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         return svc.get_status_report(offset=offset, limit=limit)
 
@@ -194,8 +190,7 @@ def evidence_status_report(
 def evidence_coverage(request: Request) -> CoverageAnalyticsResponse:
     """Coverage analytics — controls, risks, and evidence density for the tenant."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         result = svc.get_coverage_analytics()
         EVIDENCE_COVERAGE_CALCULATIONS_TOTAL.inc()
@@ -211,8 +206,7 @@ def evidence_coverage(request: Request) -> CoverageAnalyticsResponse:
 def evidence_health(request: Request) -> HealthSignalsResponse:
     """Health signals — SLA overdue counts, orphaned evidence, trust posture."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         result = svc.get_health_signals()
         EVIDENCE_HEALTH_UPDATES_TOTAL.inc()
@@ -228,8 +222,7 @@ def evidence_health(request: Request) -> HealthSignalsResponse:
 def evidence_cgin_snapshot(request: Request) -> CGINSnapshotBundle:
     """CGIN-ready canonical evidence snapshot bundle (deterministic, versioned)."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         return svc.get_cgin_snapshot()
 
@@ -254,8 +247,7 @@ def create_evidence(
     tenant_id = require_bound_tenant(request)
     actor_id = _actor(request)
     actor_type = _actor_type(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             result = svc.create_evidence(req, actor_id=actor_id, actor_type=actor_type)
@@ -288,8 +280,7 @@ def list_evidence(
 ) -> EvidenceListResponse:
     """List evidence records for the tenant with optional filters."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         return svc.list_evidence(
             lifecycle_state=lifecycle_state,
@@ -316,8 +307,7 @@ def list_evidence(
 def get_evidence(ev_id: str, request: Request) -> EvidenceResponse:
     """Get a single evidence record by ID."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.get_evidence(ev_id)
@@ -345,8 +335,7 @@ def update_evidence_metadata(
     tenant_id = require_bound_tenant(request)
     actor_id = _actor(request)
     actor_type = _actor_type(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.update_metadata(
@@ -378,8 +367,7 @@ def transition_lifecycle(
     tenant_id = require_bound_tenant(request)
     actor_id = _actor(request)
     actor_type = _actor_type(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             result = svc.transition_lifecycle(
@@ -426,8 +414,7 @@ def assign_ownership(
     tenant_id = require_bound_tenant(request)
     actor_id = _actor(request)
     actor_type = _actor_type(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.assign_ownership(
@@ -452,8 +439,7 @@ def revoke_ownership(
     tenant_id = require_bound_tenant(request)
     actor_id = _actor(request)
     actor_type = _actor_type(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.revoke_ownership(
@@ -481,8 +467,7 @@ def list_ownership(
 ) -> EvidenceOwnershipListResponse:
     """List ownership records for an evidence record."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.list_ownership(ev_id, active_only=active_only)
@@ -510,8 +495,7 @@ def verify_evidence(
     tenant_id = require_bound_tenant(request)
     actor_id = _actor(request)
     actor_type = _actor_type(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             result = svc.verify_evidence(
@@ -534,8 +518,7 @@ def verify_evidence(
 def query_trust_state(ev_id: str, request: Request) -> EvidenceTrustHistoryResponse:
     """Query the trust state and full trust event history for an evidence record."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.query_trust_history(ev_id)
@@ -564,8 +547,7 @@ def link_relationship(
     tenant_id = require_bound_tenant(request)
     actor_id = _actor(request)
     actor_type = _actor_type(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.link_relationship(
@@ -590,8 +572,7 @@ def list_relationships(
 ) -> EvidenceRelationshipListResponse:
     """List all relationships from an evidence record to governed entities."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.list_relationships(ev_id, related_entity_type=entity_type)
@@ -619,8 +600,7 @@ def list_audit_events(
 ) -> EvidenceAuditListResponse:
     """List the full audit trail for an evidence record."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.list_audit_events(
@@ -651,8 +631,7 @@ def compute_quality_scores(
     Use this endpoint for explicit recomputes (bulk refresh, freshness update).
     """
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             result = svc.recompute_quality_scores(
@@ -687,8 +666,7 @@ def create_verification(
     tenant_id = require_bound_tenant(request)
     actor_id = _actor(request)
     actor_type = _actor_type(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             result = svc.create_verification(
@@ -711,8 +689,7 @@ def create_verification(
 def list_verifications(ev_id: str, request: Request) -> VerificationListResponse:
     """List all verifications for an evidence record."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.list_verifications(ev_id)
@@ -731,8 +708,7 @@ def get_verification_summary(
 ) -> VerificationSummaryResponse:
     """Get verification summary statistics for an evidence record."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.get_verification_summary(ev_id)
@@ -760,8 +736,7 @@ def set_sla_deadlines(
     tenant_id = require_bound_tenant(request)
     actor_id = _actor(request)
     actor_type = _actor_type(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.set_sla_deadlines(
@@ -780,8 +755,7 @@ def set_sla_deadlines(
 def get_sla_status(ev_id: str, request: Request) -> SlaStatusResponse:
     """Get SLA status for an evidence record."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.get_sla_status(ev_id)
@@ -810,8 +784,7 @@ def link_to_control(
     tenant_id = require_bound_tenant(request)
     actor_id = _actor(request)
     actor_type = _actor_type(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             result = svc.link_to_control(
@@ -834,8 +807,7 @@ def link_to_control(
 def list_control_links(ev_id: str, request: Request) -> ControlLinkListResponse:
     """List all control links for an evidence record."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.list_control_links(ev_id)
@@ -864,8 +836,7 @@ def link_to_risk(
     tenant_id = require_bound_tenant(request)
     actor_id = _actor(request)
     actor_type = _actor_type(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             result = svc.link_to_risk(
@@ -892,8 +863,7 @@ def list_risk_links(
 ) -> RiskLinkListResponse:
     """List risk/finding/exception links for an evidence record."""
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = EvidenceAuthorityEngine(db, tenant_id=tenant_id)
         try:
             return svc.list_risk_links(ev_id, link_type=link_type)
