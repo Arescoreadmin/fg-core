@@ -1021,8 +1021,3 @@ ALL_SCENARIOS: tuple[Callable[[Harness], None], ...] = (
     scenario_cross_tenant_revoke_is_denied,
     scenario_governance_decisions_audit_through_the_service,
 )
-
-# scenario_identity_login_is_non_mutating runs on SQLite only: on PostgreSQL
-# IdentityResolver's untyped ``:tenant_id IS NULL`` parameter fails before any
-# write (FG-IDENTITY-RESOLVER-PG-BIND-001, pre-existing); the PostgreSQL module
-# pins that behaviour and proves the route still writes nothing.

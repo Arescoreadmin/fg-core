@@ -5,7 +5,7 @@ Title: FrostGate-Core Blueprint v2 (Staged, Strict)
 Blueprint Version: 2.x.x
 
 Contract Authority: contracts/core/openapi.json (prod)
-Contract-Authority-SHA256: 9df4331952e0d311e775d6b4f7aafb63793ba6613bc57dab7ec41adb868a97e5
+Contract-Authority-SHA256: 855067828509282e7f8aa6cfb15c0f5329430dd4541ca50e61352ef90eb4a6ca
 Single Source of Truth: The prod OpenAPI spec above is authoritative. Any conflicting requirements elsewhere are invalid.
 
 Enforced By: tools/align_score.py, tools/drift_check.py, CI job blueprint_gate

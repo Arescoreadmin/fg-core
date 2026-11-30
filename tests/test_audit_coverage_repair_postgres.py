@@ -237,53 +237,13 @@ def test_0210_and_0211_guarantees_are_unchanged(h: sc.Harness) -> None:
     assert {"0210", "0211"} <= applied
 
 
-def test_identity_login_writes_nothing_and_pins_the_resolver_bind_defect(
-    h: sc.Harness,
-) -> None:
-    """portal_identity_login is classified non-mutating (NM-PORTAL-003). On
-    PostgreSQL it currently never reaches a membership: IdentityResolver's
-    ``(:tenant_id IS NULL OR tenant_id = :tenant_id)`` leaves the parameter
-    untyped and psycopg raises AmbiguousParameter (pre-existing on main;
-    FG-IDENTITY-RESOLVER-PG-BIND-001, outside this repair). Either way the route
-    writes nothing. When the resolver is repaired this test fails on purpose:
-    replace it with the SQLite scenario's 200/404 assertions."""
-    from unittest.mock import MagicMock, patch
+def test_identity_login_is_non_mutating_on_postgres(h: sc.Harness) -> None:
+    """portal_identity_login (NM-PORTAL-003) on PostgreSQL: a bound member
+    resolves (200), the same identity is not a member of another tenant (404),
+    a rejected token is 401, and the route's session makes no writes.
 
-    subject = f"auth0|syn-{uuid.uuid4().hex[:8]}"
-    sc.seed_identity(h, "A", subject)
-    actor = MagicMock()
-    actor.subject = subject
-    actor.tenant_id = h.tenants["A"]
-    before = (h.all_events(sc.FA_AUDIT, "A"), h.all_events(sc.PORTAL_AUDIT, "A"))
-    with sc.record_route_writes(h.client.app) as writes:
-        with patch("api.portal.validate_auth0_token", return_value=actor):
-            r = h.call(
-                "POST", "/portal/identity/login", "A", json={"access_token": "syn"}
-            )
-        assert r.status_code == 500  # the pinned pre-existing defect
-        bad = h.call("POST", "/portal/identity/login", "A", json={"access_token": "x"})
-        assert bad.status_code == 401
-    assert writes == []
-    assert (
-        h.all_events(sc.FA_AUDIT, "A"),
-        h.all_events(sc.PORTAL_AUDIT, "A"),
-    ) == before
-
-    from sqlalchemy.exc import ProgrammingError
-
-    from api.db import tenant_session
-    from services.identity_resolver import IdentityResolver
-
-    with (
-        tenant_session(h.tenants["A"]) as db,
-        pytest.raises(
-            ProgrammingError, match="could not determine data type of parameter"
-        ),
-    ):
-        IdentityResolver().resolve(
-            db,
-            provider="auth0",
-            issuer="https://test.auth0.com/",
-            subject=subject,
-            tenant_id=h.tenants["A"],
-        )
+    Until FG-FA-SCAN-AUTH-PG-BIND-001 this pinned the pre-existing defect
+    instead: IdentityResolver's untyped ``:tenant_id IS NULL`` raised
+    AmbiguousParameter and the route answered 500 (FG-IDENTITY-RESOLVER-PG-
+    BIND-001, repaired there with founder authorization)."""
+    sc.scenario_identity_login_is_non_mutating(h)
