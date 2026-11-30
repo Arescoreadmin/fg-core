@@ -64,6 +64,19 @@ def _client_ip(request: Request) -> str:
     )[:64]
 
 
+def _caller_actor(request: Request) -> str:
+    """The authenticated API-key principal, as api.identity_providers.api_key
+    names it (the key prefix, a public identifier, never the secret).
+
+    FG-AUDIT-COVERAGE-REPAIR-001: these routes read ``auth.key_name``, which
+    AuthResult does not define, so every portal grant audit event was
+    attributed to "console". "console" remains only for an unauthenticated
+    dev bypass, where no key exists.
+    """
+    auth = getattr(getattr(request, "state", None), "auth", None)
+    return str(getattr(auth, "key_prefix", None) or "console")
+
+
 # ---------------------------------------------------------------------------
 # POST /portal/authenticate
 # ---------------------------------------------------------------------------
@@ -239,8 +252,18 @@ def portal_revoke_session(
     db: Session = Depends(auth_ctx_db_session),
 ) -> RevokeSessionResponse:
     """Revoke a portal session (server-side logout)."""
+    # Always answers ok=True (an unknown id is not disclosed). A real
+    # revocation is audited by PortalGrantService.revoke_session in this
+    # transaction (session.revoked, attributed to the calling credential).
     tenant_id = _resolve_tenant(request)
-    portal_grant_svc.revoke_session(db, session_id=session_id, tenant_id=tenant_id)
+    portal_grant_svc.revoke_session(
+        db,
+        session_id=session_id,
+        tenant_id=tenant_id,
+        actor_id=_caller_actor(request),
+        ip_address=_client_ip(request),
+        user_agent=(request.headers.get("user-agent") or "")[:512],
+    )
     db.commit()
     return RevokeSessionResponse(ok=True)
 
@@ -396,7 +419,7 @@ def create_portal_grant(
 ) -> CreateGrantResponse:
     """Create a portal access grant. Returns the raw secret once — store it immediately."""
     tenant_id = require_bound_tenant(request)
-    actor = getattr(getattr(request.state, "auth", None), "key_name", None) or "console"
+    actor = _caller_actor(request)
 
     role = body.portal_role.lower().strip()
     if role not in _VALID_PORTAL_ROLES:
@@ -489,7 +512,7 @@ def revoke_portal_grant(
 ) -> RevokeGrantResponse:
     """Revoke a portal grant, immediately invalidating all active sessions for it."""
     tenant_id = require_bound_tenant(request)
-    actor = getattr(getattr(request.state, "auth", None), "key_name", None) or "console"
+    actor = _caller_actor(request)
     found = portal_grant_svc.revoke_grant(
         db, grant_id=grant_id, tenant_id=tenant_id, revoked_by=actor
     )

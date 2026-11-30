@@ -9189,3 +9189,30 @@ Unchanged: ownership, grants, roles, functions, auth, permissions, dependencies 
 - #938's carried items.
 
 **Not done:** no production change or verification. Customer-data acceptance remains BLOCKED.
+
+## 2026-11-30 - fix(security): accountable mutations and audit-exception governance (FG-AUDIT-COVERAGE-REPAIR-001)
+
+**Scope:**
+- `tools/ci/check_audit_coverage.py`: reachability-aware audit detection, verified delegated service audit authorities, a non-mutating route classification backed by runtime proofs, stale-entry and duplicate detection, and expiry warnings at 30/14/7 days. The expiry boundary is unchanged.
+- `tools/ci/audit_exceptions.yaml`: all 17 entries retired, with no expiration date extended. Two routes are classified non-mutating.
+- `api/field_assessment.py`: audit events for connector-run asset promotion, connector schedule create/update, engagement promotion attempts and questionnaire answer changes. These routes and the two governance decision routes build their response before `db.commit()`.
+- `services/portal_grant_service.py` + `api/portal.py`: `session.revoked` audit event; idempotent revocation; actor attribution from the API key prefix instead of an undefined attribute.
+- `.github/workflows/ci.yml`: the new PostgreSQL module is added to the existing PG16 and PG18 Migrations Replay steps (test lists only).
+- Invariant `INV-AUDIT-001`; tests and documentation.
+
+Unchanged: migrations, schema, RLS policies, grants, roles, authentication and permission semantics, and dependencies.
+
+**Finding:** seven exceptions expired on 2026-11-29 and fg-security failed on `main` `ff1f785a4` (91.1% coverage). Five of the routes had genuine audit gaps. Two were not mutations. The seven September entries were stale. On PostgreSQL, five routes committed their write and then answered 500 (post-commit reload under a cleared tenant binding).
+
+**Security analysis:**
+
+1. **Atomicity.** Every new event is flushed into the mutation's transaction, so they commit together or not at all. This is proven: audit-store failure leaves no schedule, and a failure after the flush leaves neither row.
+2. **Attribution.** The tenant comes from the auth context and the actor from `ActorContext.subject` (portal: key prefix). Cross-tenant attempts write nothing.
+3. **Minimisation.** Questionnaire evidence is recorded as a SHA-256 and length. Portal session ids, grant secrets and API keys never enter the audit trail (asserted).
+4. **No suppression channel.** Delegated recognition requires an import binding, an instance binding and a reachable audit path. Non-mutating classification requires an existing runtime test plus a static write-call check. Stale entries fail the gate.
+5. **Regression guards.** These are gate unit tests, SQLite HTTP scenarios, the same scenarios on PG16 and PG18 under a NOSUPERUSER/NOBYPASSRLS non-owner role, and executed mutations.
+
+**Residual (tracked, not accepted):**
+- FG-IDENTITY-RESOLVER-PG-BIND-001 (`/portal/identity/login` and the Auth0 membership binding raise `AmbiguousParameter` on PostgreSQL; production impact unverified).
+- The `auth_ctx_db_session` post-commit binding on other routes.
+- FG-FA-SCAN-AUTH-PG-BIND-001 (P0, carried).
