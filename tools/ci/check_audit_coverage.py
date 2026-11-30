@@ -18,6 +18,26 @@ are recognized as audited when they call pua.<delegate>() and the delegate
 is verified — at parse time — to call the canonical _emit_audit() sink.
 Verification fails closed: if any approved delegate loses its _emit_audit
 call the gate exits 2 (configuration error), never silently passes the route.
+
+FG-AUDIT-COVERAGE-REPAIR-001
+----------------------------
+* Reachability: an audit call counts only where it can run — not inside a
+  nested function or lambda, not after an unconditional return/raise in the
+  same block, not under a constant-false condition. ``audit_atomicity_svc``
+  counts only through ``.emit``.
+* Delegated service audit (DELEGATED_AUDIT_AUTHORITIES): a route calling
+  ``<receiver>.<method>()`` counts as audited only when the receiver is
+  imported from the authority module, the module binds it to an instance of
+  the named class, and every hop of the declared audit path is a reachable
+  call in that class. A broken path is a configuration error (exit 2); no
+  name-based allowlist, no comment suppresses enforcement.
+* Non-mutating POST/PUT/PATCH/DELETE routes are classified in the registry's
+  ``non_mutating_routes`` with a named runtime test (which must exist) and are
+  statically checked for write calls; a classified route that writes, an
+  audited route, or a missing route fails the gate.
+* Stale registry entries (route gone, or now audited) fail the gate (exit 1).
+* Exceptions expiring within 30/14/7 days are reported and warned about;
+  a warning never makes an expired exception pass.
 """
 
 from __future__ import annotations
@@ -25,6 +45,7 @@ from __future__ import annotations
 import ast
 import json
 import sys
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -55,6 +76,7 @@ EXCEPTION_REPORT_FILE = REPO / "artifacts" / "audit_exception_report.json"
 # Optional debt-tracking fields — not required, but included in the exception report
 # and flagged as missing so the debt picture stays visible every CI run.
 EXCEPTION_DEBT_FIELDS = (
+    "remediation_reference",
     "jira_ticket",
     "business_justification",
     "approval_date",
@@ -99,6 +121,104 @@ PORTAL_AUTHORITY_APPROVED_DELEGATES: frozenset[str] = frozenset(
 
 
 # ---------------------------------------------------------------------------
+# Delegated service audit authorities (FG-AUDIT-COVERAGE-REPAIR-001)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DelegatedAuditAuthority:
+    """One canonical service method that audits inside the caller's transaction.
+
+    ``path`` lists (method, callee) hops in ``cls``; each callee must be a
+    reachable call in that method's body: ``self.<name>`` for a method of the
+    same class, or a bare function/class name for the sink itself. The last
+    hop is the sink. ``receiver`` is the module-level instance the route
+    imports from ``module``.
+    """
+
+    receiver: str
+    method: str
+    module: str
+    file: str
+    cls: str
+    path: tuple[tuple[str, str], ...]
+
+
+DELEGATED_AUDIT_AUTHORITIES: tuple[DelegatedAuditAuthority, ...] = (
+    # H14 governance decision ledger: record_decision() writes the
+    # decision.<type> engagement audit event before the caller commits.
+    DelegatedAuditAuthority(
+        receiver="governance_decision_svc",
+        method="record_decision_with_risk_acceptance",
+        module="services.field_assessment.governance_decision_service",
+        file="services/field_assessment/governance_decision_service.py",
+        cls="GovernanceDecisionService",
+        path=(
+            ("record_decision_with_risk_acceptance", "self.record_decision"),
+            ("record_decision", "emit_engagement_audit_event"),
+        ),
+    ),
+    DelegatedAuditAuthority(
+        receiver="governance_decision_svc",
+        method="record_decision_with_exception",
+        module="services.field_assessment.governance_decision_service",
+        file="services/field_assessment/governance_decision_service.py",
+        cls="GovernanceDecisionService",
+        path=(
+            ("record_decision_with_exception", "self.record_decision"),
+            ("record_decision", "emit_engagement_audit_event"),
+        ),
+    ),
+    # C7 portal grant authority: grant.used on session issuance and
+    # session.revoked on revocation, into portal_grant_audit_events.
+    DelegatedAuditAuthority(
+        receiver="portal_grant_svc",
+        method="authenticate",
+        module="services.portal_grant_service",
+        file="services/portal_grant_service.py",
+        cls="PortalGrantService",
+        path=(
+            ("authenticate", "self._create_session"),
+            ("_create_session", "self._audit"),
+            ("_audit", "PortalGrantAuditEvent"),
+        ),
+    ),
+    DelegatedAuditAuthority(
+        receiver="portal_grant_svc",
+        method="revoke_session",
+        module="services.portal_grant_service",
+        file="services/portal_grant_service.py",
+        cls="PortalGrantService",
+        path=(
+            ("revoke_session", "self._audit"),
+            ("_audit", "PortalGrantAuditEvent"),
+        ),
+    ),
+)
+
+# Calls a route classified as non-mutating must not make (statically).
+NON_MUTATING_FORBIDDEN_ATTRS = frozenset(
+    {
+        "commit",
+        "flush",
+        "add",
+        "add_all",
+        "delete",
+        "merge",
+        "begin_nested",
+        "bulk_save_objects",
+        "bulk_insert_mappings",
+        "bulk_update_mappings",
+    }
+)
+NON_MUTATING_FORBIDDEN_NAMES = frozenset({"insert", "update", "delete"})
+NON_MUTATING_REQUIRED_FIELDS = frozenset(
+    {"id", "function_name", "file", "rationale", "owner", "verified_by"}
+)
+WARNING_HORIZONS_DAYS = (30, 14, 7)
+
+
+# ---------------------------------------------------------------------------
 # Canonical policy clock — host TZ cannot affect expiry decisions
 # ---------------------------------------------------------------------------
 
@@ -127,17 +247,68 @@ def _iter_direct_scope(node: ast.AST) -> "Iterator[ast.AST]":
         yield from _iter_direct_scope(child)
 
 
+def _is_constant_false(test: ast.expr) -> bool:
+    return isinstance(test, ast.Constant) and not test.value
+
+
+def _is_constant_true(test: ast.expr) -> bool:
+    return isinstance(test, ast.Constant) and bool(test.value)
+
+
+def _iter_reachable(node: ast.AST) -> "Iterator[ast.AST]":
+    """Yield nodes of *node*'s own scope that can execute.
+
+    Like _iter_direct_scope (nested functions, lambdas and classes are other
+    scopes), and additionally: statements after an unconditional return /
+    raise / continue / break in the same block, the body of a constant-false
+    ``if``/``while`` and the ``else`` of a constant-true ``if`` are skipped.
+    """
+    yield node
+    for field, value in ast.iter_fields(node):
+        if isinstance(node, (ast.If, ast.While)) and field == "body":
+            if _is_constant_false(node.test):
+                continue
+        if isinstance(node, ast.If) and field == "orelse":
+            if _is_constant_true(node.test):
+                continue
+        children = value if isinstance(value, list) else [value]
+        for child in children:
+            if not isinstance(child, ast.AST):
+                continue
+            if (
+                isinstance(
+                    child,
+                    (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef),
+                )
+                and child is not node
+            ):
+                continue
+            yield from _iter_reachable(child)
+            if isinstance(child, (ast.Return, ast.Raise, ast.Continue, ast.Break)):
+                break
+
+
+def _reachable_calls(func_node: ast.AST) -> "Iterator[ast.Call]":
+    """Reachable calls in a function's body (decorators and defaults excluded)."""
+    body_holder = ast.Module(body=list(getattr(func_node, "body", [])), type_ignores=[])
+    for node in _iter_reachable(body_holder):
+        if isinstance(node, ast.Call):
+            yield node
+
+
 def _has_audit_call(func_node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    for node in ast.walk(func_node):
-        if not isinstance(node, ast.Call):
-            continue
+    for node in _reachable_calls(func_node):
         func = node.func
         if isinstance(func, ast.Name) and func.id in AUDIT_FUNCTIONS:
             return True
         if isinstance(func, ast.Attribute):
             if func.attr in AUDIT_FUNCTIONS:
                 return True
-            if isinstance(func.value, ast.Name) and func.value.id in AUDIT_FUNCTIONS:
+            if (
+                isinstance(func.value, ast.Name)
+                and func.value.id == "audit_atomicity_svc"
+                and func.attr == "emit"
+            ):
                 return True
     return False
 
@@ -154,9 +325,7 @@ def _has_pua_delegate_call(
 
     Same-named methods on other objects are rejected.
     """
-    for node in ast.walk(func_node):
-        if not isinstance(node, ast.Call):
-            continue
+    for node in _reachable_calls(func_node):
         func = node.func
         if not isinstance(func, ast.Attribute):
             continue
@@ -227,13 +396,132 @@ def _build_verified_pua_delegates() -> frozenset[str]:
     return PORTAL_AUTHORITY_APPROVED_DELEGATES
 
 
+def _parse(rel_path: str) -> ast.Module:
+    path = REPO / rel_path
+    return ast.parse(path.read_text(encoding="utf-8"), filename=rel_path)
+
+
+def _calls_callee(func_node: ast.AST, callee: str) -> bool:
+    """Whether *func_node* reachably calls *callee* (``self.x`` or a bare name)."""
+    for call in _reachable_calls(func_node):
+        f = call.func
+        if callee.startswith("self."):
+            if (
+                isinstance(f, ast.Attribute)
+                and f.attr == callee[len("self.") :]
+                and isinstance(f.value, ast.Name)
+                and f.value.id == "self"
+            ):
+                return True
+        elif isinstance(f, ast.Name) and f.id == callee:
+            return True
+    return False
+
+
+def _verify_delegated_authority(authority: DelegatedAuditAuthority) -> list[str]:
+    """Errors (empty = verified) for one declared delegated audit path."""
+    label = f"{authority.receiver}.{authority.method}"
+    try:
+        tree = _parse(authority.file)
+    except FileNotFoundError:
+        return [f"delegated audit authority {label}: {authority.file} not found"]
+    except SyntaxError as exc:
+        return [f"delegated audit authority {label}: syntax error: {exc}"]
+
+    cls = next(
+        (
+            n
+            for n in tree.body
+            if isinstance(n, ast.ClassDef) and n.name == authority.cls
+        ),
+        None,
+    )
+    if cls is None:
+        return [f"delegated audit authority {label}: class {authority.cls} not found"]
+    bound = any(
+        isinstance(n, ast.Assign)
+        and any(
+            isinstance(t, ast.Name) and t.id == authority.receiver for t in n.targets
+        )
+        and isinstance(n.value, ast.Call)
+        and isinstance(n.value.func, ast.Name)
+        and n.value.func.id == authority.cls
+        for n in tree.body
+    )
+    if not bound:
+        return [
+            f"delegated audit authority {label}: {authority.file} does not bind "
+            f"{authority.receiver} = {authority.cls}()"
+        ]
+    methods = {
+        n.name: n
+        for n in cls.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    if not authority.path or authority.path[0][0] != authority.method:
+        return [
+            f"delegated audit authority {label}: path must start at {authority.method}"
+        ]
+    errors: list[str] = []
+    for method, callee in authority.path:
+        node = methods.get(method)
+        if node is None:
+            errors.append(
+                f"delegated audit authority {label}: {authority.cls}.{method} not found"
+            )
+        elif not _calls_callee(node, callee):
+            errors.append(
+                f"delegated audit authority {label}: {authority.cls}.{method} no "
+                f"longer reachably calls {callee} — audit path broken"
+            )
+    return errors
+
+
+def _imports_receiver(tree: ast.Module, authority: DelegatedAuditAuthority) -> bool:
+    for n in tree.body:
+        if isinstance(n, ast.ImportFrom) and n.module == authority.module:
+            for alias in n.names:
+                if alias.name == authority.receiver and alias.asname in (
+                    None,
+                    authority.receiver,
+                ):
+                    return True
+    return False
+
+
+def _delegated_audit(
+    func_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    tree: ast.Module,
+    config_errors: list[str],
+    verified: dict[DelegatedAuditAuthority, bool],
+) -> DelegatedAuditAuthority | None:
+    """The verified delegated authority this route reachably calls, if any."""
+    for call in _reachable_calls(func_node):
+        f = call.func
+        if not (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name)):
+            continue
+        for authority in DELEGATED_AUDIT_AUTHORITIES:
+            if (f.value.id, f.attr) != (authority.receiver, authority.method):
+                continue
+            if not _imports_receiver(tree, authority):
+                continue
+            if authority not in verified:
+                errors = _verify_delegated_authority(authority)
+                config_errors.extend(errors)
+                verified[authority] = not errors
+            if verified[authority]:
+                return authority
+    return None
+
+
 def _scan_mutation_routes(
     rel_path: str,
     pua_delegates: frozenset[str],
+    config_errors: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    path = REPO / rel_path
-    src = path.read_text(encoding="utf-8")
-    tree = ast.parse(src, filename=rel_path)
+    tree = _parse(rel_path)
+    errors: list[str] = [] if config_errors is None else config_errors
+    verified: dict[DelegatedAuditAuthority, bool] = {}
 
     routes: list[dict[str, Any]] = []
     for node in ast.walk(tree):
@@ -247,19 +535,68 @@ def _scan_mutation_routes(
                 continue
             if func.attr not in MUTATION_METHODS:
                 continue
+            audit_via: str | None = None
+            if _has_audit_call(node):
+                audit_via = "direct"
+            elif _has_pua_delegate_call(node, pua_delegates):
+                audit_via = "portal_user_authority"
+            else:
+                authority = _delegated_audit(node, tree, errors, verified)
+                if authority is not None:
+                    audit_via = f"delegated:{authority.receiver}.{authority.method}"
             routes.append(
                 {
                     "file": rel_path,
                     "function_name": node.name,
                     "method": func.attr.upper(),
                     "line": node.lineno,
-                    "audited": (
-                        _has_audit_call(node)
-                        or _has_pua_delegate_call(node, pua_delegates)
-                    ),
+                    "audited": audit_via is not None,
+                    "audit_via": audit_via,
+                    "_node": node,
                 }
             )
     return routes
+
+
+def _mutation_calls(func_node: ast.AST) -> list[str]:
+    """Write calls a non-mutating route makes in its own reachable body."""
+    found: list[str] = []
+    for call in _reachable_calls(func_node):
+        f = call.func
+        if isinstance(f, ast.Attribute) and f.attr in NON_MUTATING_FORBIDDEN_ATTRS:
+            found.append(f".{f.attr}()")
+        elif isinstance(f, ast.Name) and f.id in NON_MUTATING_FORBIDDEN_NAMES:
+            found.append(f"{f.id}()")
+    return found
+
+
+def _test_exists(nodeid: str) -> bool:
+    """``path/to/test_x.py::test_name`` (or ``::Class::test_name``) exists."""
+    parts = nodeid.split("::")
+    if len(parts) < 2:
+        return False
+    path = REPO / parts[0]
+    if not path.is_file():
+        return False
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except SyntaxError:
+        return False
+    scope: list[ast.stmt] = tree.body
+    for name in parts[1:]:
+        match = next(
+            (
+                n
+                for n in scope
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                and n.name == name
+            ),
+            None,
+        )
+        if match is None:
+            return False
+        scope = match.body if isinstance(match, ast.ClassDef) else []
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -267,26 +604,33 @@ def _scan_mutation_routes(
 # ---------------------------------------------------------------------------
 
 
-def _load_exceptions() -> tuple[dict[str, dict[str, Any]], list[str]]:
-    errors: list[str] = []
+def _read_registry(errors: list[str]) -> dict[str, Any] | None:
     if not EXCEPTIONS_FILE.exists():
         errors.append(f"exceptions registry not found: {EXCEPTIONS_FILE}")
-        return {}, errors
-
+        return None
     try:
         raw = yaml.safe_load(EXCEPTIONS_FILE.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         errors.append(f"YAML parse error in {EXCEPTIONS_FILE}: {exc}")
-        return {}, errors
-
+        return None
     if not isinstance(raw, dict) or "exceptions" not in raw:
         errors.append(f"{EXCEPTIONS_FILE} must have top-level 'exceptions' key")
+        return None
+    return raw
+
+
+def _load_exceptions(
+    today: date | None = None,
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    errors: list[str] = []
+    raw = _read_registry(errors)
+    if raw is None:
         return {}, errors
 
     registry: dict[str, dict[str, Any]] = {}
-    today = _policy_date()
+    today = today or _policy_date()
 
-    for entry in raw["exceptions"]:
+    for entry in raw["exceptions"] or []:
         missing = EXCEPTION_REQUIRED_FIELDS - set(entry.keys())
         if missing:
             errors.append(
@@ -308,13 +652,46 @@ def _load_exceptions() -> tuple[dict[str, dict[str, Any]], list[str]]:
             continue
 
         key = f"{entry['file']}::{entry['function_name']}"
+        if key in registry:
+            errors.append(f"duplicate exception for {key}: '{entry['id']}'")
+            continue
         registry[key] = {
             **entry,
             "expiration_date": exp_date,
+            # Valid through its expiration date (UTC); expired from the next day.
             "expired": exp_date < today,
         }
 
     return registry, errors
+
+
+def _load_non_mutating() -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """``non_mutating_routes``: mutation-verb routes proven not to write."""
+    errors: list[str] = []
+    raw = _read_registry(errors)
+    if raw is None:
+        return {}, errors
+    entries: dict[str, dict[str, Any]] = {}
+    for entry in raw.get("non_mutating_routes") or []:
+        missing = NON_MUTATING_REQUIRED_FIELDS - set(entry.keys())
+        if missing:
+            errors.append(
+                f"non-mutating route '{entry.get('id', '?')}' missing required "
+                f"fields: {sorted(missing)}"
+            )
+            continue
+        key = f"{entry['file']}::{entry['function_name']}"
+        if key in entries:
+            errors.append(f"duplicate non-mutating classification for {key}")
+            continue
+        if not _test_exists(str(entry["verified_by"])):
+            errors.append(
+                f"non-mutating route '{entry['id']}': verified_by test "
+                f"{entry['verified_by']!r} not found"
+            )
+            continue
+        entries[key] = dict(entry)
+    return entries, errors
 
 
 # ---------------------------------------------------------------------------
@@ -332,9 +709,12 @@ def run(*, write_report: bool = True) -> int:
     pua_delegates = PORTAL_AUTHORITY_APPROVED_DELEGATES
 
     all_routes: list[dict[str, Any]] = []
+    scan_errors: list[str] = []
     for rel_path in SCANNED_FILES:
         try:
-            all_routes.extend(_scan_mutation_routes(rel_path, pua_delegates))
+            all_routes.extend(
+                _scan_mutation_routes(rel_path, pua_delegates, scan_errors)
+            )
         except FileNotFoundError:
             print(f"[audit-coverage] SKIP (not found): {rel_path}", file=sys.stderr)
         except SyntaxError as exc:
@@ -344,6 +724,10 @@ def run(*, write_report: bool = True) -> int:
             return 2
 
     exceptions, cfg_errors = _load_exceptions()
+    non_mutating, nm_errors = _load_non_mutating()
+    cfg_errors = scan_errors + cfg_errors + nm_errors
+    overlap = sorted(set(exceptions) & set(non_mutating))
+    cfg_errors += [f"{k} is both an exception and non-mutating" for k in overlap]
     if cfg_errors:
         for err in cfg_errors:
             print(f"[audit-coverage] CONFIG ERROR: {err}", file=sys.stderr)
@@ -353,11 +737,44 @@ def run(*, write_report: bool = True) -> int:
     expired_exceptions: list[dict[str, Any]] = []
     covered: list[dict[str, Any]] = []
     excepted: list[dict[str, Any]] = []
+    classified: list[dict[str, Any]] = []
+    stale: list[dict[str, Any]] = []
 
+    route_keys = {f"{r['file']}::{r['function_name']}" for r in all_routes}
     for route in all_routes:
+        node = route.pop("_node")
         key = f"{route['file']}::{route['function_name']}"
         if route["audited"]:
             covered.append(route)
+            for registry, kind in (
+                (exceptions, "exception"),
+                (non_mutating, "non_mutating"),
+            ):
+                if key in registry:
+                    stale.append(
+                        {
+                            "key": key,
+                            "id": registry[key]["id"],
+                            "kind": kind,
+                            "reason": f"route is audited ({route['audit_via']})",
+                        }
+                    )
+            continue
+
+        if key in non_mutating:
+            writes = _mutation_calls(node)
+            if writes:
+                violations.append(
+                    {
+                        **route,
+                        "reason": (
+                            f"classified non-mutating ({non_mutating[key]['id']}) "
+                            f"but calls {', '.join(sorted(set(writes)))}"
+                        ),
+                    }
+                )
+            else:
+                classified.append({**route, "classification": non_mutating[key]})
             continue
 
         exception_record = exceptions.get(key)
@@ -368,9 +785,24 @@ def run(*, write_report: bool = True) -> int:
         else:
             excepted.append({**route, "exception": exception_record})
 
-    total = len(all_routes)
+    for registry, kind in ((exceptions, "exception"), (non_mutating, "non_mutating")):
+        for key, entry in registry.items():
+            if key not in route_keys:
+                stale.append(
+                    {
+                        "key": key,
+                        "id": entry["id"],
+                        "kind": kind,
+                        "reason": "no such mutation route in the scanned files",
+                    }
+                )
+
+    # Non-mutating routes are not mutation routes: they are reported, and
+    # excluded from the coverage denominator.
+    total = len(all_routes) - len(classified)
     audited_count = len(covered) + len(excepted)
     coverage_pct = round(100 * audited_count / total, 1) if total else 0.0
+    actual_pct = round(100 * len(covered) / total, 1) if total else 0.0
 
     today = _policy_date()
     report: dict[str, Any] = {
@@ -378,12 +810,17 @@ def run(*, write_report: bool = True) -> int:
         "total_mutation_routes": total,
         "audited": len(covered),
         "excepted": len(excepted),
+        "non_mutating": len(classified),
         "expired_exceptions": len(expired_exceptions),
         "violations": len(violations),
+        "stale_entries": len(stale),
         "coverage_pct": coverage_pct,
+        "actual_audit_pct": actual_pct,
         "violation_list": violations,
         "expired_exception_list": expired_exceptions,
         "excepted_list": excepted,
+        "non_mutating_list": classified,
+        "stale_list": stale,
         "covered_list": covered,
     }
 
@@ -393,10 +830,11 @@ def run(*, write_report: bool = True) -> int:
             json.dumps(report, indent=2, default=str), encoding="utf-8"
         )
 
-    _generate_exception_report(exceptions, write_report=write_report)
+    exc_report = _generate_exception_report(exceptions, write_report=write_report)
     _print_summary(report)
+    _print_expiry_warnings(exc_report)
 
-    if violations or expired_exceptions:
+    if violations or expired_exceptions or stale:
         return 1
     return 0
 
@@ -422,6 +860,8 @@ def _generate_exception_report(
                 "business_justification": exc.get("business_justification"),
                 "approval_date": exc.get("approval_date"),
                 "approved_by": exc.get("approved_by"),
+                "remediation_reference": exc.get("remediation_reference"),
+                "reason": exc.get("reason"),
             }
         )
 
@@ -442,7 +882,19 @@ def _generate_exception_report(
         "expiring_in_90_days": sum(
             1 for e in entries if 0 <= e["days_remaining"] <= 90
         ),
+        **{
+            f"expiring_within_{h}_days": [
+                e["id"]
+                for e in entries
+                if not e["expired"] and e["days_remaining"] <= h
+            ]
+            for h in WARNING_HORIZONS_DAYS
+        },
         "expired": sum(1 for e in entries if e["expired"]),
+        "expired_ids": [e["id"] for e in entries if e["expired"]],
+        "missing_remediation_reference": sum(
+            1 for e in entries if not e["remediation_reference"]
+        ),
         "missing_jira_ticket": missing_jira,
         "missing_approved_by": missing_approved_by,
         "exceptions": entries,
@@ -463,14 +915,23 @@ def _print_summary(report: dict[str, Any]) -> None:
     print(
         f"[audit-coverage] {total} mutation routes | "
         f"audited={report['audited']} excepted={report['excepted']} "
-        f"expired={report['expired_exceptions']} violations={report['violations']} | "
-        f"coverage={pct}%"
+        f"expired={report['expired_exceptions']} violations={report['violations']} "
+        f"stale={report.get('stale_entries', 0)} "
+        f"non_mutating={report.get('non_mutating', 0)} | "
+        f"coverage={pct}% actual_audit={report.get('actual_audit_pct', pct)}%"
     )
 
     for v in report["violation_list"]:
         print(
             f"  ❌ VIOLATION  {v['file']}:{v['line']}  {v['method']} {v['function_name']}  "
-            f"— no audit call and no approved exception",
+            f"— {v.get('reason') or 'no audit call and no approved exception'}",
+            file=sys.stderr,
+        )
+
+    for v in report.get("stale_list", []):
+        print(
+            f"  ❌ STALE      {v['key']}  — {v['kind']} '{v['id']}': {v['reason']}; "
+            f"remove the registry entry",
             file=sys.stderr,
         )
 
@@ -481,6 +942,21 @@ def _print_summary(report: dict[str, Any]) -> None:
             f"— exception '{exc['id']}' expired {exc['expiration_date']}",
             file=sys.stderr,
         )
+
+
+def _print_expiry_warnings(exc_report: dict[str, Any]) -> None:
+    """Visibility only: an exception nearing expiry still passes until it
+    expires, and an expired one still fails."""
+    warned: set[str] = set()
+    for horizon in sorted(WARNING_HORIZONS_DAYS):
+        for exc_id in exc_report.get(f"expiring_within_{horizon}_days", []):
+            if exc_id in warned:
+                continue
+            warned.add(exc_id)
+            print(
+                f"  ⏳ EXPIRING   exception '{exc_id}' expires within {horizon} days",
+                file=sys.stderr,
+            )
 
 
 if __name__ == "__main__":

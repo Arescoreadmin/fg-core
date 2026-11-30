@@ -1,3 +1,49 @@
+## fix(security): FG-AUDIT-COVERAGE-REPAIR-001 — eliminate expired audit exceptions and enforce accountable mutations
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED on `main` `ff1f785a4`.
+- **Failure:** seven audit exceptions expired on 2026-11-29. The gate reported 79 routes, 69 audited, 3 excepted, 7 expired (91.1%). Four tests failed on unchanged `main`: two in `tests/security/test_audit_coverage_gate.py` and two in `tests/tools/test_audit_coverage.py`. fg-security stopped there.
+- **Reconciliation of all 17 entries:**
+  - EXC-FA-001…007 were stale: the scan launchers already write `scan.initiated` before commit.
+  - Genuine gaps: EXC-FA-008/009/010/012 and EXC-PORTAL-002.
+  - EXC-PORTAL-001 and EXC-FA-013/014 were already audited in canonical services.
+  - EXC-FA-011 and EXC-PORTAL-003 are not mutations.
+  - The registry now holds zero exceptions, and no date was extended.
+- **Fix:**
+  - **In-route `audit_atomicity_svc.emit`:**
+    - `connector_run.assets_promoted`;
+    - `connector_schedule.created` / `.updated`;
+    - `engagement.governance_promotion_attempted` (with its real outcome);
+    - `questionnaire.response_updated` (evidence text as SHA-256 and length only).
+
+    Each event is emitted only on a meaningful change, so retries and no-op saves emit nothing.
+  - **Portal revocation:** `PortalGrantService.revoke_session` writes `session.revoked` and is idempotent.
+  - **Portal attribution:** grant events were attributed to `"console"` because they read an undefined `auth.key_name`. They now record the key prefix.
+- **PostgreSQL defect (reproduced on `main`, PG16, restricted role).** These routes committed and then returned 500 (`ObjectDeletedError`, post-commit reload with a cleared transaction-local tenant binding):
+  - connector-schedule POST;
+  - questionnaire PATCH;
+  - engagement promote;
+  - risk-acceptance and governance-exception POST.
+
+  Each now builds its response before commit. `auth_ctx_db_session` is unchanged.
+- **Gate (`tools/ci/check_audit_coverage.py`):**
+  - **Reachability:** an audit call counts only where it can run. Calls in nested functions or lambdas, after an unconditional return or raise, or under a constant-false branch don't count, and `audit_atomicity_svc` counts only through `.emit`.
+  - **Delegated authorities:** `DELEGATED_AUDIT_AUTHORITIES` (4) are verified by import binding, instance binding and every hop of the audit path. A broken path exits 2.
+  - **Non-mutating classification:** `non_mutating_routes` requires an existing `verified_by` runtime test and passes a static write-call check.
+  - **Registry hygiene:** stale and duplicate entries fail the gate.
+  - **Expiry visibility:** 30/14/7-day warnings, `expired_ids` and `remediation_reference` in the report. The expiry boundary is unchanged.
+- **Tests:**
+  - `tests/security/test_audit_coverage_repair.py`: SQLite HTTP scenarios plus gate semantics.
+  - `tests/test_audit_coverage_repair_postgres.py`: the same scenarios on PG16 and PG18 under a NOSUPERUSER/NOBYPASSRLS non-owner role, plus fresh pool, connection reuse, audit-table RLS and the 0210/0211 guarantees.
+  - Two existing real-registry tests now account for the empty registry and for classified routes.
+  - Mutation controls: 18/18 detected; M13 (post-commit reload) only on PostgreSQL. M14 covers the Codex P2 finding: the evidence-link snapshot must flush first, because runtime sessions do not autoflush.
+- **CI:** the PostgreSQL module is added to the PG16 and PG18 Migrations Replay steps. **This changes the CI workflow** (`.github/workflows/ci.yml`; test lists only).
+- **Invariant:** INV-AUDIT-001 added.
+- **Found, not repaired:** FG-IDENTITY-RESOLVER-PG-BIND-001. `IdentityResolver`'s untyped `:tenant_id IS NULL` raises `AmbiguousParameter` on PostgreSQL. As a result, `/portal/identity/login` returns 500, and the Auth0 membership binding in `auth_dispatch` is likely affected too. Production impact is unverified, and the fix is an authentication change that needs separate authorization.
+- **CI flakes exposed by the shard reshuffle (outside the audit scope, founder-approved; test-only):**
+  - `test_msp_007_report_sharing.py::test_review_no_report_or_share_row_is_reloaded_after_commit` tracked committed sessions by `id()`. It failed in ci-hardening when a freed session's id was reused. It now uses a `weakref.WeakSet`, the FG-MSP-SESSION-RELOAD-GUARD-001 (#935) fix that had been applied only to `test_msp_001_foundation.py`. The assertion is unchanged.
+  - `test_trust_confidence.py::test_confidence_replay_1000_node_graph_under_250ms` took a single wall-clock sample and measured 1,084 ms in fg-full shard 7. It now runs `gc.collect()` and takes the fastest of 5 runs via `_best_of_ms`, as in #933/#939. The 250 ms target is unchanged, and a sustained 300 ms slowdown still fails all 5 samples.
+- Docs: `docs/security/FG_AUDIT_COVERAGE_REPAIR_001.md`.
+
 ## fix(security): FG-FA-RLS-DRIFT-001 — enforce field-assessment tenant isolation and migration parity
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED on `main` `11a17d234`. P0 from FG-PRODUCTION-RLS-PROOF-001. Its Phase B evidence (checksums verified) stays outside the repository.
