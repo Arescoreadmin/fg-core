@@ -39,6 +39,9 @@
 - **CI:** the PostgreSQL module is added to the PG16 and PG18 Migrations Replay steps. **This changes the CI workflow** (`.github/workflows/ci.yml`; test lists only).
 - **Invariant:** INV-AUDIT-001 added.
 - **Found, not repaired:** FG-IDENTITY-RESOLVER-PG-BIND-001. `IdentityResolver`'s untyped `:tenant_id IS NULL` raises `AmbiguousParameter` on PostgreSQL. As a result, `/portal/identity/login` returns 500, and the Auth0 membership binding in `auth_dispatch` is likely affected too. Production impact is unverified, and the fix is an authentication change that needs separate authorization.
+- **CI flakes exposed by the shard reshuffle (outside the audit scope, founder-approved; test-only):**
+  - `test_msp_007_report_sharing.py::test_review_no_report_or_share_row_is_reloaded_after_commit` tracked committed sessions by `id()`. It failed in ci-hardening when a freed session's id was reused. It now uses a `weakref.WeakSet`, the FG-MSP-SESSION-RELOAD-GUARD-001 (#935) fix that had been applied only to `test_msp_001_foundation.py`. The assertion is unchanged.
+  - `test_trust_confidence.py::test_confidence_replay_1000_node_graph_under_250ms` took a single wall-clock sample and measured 1,084 ms in fg-full shard 7. It now runs `gc.collect()` and takes the fastest of 5 runs via `_best_of_ms`, as in #933/#939. The 250 ms target is unchanged, and a sustained 300 ms slowdown still fails all 5 samples.
 - Docs: `docs/security/FG_AUDIT_COVERAGE_REPAIR_001.md`.
 
 ## fix(security): FG-FA-RLS-DRIFT-001 — enforce field-assessment tenant isolation and migration parity

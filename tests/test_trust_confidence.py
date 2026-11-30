@@ -24,6 +24,7 @@ Coverage matrix:
 
 from __future__ import annotations
 
+import gc
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -1219,10 +1220,20 @@ class TestPerformance:
         g = _graph()
         for i in range(1000):
             _ev(g, f"ev-{i:04d}", created_at=PAST_100D)
-        t0 = time.perf_counter()
-        replay_confidence(g, TENANT, ENG, PAST_45D)
-        elapsed_ms = (time.perf_counter() - t0) * 1000
-        assert elapsed_ms < 250, f"replay 1000 nodes took {elapsed_ms:.1f}ms"
+        # A single wall-clock sample also measured runner stalls and garbage
+        # collection of the heap earlier tests in the shard left behind
+        # (1084 ms in PR #940's fg-full shard 7). Collect first and take the
+        # fastest of 5 (replay_confidence only reads the graph), as in
+        # test_trust_graph.py; the target is unchanged.
+        from tests.test_trust_graph import _best_of_ms, _ms
+
+        gc.collect()
+        elapsed_ms, samples = _best_of_ms(
+            lambda: replay_confidence(g, TENANT, ENG, PAST_45D)
+        )
+        assert elapsed_ms < 250, (
+            f"replay 1000 nodes took {elapsed_ms:.1f}ms (target <250ms); samples {_ms(samples)}"
+        )
 
     def test_manifest_generation_under_5ms(self) -> None:
         t0 = time.perf_counter()
