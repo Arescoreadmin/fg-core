@@ -24,7 +24,7 @@
     "@radix-ui/react-tabs": "^1.2.1",
     "@radix-ui/react-tooltip": "^1.4.1",
     "@tanstack/react-query": "^5.108.4",
-    "@vercel/blob": "2.4.0",
+    "@vercel/blob": "2.9.0",
     "@vercel/edge-config": "^1.5.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -38,7 +38,7 @@
     "react-dom": "^19.3.1",
     "react-hook-form": "^7.92.0",
     "recharts": "^2.14.1",
-    "resend": "^6.39.0",
+    "resend": "^6.40.1",
     "tailwind-merge": "^2.6.0",
     "zod": "^4.6.7",
     "zustand": "^4.5.5"
@@ -46,12 +46,12 @@
   "devDependencies": {
     "@types/cytoscape": "^3.31.0",
     "@types/node": "^20.14.0",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.7.0",
     "eslint": "^8.57.0",
     "eslint-config-next": "^15.5.29",
-    "postcss": "^8.5.33",
+    "postcss": "^8.5.34",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.4.5"
   },
