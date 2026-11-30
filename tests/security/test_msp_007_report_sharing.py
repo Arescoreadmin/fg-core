@@ -23,6 +23,7 @@ Authority model under test: an MSP read of shared report content needs
 from __future__ import annotations
 
 import uuid
+import weakref
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -1214,15 +1215,19 @@ def test_review_no_report_or_share_row_is_reloaded_after_commit(w):
 
     _, grant, eid = _initiated(w)
     rep = _report(w.app, CUST_1, eid)
-    committed: set[int] = set()
+    # Object identity, not id(): a request's session is freed after the
+    # response and CPython can hand its id() to the next request's fresh
+    # session, whose in-transaction refresh would then look post-commit
+    # (FG-MSP-SESSION-RELOAD-GUARD-001; seen here in PR #940's ci-hardening).
+    committed: weakref.WeakSet = weakref.WeakSet()
     reloads: list[str] = []
 
     def _after_commit(session) -> None:
-        committed.add(id(session))
+        committed.add(session)
 
     def _on_refresh(target, context, attrs) -> None:
         sess = object_session(target)
-        if sess is not None and id(sess) in committed:
+        if sess is not None and sess in committed:
             reloads.append(f"{type(target).__name__}:{target.id}")
 
     event.listen(Session, "after_commit", _after_commit)
