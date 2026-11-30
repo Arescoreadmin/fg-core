@@ -9216,3 +9216,43 @@ Unchanged: migrations, schema, RLS policies, grants, roles, authentication and p
 - FG-IDENTITY-RESOLVER-PG-BIND-001 (`/portal/identity/login` and the Auth0 membership binding raise `AmbiguousParameter` on PostgreSQL; production impact unverified).
 - The `auth_ctx_db_session` post-commit binding on other routes.
 - FG-FA-SCAN-AUTH-PG-BIND-001 (P0, carried).
+
+## 2026-11-30 - fix(security): PostgreSQL scan authorization and governed connector admission (FG-FA-SCAN-AUTH-PG-BIND-001)
+
+**Scope:**
+- `api/field_assessment.py`, five scan-authorization routes:
+  - typed SQL parameters;
+  - malformed ids give 404 and malformed timestamps give 422 before any SQL runs;
+  - audit in the mutation's transaction;
+  - the activate route authenticates with `require_scopes` (founder-approved).
+- `api/field_assessment.py`, customer-consent approval: re-binds the tenant before auditing a denial.
+- `services/identity_resolver/service.py`: `CAST(:tenant_id AS TEXT) IS NULL`. This is an authentication fix (FG-IDENTITY-RESOLVER-PG-BIND-001, founder-approved).
+- `tools/ci/check_sql_bind_params.py` + `Makefile`: a static guard for `:name::type` and untyped `:name IS NULL` in `text()` SQL.
+- `.github/workflows/ci.yml`: the PostgreSQL module is added to the PG16 and PG18 Migrations Replay steps (test lists only).
+- Invariant `INV-SCAN-AUTH-001`; tests and documentation.
+
+Unchanged: migrations, schema, RLS policies, roles, grants, the global public-path list and the permission model.
+
+**Finding:** on PostgreSQL no scan authorization could become active. The routes returned 500 (unbound placeholders) and activation 403 (public `/activate` gate suffix). Customer consent couldn't be approved: Auth0 membership returned 503, so production, which always requires consent, could never admit a network, DNS/email or web-headers scan. Production impact is inferred from code identity and is unverified.
+
+**Security analysis:**
+
+1. **Fail-closed preserved.**
+   - Every failure path returns 4xx without a state change.
+   - Malformed ids are indistinguishable from unknown ones.
+   - No database error becomes authorization.
+2. **Authority unchanged.**
+   - Admission still runs `check_scan_authorized` at dispatch, at worker start and at every target or redirect checkpoint.
+   - Consent still requires a verified Auth0 customer; an API key cannot approve.
+3. **Isolation.** Tenant and engagement predicates are kept and backed by RLS 0211. Foreign receipts, engagements and tenants are denied, as proven under the restricted role.
+4. **Identity.** Bound, active members resolve. Unknown, inactive and foreign-tenant identities are still denied.
+5. **Auditability.** Each transition commits with exactly one attributable event, with no target details in it. An audit-store failure leaves no change.
+6. **Regression guards.**
+   - The static bind guard (fg-fast).
+   - The 16-test PostgreSQL proof on PG16 and PG18.
+   - 18 planned mutations, with the RLS and redundant-layer cases stated explicitly.
+
+**Residual (tracked, not accepted):**
+- FG-PUBLIC-PATH-SUFFIX-001.
+- Activation does not supersede an older active scope.
+- Production smoke checks are not authorized.

@@ -1568,6 +1568,7 @@ soc-manifest-verify: venv
 .PHONY: sql-migration-percent-guard
 sql-migration-percent-guard: venv _require-venv
 	@PYTHONPATH=. $(PY) tools/ci/guard_no_raw_percent_in_sql.py
+	@PYTHONPATH=. $(PY) tools/ci/check_sql_bind_params.py
 
 # =============================================================================
 # Postgres dev helpers (single definition, no duplicates)

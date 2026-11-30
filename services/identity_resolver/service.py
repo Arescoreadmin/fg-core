@@ -63,6 +63,11 @@ class IdentityPrincipal:
     membership_version: int = 1
 
 
+# FG-IDENTITY-RESOLVER-PG-BIND-001: the optional tenant filter's IS NULL test
+# is cast to TEXT. Untyped, PostgreSQL cannot infer the parameter's type
+# (psycopg AmbiguousParameter), so every Auth0 membership binding and portal
+# identity login failed on PostgreSQL. tenant_id is TEXT; NULL still means
+# "any tenant" (callers without a tenant hint), a value still matches exactly.
 _RESOLVE_SQL = text(
     """
     SELECT
@@ -83,7 +88,7 @@ _RESOLVE_SQL = text(
       AND identity_provider       = :provider
       AND identity_issuer         = :issuer
       AND identity_subject        = :subject
-      AND (:tenant_id IS NULL OR tenant_id = :tenant_id)
+      AND (CAST(:tenant_id AS TEXT) IS NULL OR tenant_id = :tenant_id)
     LIMIT 1
     """
 )

@@ -1,3 +1,40 @@
+## fix(security): FG-FA-SCAN-AUTH-PG-BIND-001 — restore PostgreSQL scan authorization and governed connector admission
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED on `main` `36517400f`. Founder decisions taken during the work: per-route `require_scopes` on activation, and FG-IDENTITY-RESOLVER-PG-BIND-001 included because it blocks the consent path.
+- **Root cause (reproduced on `main`, PG16, restricted role, real HTTP).** No scan authorization could become active on PostgreSQL, so the network, DNS/email and web-headers connectors could never be admitted:
+  - 13 `:name::type` placeholders in raw `text()` across the five scan-authorization routes were never bound (`SyntaxError at or near ":"`, 500). `engagement_id` (VARCHAR) was also cast to uuid.
+  - `/activate` is a public auth-gate suffix (#804), and the route declared only `authz_scope` (a runtime no-op), so the actor was anonymous and activation always returned 403.
+  - `IdentityResolver`'s untyped `:tenant_id IS NULL` raised `AmbiguousParameter`: Auth0 customers got 503, so no consent could be approved, and production always requires consent.
+  - An approval denial was audited after a rollback that cleared the tenant binding: 500 with no audit record.
+  - Create, activate and revoke committed before writing their audit event.
+- **Fix:**
+  - **SQL:** typed `CAST(:x AS uuid/jsonb/timestamptz)` where the column needs it, and plain `engagement_id`.
+  - **Input:** malformed ids give 404 and malformed timestamps give 422 before any SQL runs.
+  - **Activation:** authenticates with `require_scopes` (as the other `/activate` routes do).
+  - **Resolver:** `CAST(:tenant_id AS TEXT) IS NULL`.
+  - **Approval denial:** re-binds the tenant after the rollback.
+  - **Audit:** one transaction per transition, with the authorization id, receipt id and a SHA-256 scope fingerprint.
+  - No migration, schema, role, grant or RLS change.
+- **Tests:**
+  - **`tests/test_scan_authorization_pg_bind_postgres.py`** (16; PG16 and PG18; 14 fail on `main`): the full consent → approval → scope → activation → admission → worker revalidation → evidence chain for web headers, network and DNS/email. External I/O is replaced only at the network boundary. It also covers cross-tenant, cross-engagement and foreign-receipt denial, expiry, revocation (including revocation between admission and worker start), concurrency, atomic audit, pooled connections, injection payloads, malformed input and the query plan.
+  - **`#940` PostgreSQL module:** its identity-login tripwire is replaced by the real assertions.
+- **Guard:** `tools/ci/check_sql_bind_params.py` (12 unit tests) runs in `make sql-migration-percent-guard` (fg-fast). **This changes the `Makefile`.**
+- **Mutations (18 planned):**
+  - 15 detected directly.
+  - M03 (tenant predicate) and M04 (engagement predicate) were contained by RLS and the pre-check; they are now also detected by a new source-level control, `tests/tools/test_scan_authorization_sql_scope.py`.
+  - M07, M07b and M07c single revocation layers are contained by the overlapping checks; the combined M07d is detected.
+- **Acceptance amendment:**
+  - Activation authentication negative controls: missing, invalid, revoked and insufficient-scope keys; foreign tenant and engagement; caller tenant header; path variants. The public ingest activation is unchanged.
+  - Suffix inventory (406 probes): no gate-only route is reachable.
+  - Identity resolver consumers (2) are exercised, and FG-IDENTITY-RESOLVER-PG-BIND-001 is resolved with no residual scope.
+  - Refused-consent audit, failure-after-audit atomicity, running-scan revocation and evidence receipt binding are proven.
+- **CI:** the PostgreSQL module is added to the PG16 and PG18 Migrations Replay steps. **This changes the CI workflow** (`.github/workflows/ci.yml`; test lists only).
+- **Invariant:** INV-SCAN-AUTH-001 added.
+- **Found, not repaired:**
+  - FG-PUBLIC-PATH-SUFFIX-001: the global `/activate` and `/payment-status` suffixes are a latent hazard for future routes.
+  - Activation does not supersede an older active scope.
+- Docs: `docs/security/FG_FA_SCAN_AUTH_PG_BIND_001.md`.
+
 ## fix(security): FG-AUDIT-COVERAGE-REPAIR-001 — eliminate expired audit exceptions and enforce accountable mutations
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED on `main` `ff1f785a4`.

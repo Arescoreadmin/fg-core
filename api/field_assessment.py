@@ -53,7 +53,7 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from api.auth_scopes import authz_scope
+from api.auth_scopes import authz_scope, require_scopes
 from api.auth_dispatch import require_permission
 from api.actor_context import ActorContext
 from api.deps import auth_ctx_db_session
@@ -7947,6 +7947,46 @@ class EmergencyStopRequest(BaseModel):
     reason: str = Field(..., min_length=1, max_length=1024)
 
 
+def _c6_authorization_id_or_404(auth_id: str, *, message: str) -> str:
+    """Canonical UUID text for a path authorization id; 404 when malformed.
+
+    fa_scan_authorizations.id is UUID: a malformed id cannot match a row, so
+    it answers exactly like an unknown or foreign id (no driver error, no
+    existence signal) and never reaches SQL.
+    """
+    try:
+        return str(_uuid_module.UUID(auth_id))
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(
+            status_code=404, detail=api_error("AUTHORIZATION_NOT_FOUND", message)
+        )
+
+
+def _c6_scope_timestamp(raw: str, *, field: str) -> datetime:
+    """Parse an ISO-8601 scope timestamp; 422 when malformed. Naive is UTC."""
+    try:
+        value = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        raise HTTPException(
+            status_code=422,
+            detail=api_error(
+                "INVALID_TIMESTAMP", f"{field} must be an ISO-8601 timestamp"
+            ),
+        )
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+def _c6_scope_fingerprint(targets: Any) -> str:
+    """SHA-256 of the canonical approved-target JSON: identifies the scope in
+    audit records without copying target details."""
+    import json as _json
+
+    value = _customer_auth._json_value(targets)
+    return hashlib.sha256(
+        _json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
 @router.post(
     "/engagements/{engagement_id}/scan-authorizations",
     dependencies=[Depends(authz_scope("governance:write"))],
@@ -7973,6 +8013,13 @@ def create_scan_authorization(
 
     import json as _json
 
+    expires_at = _c6_scope_timestamp(body.expires_at, field="expires_at")
+    effective_from = (
+        _c6_scope_timestamp(body.effective_from, field="effective_from")
+        if body.effective_from is not None
+        else None
+    )
+
     if body.customer_receipt_id:
         _c6_require_receipt_covers_scope(
             db,
@@ -7991,9 +8038,10 @@ def create_scan_authorization(
             "    (tenant_id, engagement_id, authorization_ref, authorization_type, "
             "     approved_targets, status, expires_at, effective_from, "
             "     customer_receipt_id) "
-            "VALUES (:tenant_id, :engagement_id::uuid, :auth_ref, :auth_type, "
-            "        :targets::jsonb, 'draft', :expires_at::timestamptz, "
-            "        :effective_from::timestamptz, "
+            "VALUES (:tenant_id, :engagement_id, :auth_ref, :auth_type, "
+            "        CAST(:targets AS jsonb), 'draft', "
+            "        CAST(:expires_at AS timestamptz), "
+            "        CAST(:effective_from AS timestamptz), "
             "        CAST(:customer_receipt_id AS uuid)) "
             "RETURNING id, status, created_at"
         ),
@@ -8003,22 +8051,28 @@ def create_scan_authorization(
             "auth_ref": body.authorization_ref,
             "auth_type": body.authorization_type,
             "targets": _json.dumps(body.approved_targets),
-            "expires_at": body.expires_at,
-            "effective_from": body.effective_from,
+            "expires_at": expires_at,
+            "effective_from": effective_from,
             "customer_receipt_id": body.customer_receipt_id,
         },
     ).fetchone()
     if result is None:
         raise RuntimeError("scan authorization INSERT ... RETURNING produced no row")
-    db.commit()
 
+    # FG-FA-SCAN-AUTH-PG-BIND-001: the audit event commits with the scope row
+    # (one transaction), so a failed audit write leaves no unaudited scope.
     _c6_write_audit_event(
         db,
         tenant_id=tenant_id,
         engagement_id=engagement_id,
         event_type="scan.authorization.created",
         actor=actor,
-        payload_summary={"authorization_id": str(result[0]), "status": str(result[1])},
+        payload_summary={
+            "authorization_id": str(result[0]),
+            "status": str(result[1]),
+            "customer_receipt_id": body.customer_receipt_id,
+            "scope_sha256": _c6_scope_fingerprint(body.approved_targets),
+        },
     )
     db.commit()
 
@@ -8031,7 +8085,14 @@ def create_scan_authorization(
 
 @router.post(
     "/engagements/{engagement_id}/scan-authorizations/{auth_id}/activate",
-    dependencies=[Depends(authz_scope("governance:write"))],
+    # FG-FA-SCAN-AUTH-PG-BIND-001: require_scopes, not authz_scope. Every path
+    # ending in "/activate" is a public auth-gate suffix (the HMAC ingest
+    # activation, api/security/public_paths.py), so the gate never
+    # authenticates this request; authz_scope enforces nothing at runtime, the
+    # actor resolved as anonymous and activation always answered 403. As on
+    # the provisioning and admin /activate routes, the route authenticates the
+    # API key itself.
+    dependencies=[Depends(require_scopes("governance:write"))],
 )
 def activate_scan_authorization(
     engagement_id: str,
@@ -8052,6 +8113,14 @@ def activate_scan_authorization(
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
         )
+    auth_id = _c6_authorization_id_or_404(
+        auth_id, message="Authorization not found or not in activatable state"
+    )
+    effective_from = (
+        _c6_scope_timestamp(body.effective_from, field="effective_from")
+        if body.effective_from is not None
+        else None
+    )
 
     # L14-SCAN-AUTH-HARDENING-001: activation requires the bound customer
     # receipt to still cover the scope (or no receipt when consent is optional).
@@ -8059,8 +8128,8 @@ def activate_scan_authorization(
         _text(
             "SELECT approved_targets, expires_at, customer_receipt_id "
             "FROM fa_scan_authorizations "
-            "WHERE id = :auth_id::uuid AND tenant_id = :tenant_id "
-            "  AND engagement_id = :engagement_id::uuid"
+            "WHERE id = CAST(:auth_id AS uuid) AND tenant_id = :tenant_id "
+            "  AND engagement_id = :engagement_id"
         ),
         {"auth_id": auth_id, "tenant_id": tenant_id, "engagement_id": engagement_id},
     ).fetchone()
@@ -8109,12 +8178,13 @@ def activate_scan_authorization(
             "SET status = 'active', "
             "    approved_by = :actor, "
             "    approved_at = NOW(), "
-            "    effective_from = COALESCE(:effective_from::timestamptz, NOW()), "
+            "    effective_from = COALESCE("
+            "        CAST(:effective_from AS timestamptz), NOW()), "
             "    version = version + 1, "
             "    updated_at = NOW() "
-            "WHERE id = :auth_id::uuid "
+            "WHERE id = CAST(:auth_id AS uuid) "
             "  AND tenant_id = :tenant_id "
-            "  AND engagement_id = :engagement_id::uuid "
+            "  AND engagement_id = :engagement_id "
             "  AND status IN ('draft', 'pending_approval', 'approved') "
             "RETURNING id, status, approved_at, effective_from"
         ),
@@ -8123,7 +8193,7 @@ def activate_scan_authorization(
             "tenant_id": tenant_id,
             "engagement_id": engagement_id,
             "actor": actor,
-            "effective_from": body.effective_from,
+            "effective_from": effective_from,
         },
     ).fetchone()
 
@@ -8135,15 +8205,19 @@ def activate_scan_authorization(
                 "Authorization not found or not in activatable state",
             ),
         )
-    db.commit()
 
+    # One transaction: the activation commits only with its audit event.
     _c6_write_audit_event(
         db,
         tenant_id=tenant_id,
         engagement_id=engagement_id,
         event_type="scan.authorization.activated",
         actor=actor,
-        payload_summary={"authorization_id": auth_id},
+        payload_summary={
+            "authorization_id": auth_id,
+            "customer_receipt_id": str(scope_row[2]) if scope_row[2] else None,
+            "scope_sha256": _c6_scope_fingerprint(scope_row[0]),
+        },
     )
     db.commit()
 
@@ -8178,6 +8252,9 @@ def revoke_scan_authorization(
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
         )
+    auth_id = _c6_authorization_id_or_404(
+        auth_id, message="Active authorization not found"
+    )
 
     result = db.execute(
         _text(
@@ -8187,9 +8264,9 @@ def revoke_scan_authorization(
             "    revocation_reason = :reason, "
             "    version = version + 1, "
             "    updated_at = NOW() "
-            "WHERE id = :auth_id::uuid "
+            "WHERE id = CAST(:auth_id AS uuid) "
             "  AND tenant_id = :tenant_id "
-            "  AND engagement_id = :engagement_id::uuid "
+            "  AND engagement_id = :engagement_id "
             "  AND status = 'active' "
             "RETURNING id, status, revoked_at"
         ),
@@ -8208,8 +8285,8 @@ def revoke_scan_authorization(
                 "AUTHORIZATION_NOT_FOUND", "Active authorization not found"
             ),
         )
-    db.commit()
 
+    # One transaction: the revocation commits only with its audit event.
     _c6_write_audit_event(
         db,
         tenant_id=tenant_id,
@@ -8254,7 +8331,7 @@ def list_scan_authorizations(
             "       approved_by, approved_at, effective_from, expires_at, "
             "       revoked_at, version, created_at "
             "FROM fa_scan_authorizations "
-            "WHERE tenant_id = :tenant_id AND engagement_id = :engagement_id::uuid "
+            "WHERE tenant_id = :tenant_id AND engagement_id = :engagement_id "
             "ORDER BY created_at DESC "
             "LIMIT 50"
         ),
@@ -8548,6 +8625,13 @@ def approve_customer_authorization(
         )
     except _ScanAuthorizationError as exc:
         db.rollback()
+        # FG-FA-SCAN-AUTH-PG-BIND-001: the rollback ended the transaction that
+        # carried the tenant binding; without re-binding, the denial record is
+        # refused by the fail-closed RLS on fa_scan_audit_events and the denial
+        # became a 500 with no audit trail on PostgreSQL.
+        from api.db import set_tenant_context as _bind_tenant
+
+        _bind_tenant(db, tenant_id)
         _c6_write_audit_event(
             db,
             **_consent_audit_fields(
@@ -8688,7 +8772,7 @@ def get_effective_scan_authorization_status(
         _text(
             "SELECT id, expires_at, customer_receipt_id, version, effective_from "
             "FROM fa_scan_authorizations "
-            "WHERE tenant_id = :tid AND engagement_id = :eid::uuid "
+            "WHERE tenant_id = :tid AND engagement_id = :eid "
             "  AND status = 'active' AND revoked_at IS NULL "
             "ORDER BY effective_from DESC NULLS LAST LIMIT 1"
         ),
