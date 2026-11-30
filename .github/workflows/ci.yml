@@ -386,6 +386,7 @@ jobs:
           tests/test_fa_rls_drift_runtime_postgres.py
           tests/test_audit_coverage_repair_postgres.py
           tests/test_scan_authorization_pg_bind_postgres.py
+          tests/test_offer_a_rls_runtime_postgres.py
           --junitxml artifacts/ci/junit/migrations-replay-pg16.xml
 
       - name: Fail-closed RLS proof on PostgreSQL 18
@@ -401,6 +402,7 @@ jobs:
           tests/test_fa_rls_drift_runtime_postgres.py
           tests/test_audit_coverage_repair_postgres.py
           tests/test_scan_authorization_pg_bind_postgres.py
+          tests/test_offer_a_rls_runtime_postgres.py
           --junitxml artifacts/ci/junit/rls-fail-closed-pg18.xml
 
       - name: Upload migration replay artifacts

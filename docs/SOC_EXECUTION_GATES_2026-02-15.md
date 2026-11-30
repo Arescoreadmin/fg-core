@@ -9256,3 +9256,22 @@ Unchanged: migrations, schema, RLS policies, roles, grants, the global public-pa
 - FG-PUBLIC-PATH-SUFFIX-001.
 - Activation does not supersede an older active scope.
 - Production smoke checks are not authorized.
+
+## 2026-12-01 - fix(security): Offer A governance routers bound to the tenant (FG-OFFER-A-RLS-001, Stage 1)
+
+**Scope:**
+- `api/control_registry.py`, `api/governance_reporting.py`, `api/governance_portal.py`: 37 tenant-unbound session blocks now use the canonical `api.db.tenant_session`.
+- `api/governance_asset_candidates.py`: responses are serialized before commit.
+- `.github/workflows/ci.yml`: the new runtime module is added to the PG16 and PG18 Migrations Replay steps (test lists only).
+- Tests and documentation.
+
+Unchanged: schema, migrations, RLS, roles, grants, authentication and permissions.
+
+**Finding:** the eleven Offer A report and control tables have no RLS in production, and their routers opened unbound sessions. Stage 2 (migration 0212) adds RLS and depends on this stage being deployed first.
+
+**Security analysis:**
+1. **Tenant authority:** it comes only from `require_bound_tenant` (the authenticated key), is bound per transaction and is never session-persistent.
+2. **No behaviour change on 0211:** every flow passes under the restricted role.
+3. **Under 0212:** the same flows pass and isolate tenants (Stage 2). The old application on 0212 fails closed, with 500s and empty reads, so this stage is a deployment prerequisite.
+
+**Residual (tracked):** FG-RISK-ACCEPTANCE-PG-BIND-001; the remaining RLS census.

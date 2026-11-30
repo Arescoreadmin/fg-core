@@ -18,10 +18,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse
-from sqlalchemy.orm import Session
 
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from services.governance_reporting.engine import GovernanceReportingEngine
 from services.governance_reporting.schemas import (
     AttestationListResponse,
@@ -63,9 +62,8 @@ def generate_report(
     body: GenerateReportRequest,
 ) -> GovernanceReportDetail:
     tenant_id = require_bound_tenant(request)
-    engine_inst = get_engine()
     try:
-        with Session(engine_inst) as db:
+        with tenant_session(tenant_id) as db:
             svc = GovernanceReportingEngine(db, tenant_id)
             result = svc.generate_report(body, actor=_actor(request))
             db.commit()
@@ -91,8 +89,7 @@ def list_reports(
     risk_acceptance_id: str | None = Query(default=None),
 ) -> GovernanceReportListResponse:
     tenant_id = require_bound_tenant(request)
-    engine_inst = get_engine()
-    with Session(engine_inst) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceReportingEngine(db, tenant_id)
         result = svc.list_reports(
             risk_acceptance_id=risk_acceptance_id,
@@ -118,9 +115,8 @@ def get_report(
     report_id: str,
 ) -> GovernanceReportDetail:
     tenant_id = require_bound_tenant(request)
-    engine_inst = get_engine()
     try:
-        with Session(engine_inst) as db:
+        with tenant_session(tenant_id) as db:
             svc = GovernanceReportingEngine(db, tenant_id)
             result = svc.get_report(report_id)
             db.commit()
@@ -144,9 +140,8 @@ def get_manifest(
     report_id: str,
 ) -> ManifestResponse:
     tenant_id = require_bound_tenant(request)
-    engine_inst = get_engine()
     try:
-        with Session(engine_inst) as db:
+        with tenant_session(tenant_id) as db:
             svc = GovernanceReportingEngine(db, tenant_id)
             result = svc.get_manifest(report_id)
             db.commit()
@@ -172,9 +167,8 @@ def get_report_timeline(
     offset: int = Query(default=0, ge=0),
 ) -> ReportTimelineResponse:
     tenant_id = require_bound_tenant(request)
-    engine_inst = get_engine()
     try:
-        with Session(engine_inst) as db:
+        with tenant_session(tenant_id) as db:
             svc = GovernanceReportingEngine(db, tenant_id)
             result = svc.get_report_timeline(report_id, limit=limit, offset=offset)
             db.commit()
@@ -200,9 +194,8 @@ def list_attestations(
     offset: int = Query(default=0, ge=0),
 ) -> AttestationListResponse:
     tenant_id = require_bound_tenant(request)
-    engine_inst = get_engine()
     try:
-        with Session(engine_inst) as db:
+        with tenant_session(tenant_id) as db:
             svc = GovernanceReportingEngine(db, tenant_id)
             result = svc.list_attestations(report_id, limit=limit, offset=offset)
             db.commit()
@@ -228,9 +221,8 @@ def create_attestation(
     body: CreateAttestationRequest,
 ) -> AttestationResponse:
     tenant_id = require_bound_tenant(request)
-    engine_inst = get_engine()
     try:
-        with Session(engine_inst) as db:
+        with tenant_session(tenant_id) as db:
             svc = GovernanceReportingEngine(db, tenant_id)
             result = svc.create_attestation(report_id, body, actor=_actor(request))
             db.commit()
@@ -254,9 +246,8 @@ def verify_report(
     report_id: str,
 ) -> VerificationResponse:
     tenant_id = require_bound_tenant(request)
-    engine_inst = get_engine()
     try:
-        with Session(engine_inst) as db:
+        with tenant_session(tenant_id) as db:
             svc = GovernanceReportingEngine(db, tenant_id)
             result = svc.verify_report(report_id, actor=_actor(request))
             db.commit()
@@ -279,9 +270,8 @@ def export_pdf(
     report_id: str,
 ) -> Response:
     tenant_id = require_bound_tenant(request)
-    engine_inst = get_engine()
     try:
-        with Session(engine_inst) as db:
+        with tenant_session(tenant_id) as db:
             svc = GovernanceReportingEngine(db, tenant_id)
             pdf_bytes = svc.export_pdf(report_id, actor=_actor(request))
             db.commit()
@@ -310,9 +300,8 @@ def export_html(
     report_id: str,
 ) -> HTMLResponse:
     tenant_id = require_bound_tenant(request)
-    engine_inst = get_engine()
     try:
-        with Session(engine_inst) as db:
+        with tenant_session(tenant_id) as db:
             svc = GovernanceReportingEngine(db, tenant_id)
             html_str = svc.export_html(report_id, actor=_actor(request))
             db.commit()

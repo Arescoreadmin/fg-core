@@ -17,10 +17,9 @@ Route ordering note:
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy.orm import Session
 
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from services.governance_portal.engine import GovernancePortalEngine
 from services.governance_portal.schemas import (
     AcknowledgementListResponse,
@@ -61,8 +60,7 @@ def _actor(request: Request) -> str:
 )
 def portal_dashboard(request: Request) -> PortalDashboardResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernancePortalEngine(db, tenant_id=tenant_id)
         result = svc.dashboard()
         db.commit()
@@ -85,8 +83,7 @@ def list_portal_risks(
     offset: int = Query(default=0, ge=0),
 ) -> PortalRiskListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernancePortalEngine(db, tenant_id=tenant_id)
         result = svc.list_risks(limit=limit, offset=offset)
         db.commit()
@@ -105,8 +102,7 @@ def list_portal_risks(
 )
 def get_portal_risk(risk_id: str, request: Request) -> PortalRiskDetailResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernancePortalEngine(db, tenant_id=tenant_id)
         try:
             result = svc.get_risk(risk_id, actor=_actor(request))
@@ -134,8 +130,7 @@ def list_portal_controls(
     offset: int = Query(default=0, ge=0),
 ) -> PortalControlListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernancePortalEngine(db, tenant_id=tenant_id)
         return svc.list_controls(
             control_status=status_filter,
@@ -157,8 +152,7 @@ def list_portal_controls(
 )
 def get_portal_control(ctl_id: str, request: Request) -> PortalControlDetailResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernancePortalEngine(db, tenant_id=tenant_id)
         try:
             result = svc.get_control(ctl_id, actor=_actor(request))
@@ -185,8 +179,7 @@ def list_portal_evidence(
     offset: int = Query(default=0, ge=0),
 ) -> PortalEvidenceListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernancePortalEngine(db, tenant_id=tenant_id)
         return svc.list_evidence(control_id=control_id, limit=limit, offset=offset)
 
@@ -205,8 +198,7 @@ def get_portal_evidence(
     evidence_id: str, request: Request
 ) -> PortalEvidenceDetailResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernancePortalEngine(db, tenant_id=tenant_id)
         try:
             result = svc.get_evidence(evidence_id, actor=_actor(request))
@@ -233,8 +225,7 @@ def create_acknowledgement(
     notify_recipient: str | None = Query(default=None),
 ) -> AcknowledgementResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernancePortalEngine(db, tenant_id=tenant_id)
         result = svc.create_acknowledgement(
             body,
@@ -263,8 +254,7 @@ def list_acknowledgements(
     offset: int = Query(default=0, ge=0),
 ) -> AcknowledgementListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernancePortalEngine(db, tenant_id=tenant_id)
         return svc.list_acknowledgements(
             entity_type=entity_type,
@@ -286,8 +276,7 @@ def list_acknowledgements(
 )
 def get_acknowledgement(ack_id: str, request: Request) -> AcknowledgementResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernancePortalEngine(db, tenant_id=tenant_id)
         try:
             return svc.get_acknowledgement(ack_id)
@@ -311,8 +300,7 @@ def get_portal_audit(
     offset: int = Query(default=0, ge=0),
 ) -> PortalAuditListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernancePortalEngine(db, tenant_id=tenant_id)
         result = svc.get_audit(limit=limit, offset=offset, actor=_actor(request))
         db.commit()
