@@ -586,7 +586,12 @@ class TestRealCodebaseGate:
         assert "missing_jira_ticket" in report
         assert "missing_approved_by" in report
         assert "exceptions" in report
-        assert report["total_exceptions"] > 0
+        # FG-AUDIT-COVERAGE-REPAIR-001 retired every exception, so the real
+        # registry may be empty; per-entry accountability fields are covered
+        # on a synthetic registry in test_audit_coverage_repair.py
+        # (test_exception_report_lists_accountability_fields).
+        assert report["total_exceptions"] == len(report["exceptions"])
+        assert report["expired"] == 0
 
         # Entries are sorted soonest-to-expire first
         days = [e["days_remaining"] for e in report["exceptions"]]
