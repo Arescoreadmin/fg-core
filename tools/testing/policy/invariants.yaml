@@ -10,11 +10,14 @@
   description: "RLS is active and tenant-bound for testing run records"
   owner: "security-platform"
   enforced_by:
-    - test_nodeid: "tests/security/test_testing_runs_rls.py::test_rls_policy_rejects_unbound_reads"
+    # renamed by #627 (all keys are tenant-bound; the unbound-read case no
+    # longer exists); found stale by the enforcing-test existence check
+    # (FG-OFFER-A-RLS-001).
+    - test_nodeid: "tests/security/test_testing_runs_rls.py::test_tenant_bound_key_reads_own_runs"
       lane: "fg-security"
 - id: "INV-RLS-002"
   severity: "critical"
-  description: "Tenant RLS policies fail closed: a missing, empty, blank or unknown app.tenant_id grants no tenant row, and no permissive policy can widen the repaired tables (FG-RLS-FAIL-CLOSED-001); fresh and incrementally upgraded databases converge on the same field-assessment tenant RLS, and every tenant table without RLS is a classified gap (FG-FA-RLS-DRIFT-001)"
+  description: "Tenant RLS policies fail closed: a missing, empty, blank or unknown app.tenant_id grants no tenant row, and no permissive policy can widen the repaired tables (FG-RLS-FAIL-CLOSED-001); fresh and incrementally upgraded databases converge on the same field-assessment tenant RLS, and every tenant table without RLS is a classified gap (FG-FA-RLS-DRIFT-001); the eleven Offer A report/control tables are created by a migration and protected identically on fresh, historical and migrations-only construction paths (FG-OFFER-A-RLS-001)"
   owner: "security-platform"
   enforced_by:
     - test_nodeid: "tests/tools/test_core_rls.py::test_fail_open_guard_passes_on_actual_migrations"
@@ -32,6 +35,12 @@
     - test_nodeid: "tests/test_fa_rls_drift_postgres.py::test_census_every_unprotected_tenant_table_is_a_classified_gap"
       lane: "migrations-replay"
     - test_nodeid: "tests/test_fa_rls_drift_runtime_postgres.py::test_first_request_on_a_fresh_pool_is_bound"
+      lane: "migrations-replay"
+    - test_nodeid: "tests/tools/test_core_rls.py::test_offer_a_omitted_migration_is_caught"
+      lane: "fg-fast"
+    - test_nodeid: "tests/test_offer_a_rls_postgres.py::test_three_construction_paths_converge_on_one_catalog"
+      lane: "migrations-replay"
+    - test_nodeid: "tests/test_offer_a_rls_runtime_postgres.py::test_control_counts_are_tenant_scoped_and_not_silently_empty"
       lane: "migrations-replay"
 - id: "INV-AUDIT-001"
   severity: "critical"

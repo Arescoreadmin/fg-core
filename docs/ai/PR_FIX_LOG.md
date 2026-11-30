@@ -1,3 +1,23 @@
+## fix(security): FG-OFFER-A-RLS-001 Stage 2 — migration 0212 adopts and protects the Offer A tables
+
+- **Depends on Stage 1.** Merge only after Stage 1 is deployed and verified; `main` on 0212 was measured at 500 on writes and empty reads.
+- **Migration 0212:** for the 11 ORM-only Offer A tables, `CREATE TABLE`/`INDEX IF NOT EXISTS` compiled from the models (including 0066's candidate index), then ENABLE + FORCE + the 0210/0211 fail-closed pair. `lock_timeout` is 5 s, it is forward-only, and nothing else changes.
+- **Proof:**
+  - `tests/test_offer_a_rls_postgres.py` (318 per PG version): three construction paths, fresh, production history and migrations-only, converge on one catalog. It also runs the 11 × 3 restricted-role matrix and proves lock (5.03 s, then 0.03 s on retry) and midway-failure atomicity, plus a measured query plan.
+  - The runtime module gains an assertion that 0212 is in force, a per-control evidence check and exact audit event types.
+- **Guards:**
+  - **`check_core_rls.py`** gains the `OFFER_A_REPAIRED_TABLES` registry, including `OFFER_A_NOT_ADOPTED` (169 tables; 11 new tests).
+  - **`tests/tools/test_offer_a_tenant_predicates.py`** is an application tenant-predicate control. It found `upsert_candidate`, which is now fixed.
+  - **`check_invariant_coverage.py`** (fg-security) now requires every enforcing test to exist and every migrations-replay module to be in `ci.yml`. It found INV-RLS-001 pointing at a test renamed by #627, now fixed. **This changes CI guard behaviour.**
+  - The #939 census ratchet goes from 54 to 43.
+- **Mutations:** all 24 planned mutations handled.
+  - 22 executed and detected.
+  - M15 was contained by RLS, and is also detected by the predicate control.
+  - M06 permissive-only was contained by the restrictive guard, and is detected by the static guard.
+  - M11 and M19 do not apply (reasons in the security doc).
+- **CI:** `tests/test_offer_a_rls_postgres.py` is added to the PG16 and PG18 Migrations Replay steps. **This changes the CI workflow** (test lists only).
+- **Invariant:** INV-RLS-002 extended.
+
 ## fix(security): FG-OFFER-A-RLS-001 Stage 1 — bind the Offer A governance routers to the tenant per transaction
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED on `main` `aebaa9a2b`. Founder decisions: the 7 Phase B tables plus 4 siblings; adopt the ORM-only tables into 0212; **two-stage rollout, application first.**

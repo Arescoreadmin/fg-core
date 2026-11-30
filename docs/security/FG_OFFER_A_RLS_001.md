@@ -105,9 +105,79 @@ Merging is expected to auto-deploy (Railway watches `main`), and the old contain
 
 After Stage 2, recovery is forward-only. Never roll the application back below Stage 1.
 
-## 6. Stage 2 evidence
+## 6. Stage 2 evidence (migration 0212)
 
-Recorded in the Stage 2 PR.
+**Construction parity** (`tests/test_offer_a_rls_postgres.py`):
+
+| Path | How it is built |
+|---|---|
+| A, fresh | `create_all`, then migrations |
+| B, production history | 0001–0211 with no ORM, then the startup `create_all`, then 0212 |
+| C, migrations only | the runner alone |
+
+- **Before 0212:** paths A and B reproduce production (all eleven tables unprotected).
+- **Path C:** 0212 itself creates and protects the tables.
+- **Convergence:** all three paths end in the same catalog: columns, types, nullability, constraints, indexes (including 0066's), RLS flags and policies.
+
+**Restricted-role matrix** (11 tables × 3 paths, NOSUPERUSER/NOBYPASSRLS/NOINHERIT, owns nothing, real pooled connection):
+- **Positive control:** both tenants have persisted rows.
+- **Reads:** each tenant reads only its own rows. Missing, empty, malformed and unknown contexts see nothing.
+- **Writes:**
+  - cross-tenant and contextless inserts are denied;
+  - cross-tenant updates and deletes touch nothing;
+  - reassigning a row's tenant is denied;
+  - RETURNING exposes only the tenant's own rows;
+  - a bulk insert containing one foreign row is rejected whole;
+  - an upsert cannot take over another tenant's row;
+  - a tenant can create, update and delete its own rows.
+- **Context lifetime:** commit and rollback clear the context, and the reused pooled connection carries no tenant.
+- **Policy composition:** an extra `USING (true)` permissive policy is blocked by the restrictive guard.
+- **Concurrency:** concurrent tenants stay isolated.
+
+**Lock and atomicity:**
+- **Lock:** with an ACCESS SHARE lock held on a late table, 0212 fails after **5.03 s** (PG18) with nothing applied and no ledger entry. The retry applies in **0.03 s**, and rows, indexes and constraints are unchanged.
+- **Failure midway:** 0212 is made to fail on its last table after ten tables were altered (the migration identity does not own it, "must be owner"). Nothing is left behind and the ledger is unchanged. Once fixed, it applies.
+
+**Performance (synthetic):** 20,000 `control_registry` rows over 20 tenants. A tenant read under RLS takes about 1 ms, with an index scan (the primary key, for `ORDER BY id`). No production-scale claim.
+
+**Static guard** (`tools/ci/check_core_rls.py`, `OFFER_A_REPAIRED_TABLES`): the same required final state as the 0211 registry, plus `OFFER_A_NOT_ADOPTED` (every table must be created by a migration). 169 tables verified, with 11 new guard tests.
+
+**Application predicate control** (`tests/tools/test_offer_a_tenant_predicates.py`): every repository query on the eleven models filters by that model's `tenant_id`. It found one gap, `upsert_candidate`, and the explicit predicate was added.
+
+**Invariant checker** (`tools/testing/security/check_invariant_coverage.py`, part of fg-security):
+- Every `enforced_by` test must exist, and every migrations-replay module must be a member of `ci.yml`.
+- It found a stale reference: INV-RLS-001 named a test renamed by #627. It now points at the renamed test.
+
+**Mutation controls** (PG16; every file restored and hash-verified):
+
+| # | Mutation | Detected by |
+|---|---|---|
+| M01 | 0212 omitted | static guard + 310 PostgreSQL tests |
+| M02 | one table omitted | static guard + 61 tests |
+| M03 | DISABLE RLS later | static guard + 63 tests |
+| M04 | FORCE removed | static guard + PostgreSQL catalog tests |
+| M05 | restrictive guard dropped | static guard + tests |
+| M06 | missing-context wildcard (permissive only) | static guard (behaviour contained by the restrictive guard) |
+| M06b | missing-context wildcard (both policies) | static guard + isolation tests |
+| M07 | empty-context wildcard | static guard + isolation tests |
+| M08 | tenant comparison removed | static guard + 54 tests |
+| M09 | WITH CHECK removed | static guard |
+| M10 | unconditional permissive policy | static guard + catalog tests |
+| M11 | parent-ownership check removed | **not applicable**: no foreign keys and no parent sub-select by design (§4) |
+| M12 | router binding removed | 3 runtime tests (500 / empty) |
+| M13 | session-persistent context | pool-reuse test |
+| M14 | post-commit governed access | candidate flow (500) |
+| M15 | application tenant predicate removed | **contained by RLS**; detected by the predicate control |
+| M16 | parent (control) predicate removed | runtime evidence test |
+| M17 | `:t::text` placeholder in `governance_loop` | runtime count test. The bind guard does not see SQL passed through a helper, a documented limitation. |
+| M18 | control-created audit removed | runtime audit assertion (control registry is outside the #940 audit-coverage file scope) |
+| M19 | failed audit commits the mutation | **not applicable**: control-registry audits are flushed in the request's single transaction, with no separate commit |
+| M20 | runtime consumer dropped from the proof | invariant checker |
+| M21 | PostgreSQL proof removed from CI | invariant checker |
+| M22 | fresh / migrations-only type divergence | parity test |
+| M23 | unbound dashboard reports 0 controls | runtime count test (positive control) |
+| M24 | Stage 1 reverted (old application on 0212) | runtime portal test |
+
 
 ## 7. Found, not repaired
 
