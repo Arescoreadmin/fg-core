@@ -461,6 +461,7 @@ def test_t9_coverage_is_100_percent() -> None:
         PORTAL_AUTHORITY_APPROVED_DELEGATES,
         SCANNED_FILES,
         _load_exceptions,
+        _load_non_mutating,
         _scan_mutation_routes,
     )
 
@@ -472,6 +473,15 @@ def test_t9_coverage_is_100_percent() -> None:
 
     exceptions, cfg_errors = _load_exceptions()
     assert cfg_errors == []
+    # FG-AUDIT-COVERAGE-REPAIR-001: gate-verified non-mutating routes are not
+    # mutation routes (statically write-free, runtime-proven by verified_by).
+    non_mutating, nm_errors = _load_non_mutating()
+    assert nm_errors == []
+    all_routes = [
+        r
+        for r in all_routes
+        if f"{r['file']}::{r['function_name']}" not in non_mutating
+    ]
 
     violations = []
     expired = []
