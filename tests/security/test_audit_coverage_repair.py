@@ -105,6 +105,10 @@ def test_questionnaire_change_audited_without_the_answer(h: sc.Harness) -> None:
     sc.scenario_questionnaire_response(h)
 
 
+def test_questionnaire_evidence_document_link_audited(h: sc.Harness) -> None:
+    sc.scenario_questionnaire_evidence_document_link(h)
+
+
 def test_connector_run_promotion_audited_once(h: sc.Harness) -> None:
     sc.scenario_promote_connector_run_assets(h)
 

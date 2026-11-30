@@ -533,6 +533,104 @@ def scenario_questionnaire_response(h: Harness) -> None:
     assert status == "partial"
 
 
+def _document(h: Harness, who: str, eng: str) -> str:
+    from api.db import tenant_session
+    from api.db_models_field_assessment import FaDocumentAnalysis
+
+    doc_id = uuid.uuid4().hex[:32]
+    with tenant_session(h.tenants[who]) as db:
+        db.add(
+            FaDocumentAnalysis(
+                id=doc_id,
+                tenant_id=h.tenants[who],
+                engagement_id=eng,
+                document_name="syn-policy.pdf",
+                document_classification="policy",
+                analysis_findings=[],
+                gaps_identified=[],
+                created_at="2026-11-30T00:00:00Z",
+                updated_at="2026-11-30T00:00:00Z",
+            )
+        )
+        db.commit()
+    return doc_id
+
+
+def scenario_questionnaire_evidence_document_link(h: Harness) -> None:
+    """Linking, re-saving and replacing the evidence document (production
+    sessions do not autoflush: the snapshot must see the pending link)."""
+    eng = engagement(h, "A")
+    q = h.fa(
+        "POST",
+        f"/engagements/{eng}/questionnaires",
+        "A",
+        json={"framework": "nist_ai_rmf"},
+    )
+    assert q.status_code in (200, 201), q.text
+    qj = q.json()
+    ctrl = qj["responses"][1]["control_id"]
+    path = f"/engagements/{eng}/questionnaires/{qj['id']}/responses/{ctrl}"
+    body = {"response_status": "implemented", "evidence_text": "syn"}
+    doc1, doc2 = _document(h, "A", eng), _document(h, "A", eng)
+
+    def _evs() -> list[Any]:
+        return [
+            e
+            for e in h.events(FA_AUDIT, "A", "questionnaire.response_updated")
+            if e._mapping["engagement_id"] == eng
+        ]
+
+    assert h.fa("PATCH", path, "A", json=body).status_code == 200
+    assert len(_evs()) == 1
+
+    # document-only change: one event, before None -> after doc1
+    r = h.fa("PATCH", path, "A", json={**body, "evidence_doc_id": doc1})
+    assert r.status_code == 200, r.text
+    assert r.json()["evidence_doc_id"] == doc1
+    evs = _evs()
+    assert len(evs) == 2
+    assert payload(evs[1])["before"]["evidence_doc_id"] is None
+    assert payload(evs[1])["after"]["evidence_doc_id"] == doc1
+
+    # identical retry with the same document: no event (no false removal)
+    assert (
+        h.fa("PATCH", path, "A", json={**body, "evidence_doc_id": doc1}).status_code
+        == 200
+    )
+    assert len(_evs()) == 2
+
+    # replacing the document: one event doc1 -> doc2
+    assert (
+        h.fa("PATCH", path, "A", json={**body, "evidence_doc_id": doc2}).status_code
+        == 200
+    )
+    evs = _evs()
+    assert len(evs) == 3
+    assert payload(evs[2])["before"]["evidence_doc_id"] == doc1
+    assert payload(evs[2])["after"]["evidence_doc_id"] == doc2
+    linked = h.sql(
+        "SELECT evidence_entity_id FROM fa_evidence_links WHERE source_entity_type ="
+        " 'questionnaire_response' AND source_entity_id = :r",
+        r=r.json()["id"],
+    )
+    assert [x[0] for x in linked] == [doc2]
+
+    # status no longer warrants a link: link removed, one event doc2 -> None
+    assert (
+        h.fa(
+            "PATCH",
+            path,
+            "A",
+            json={"response_status": "not_implemented", "evidence_text": "syn"},
+        ).status_code
+        == 200
+    )
+    evs = _evs()
+    assert len(evs) == 4
+    assert payload(evs[3])["before"]["evidence_doc_id"] == doc2
+    assert payload(evs[3])["after"]["evidence_doc_id"] is None
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Connector-run asset promotion (EXC-FA-008)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -915,6 +1013,7 @@ ALL_SCENARIOS: tuple[Callable[[Harness], None], ...] = (
     scenario_audit_failure_rolls_back_the_mutation,
     scenario_business_failure_leaves_no_audit,
     scenario_questionnaire_response,
+    scenario_questionnaire_evidence_document_link,
     scenario_promote_connector_run_assets,
     scenario_promote_engagement,
     scenario_promote_engagement_failure_is_recorded_as_failure,

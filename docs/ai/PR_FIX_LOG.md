@@ -35,7 +35,7 @@
   - `tests/security/test_audit_coverage_repair.py`: SQLite HTTP scenarios plus gate semantics.
   - `tests/test_audit_coverage_repair_postgres.py`: the same scenarios on PG16 and PG18 under a NOSUPERUSER/NOBYPASSRLS non-owner role, plus fresh pool, connection reuse, audit-table RLS and the 0210/0211 guarantees.
   - Two existing real-registry tests now account for the empty registry and for classified routes.
-  - Mutation controls: 17/17 detected; M13 (post-commit reload) only on PostgreSQL.
+  - Mutation controls: 18/18 detected; M13 (post-commit reload) only on PostgreSQL. M14 covers the Codex P2 finding: the evidence-link snapshot must flush first, because runtime sessions do not autoflush.
 - **CI:** the PostgreSQL module is added to the PG16 and PG18 Migrations Replay steps. **This changes the CI workflow** (`.github/workflows/ci.yml`; test lists only).
 - **Invariant:** INV-AUDIT-001 added.
 - **Found, not repaired:** FG-IDENTITY-RESOLVER-PG-BIND-001. `IdentityResolver`'s untyped `:tenant_id IS NULL` raises `AmbiguousParameter` on PostgreSQL. As a result, `/portal/identity/login` returns 500, and the Auth0 membership binding in `auth_dispatch` is likely affected too. Production impact is unverified, and the fix is an authentication change that needs separate authorization.

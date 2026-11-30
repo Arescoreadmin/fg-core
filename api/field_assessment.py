@@ -13817,6 +13817,9 @@ def patch_questionnaire_response(
                     delete(FaEvidenceLink).where(FaEvidenceLink.id.in_(auto_link_ids))
                 )
 
+    # Runtime sessions do not autoflush: write the pending evidence-link
+    # changes so the after-snapshot reads the link this request persists.
+    db.flush()
     after = _questionnaire_response_state(db, r, tenant_id=tenant_id)
     if before != after:
         # FG-AUDIT-COVERAGE-REPAIR-001: a persisted answer change is audited in

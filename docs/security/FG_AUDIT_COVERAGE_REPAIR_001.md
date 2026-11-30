@@ -44,7 +44,7 @@ All events are written with `audit_atomicity_svc.emit` (schema 2.0) or the porta
 | promote-assets | `connector_run.assets_promoted` | at least one candidate changed state | run, counts, up to 200 sorted asset/candidate ids + count + SHA-256 of the full list |
 | connector-schedules | `connector_schedule.created` / `.updated` | the governed fields differ (source, cron, trigger, active, created_by) | before/after state, before/after hash |
 | promote | `engagement.governance_promotion_attempted` | the route ran (no record) or re-ran (failed record) a promotion | promotion id, outcome (`completed`/`failed`), prior status, counts, `error_recorded` flag (never the exception text) |
-| questionnaire PATCH | `questionnaire.response_updated` | status, confidence, evidence text or linked document changed | before/after status, confidence, **SHA-256 and length** of the evidence text (never the text), linked document id |
+| questionnaire PATCH | `questionnaire.response_updated` | status, confidence, evidence text or linked document changed (pending link changes are flushed first; runtime sessions do not autoflush) | before/after status, confidence, **SHA-256 and length** of the evidence text (never the text), linked document id |
 | DELETE portal session | `session.revoked` (portal_grant_audit_events) | an active session is revoked | grant id, client id, calling key prefix, IP, user agent. Never the session id, which is a bearer credential. |
 
 Every event carries the authoritative tenant (from the auth context, never the request body), the authenticated actor (`ActorContext.subject`; for portal, the API key prefix), the entity id, the request correlation id and the server timestamp.
@@ -108,11 +108,11 @@ The repair is bounded: each of these routes builds its response before `db.commi
 | Check | Result |
 |---|---|
 | Gate on branch | 77 routes, audited 77, excepted 0, expired 0, stale 0, non-mutating 2, coverage 100.0%, actual 100.0% |
-| `tests/security/test_audit_coverage_repair.py` (SQLite, HTTP + gate semantics) | 58 passed |
-| `tests/test_audit_coverage_repair_postgres.py` | 18 passed on PG 16 and 18 passed on PG 18, restricted role |
-| Mutations | 17/17 detected (one run per mutation, files restored, hashes verified). M13 (post-commit reload restored) is PostgreSQL-only and is detected by 6 PostgreSQL tests. |
+| `tests/security/test_audit_coverage_repair.py` (SQLite, HTTP + gate semantics) | 59 passed |
+| `tests/test_audit_coverage_repair_postgres.py` | 19 passed on PG 16 and 19 passed on PG 18, restricted role |
+| Mutations | 18/18 detected (incl. M14: evidence-link flush removed) (one run per mutation, files restored, hashes verified). M13 (post-commit reload restored) is PostgreSQL-only and is detected by 6 PostgreSQL tests. |
 | Suites exercising these routes (26 files, SQLite) | 1,144 passed, 0 failed |
-| PostgreSQL CI sets | PG16 951 passed, PG18 903 passed, 0 skipped (baseline 933 / 885 + 18) |
+| PostgreSQL CI sets | PG16 951 passed, PG18 903 passed, 0 skipped (baseline 933 / 885 + 18), measured before the review fix that added one scenario (now 952 / 904 expected) |
 | fg-fast / fg-security | 884 passed, 2 skipped / 1,733 passed, 1 skipped (baseline 1,675 + 58) |
 | Core invariants / agent / assessment-security | 56 + 2 skipped / 688 + 1 skipped / 399 |
 
