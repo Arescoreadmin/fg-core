@@ -807,8 +807,18 @@ class PortalGrantService:
         *,
         session_id: str,
         tenant_id: str,
+        actor_id: Optional[str] = None,
+        ip_address: Optional[str] = None,
+        user_agent: Optional[str] = None,
     ) -> bool:
-        """Revoke a portal session (logout). Returns True if found."""
+        """Revoke a portal session (logout). Returns True if found.
+
+        The revocation and its ``session.revoked`` audit event are flushed into
+        the caller's transaction; the caller commits both or neither. An
+        already-revoked session keeps its original ``revoked_at`` and emits no
+        second event. The session id is a bearer credential and is never
+        written to the audit trail.
+        """
         session = db.execute(
             select(PortalGrantSession).where(
                 PortalGrantSession.id == session_id,
@@ -817,8 +827,20 @@ class PortalGrantService:
         ).scalar_one_or_none()
         if session is None:
             return False
+        if session.revoked_at is not None:
+            return True
         session.revoked_at = datetime.now(timezone.utc).isoformat()
         db.flush()
+        self._audit(
+            db,
+            tenant_id=tenant_id,
+            grant_id=session.auth_grant_id,
+            client_id=session.client_id,
+            event_type="session.revoked",
+            actor_id=actor_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
         return True
 
     # ------------------------------------------------------------------

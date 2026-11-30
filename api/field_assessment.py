@@ -236,7 +236,7 @@ from services.governance_asset_registry.promotion import (
     promote_candidate_to_asset as _promote_candidate,
 )
 
-from api.db_models_drift import FaDriftBaseline
+from api.db_models_drift import FaConnectorSchedule, FaDriftBaseline
 from services.connectors.drift.engine import compute_drift
 from services.connectors.drift.scorer import compute_posture_delta
 from services.connectors.drift.alerts import emit_drift_alerts
@@ -334,6 +334,24 @@ def _actor_type_from_context(actor_ctx: ActorContext) -> str:
     if actor_ctx.auth_source == "api_key":
         return "service"
     return "unknown"
+
+
+_AUDIT_ID_LIST_LIMIT = 200
+
+
+def _bounded_ids(key: str, ids: list[str]) -> dict[str, Any]:
+    """Audit payload fragment for an identifier list of any length.
+
+    Lists the first ``_AUDIT_ID_LIST_LIMIT`` identifiers (sorted), their total
+    count and the SHA-256 of the full sorted list, so a large batch stays
+    verifiable without an unbounded audit row. Identifiers only; never values.
+    """
+    ordered = sorted(ids)
+    return {
+        key: ordered[:_AUDIT_ID_LIST_LIMIT],
+        f"{key}_count": len(ordered),
+        f"{key}_sha256": hashlib.sha256("\n".join(ordered).encode()).hexdigest(),
+    }
 
 
 def _assert_engagement_accepts_evidence(eng: FaEngagement) -> None:
@@ -7584,11 +7602,16 @@ def create_risk_acceptance_route(
         approver_email=body.approver_email,
         decision_notes=body.decision_notes,
     )
-    db.commit()
-    return {
+    # FG-AUDIT-COVERAGE-REPAIR-001: serialized before commit. Reading the
+    # expired rows after it ran on a transaction without the tenant binding
+    # and raised ObjectDeletedError on PostgreSQL (500 after the decision and
+    # its audit event had committed).
+    response = {
         **governance_decision_svc.risk_acceptance_to_dict(acceptance),
         "decision": governance_decision_svc.decision_to_dict(decision),
     }
+    db.commit()
+    return response
 
 
 @router.get(
@@ -7705,11 +7728,16 @@ def create_governance_exception_route(
         approver_name=body.approver_name,
         decision_notes=body.decision_notes,
     )
-    db.commit()
-    return {
+    # FG-AUDIT-COVERAGE-REPAIR-001: serialized before commit. Reading the
+    # expired rows after it ran on a transaction without the tenant binding
+    # and raised ObjectDeletedError on PostgreSQL (500 after the decision and
+    # its audit event had committed).
+    response = {
         **governance_decision_svc.exception_to_dict(exception),
         "decision": governance_decision_svc.decision_to_dict(decision),
     }
+    db.commit()
+    return response
 
 
 @router.get(
@@ -9042,9 +9070,39 @@ def promote_connector_run_assets(
                 "id": asset.asset_id,
                 "type": asset.asset_type,
                 "action": action,
+                "candidate_id": c.candidate_id,
             }
         )
 
+    # FG-AUDIT-COVERAGE-REPAIR-001: one engagement audit event per call that
+    # changed candidate state, in the same transaction as the promotion. A
+    # retry finds no 'detected' candidates left, changes nothing and emits
+    # nothing; dry_run returned above without writes.
+    if assets_out:
+        audit_atomicity_svc.emit(
+            db,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            event_type="connector_run.assets_promoted",
+            actor=actor,
+            actor_type=_actor_type_from_context(actor_ctx),
+            reason_code="CONNECTOR_RUN_ASSETS_PROMOTED",
+            entity_type="connector_run",
+            entity_id=run_id,
+            correlation_id=msp_correlation_id(request),
+            payload={
+                "run_id": run_id,
+                "promoted": n_promoted,
+                "updated": n_updated,
+                "skipped": n_skipped,
+                **_bounded_ids("asset_ids", [a["id"] for a in assets_out]),
+                **_bounded_ids(
+                    "candidate_ids", [a["candidate_id"] for a in assets_out]
+                ),
+            },
+        )
+    for a in assets_out:
+        a.pop("candidate_id")
     db.commit()
     return PromoteConnectorAssetsResponse(
         promoted=n_promoted,
@@ -9532,6 +9590,15 @@ def create_connector_schedule(
 
     from services.connectors.drift.scheduler import InvalidTriggerType
 
+    prior = db.execute(
+        select(FaConnectorSchedule).where(
+            FaConnectorSchedule.tenant_id == tenant_id,
+            FaConnectorSchedule.engagement_id == engagement_id,
+            FaConnectorSchedule.source_type == body.source_type,
+        )
+    ).scalar_one_or_none()
+    before = _connector_schedule_state(prior) if prior is not None else None
+
     try:
         schedule, is_new = upsert_schedule(
             db,
@@ -9553,8 +9620,37 @@ def create_connector_schedule(
             detail=api_error("INVALID_TRIGGER_TYPE", str(exc)),
         )
 
-    db.commit()
-    return ConnectorScheduleResponse(
+    after = _connector_schedule_state(schedule)
+    if before != after:
+        # FG-AUDIT-COVERAGE-REPAIR-001: audited in the mutation's transaction.
+        # Re-saving an identical schedule changes no governed field and emits
+        # no event, so client retries do not duplicate the record.
+        audit_atomicity_svc.emit(
+            db,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            event_type=(
+                "connector_schedule.created" if is_new else "connector_schedule.updated"
+            ),
+            actor=actor,
+            actor_type=_actor_type_from_context(actor_ctx),
+            reason_code=(
+                "CONNECTOR_SCHEDULE_CREATED" if is_new else "CONNECTOR_SCHEDULE_UPDATED"
+            ),
+            entity_type="connector_schedule",
+            entity_id=schedule.id,
+            correlation_id=msp_correlation_id(request),
+            before_hash=(
+                audit_atomicity_svc.compute_entity_hash(before) if before else None
+            ),
+            after_hash=audit_atomicity_svc.compute_entity_hash(after),
+            payload={"schedule_id": schedule.id, "before": before, "after": after},
+        )
+    # Serialized before commit: the commit ends the transaction that carries
+    # the tenant binding, and reloading the expired row afterwards under the
+    # fail-closed policies raised ObjectDeletedError (500 after a durable
+    # write) on PostgreSQL.
+    response = ConnectorScheduleResponse(
         id=schedule.id,
         engagement_id=schedule.engagement_id,
         source_type=schedule.source_type,
@@ -9565,6 +9661,20 @@ def create_connector_schedule(
         created_at=schedule.created_at,
         updated_at=schedule.updated_at,
     )
+    db.commit()
+    return response
+
+
+def _connector_schedule_state(s: FaConnectorSchedule) -> dict[str, Any]:
+    """Governed fields of a schedule; timestamps excluded so a no-op re-save
+    compares equal."""
+    return {
+        "source_type": s.source_type,
+        "cron_expression": s.cron_expression,
+        "trigger_type": s.trigger_type,
+        "is_active": bool(s.is_active),
+        "created_by": s.created_by,
+    }
 
 
 @router.get(
@@ -11353,6 +11463,7 @@ def promote_engagement_route(
     for operator retries and promotion status inspection.
     """
     tenant_id = _resolve_caller_tenant(request, actor_ctx)
+    actor = _actor_from_context(actor_ctx)
 
     try:
         eng = get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
@@ -11383,6 +11494,7 @@ def promote_engagement_route(
         "readiness_score": execution_state.readiness_score,
     }
 
+    prior_status = existing.status if existing is not None else None
     promotion = promote_engagement_to_governance(
         db,
         tenant_id=tenant_id,
@@ -11390,9 +11502,43 @@ def promote_engagement_route(
         gate_snapshot=gate_snapshot,
         baseline_readiness_score=execution_state.readiness_score,
     )
+    # FG-AUDIT-COVERAGE-REPAIR-001: the route ran (first attempt) or re-ran (a
+    # failed record) the promotion only when no record existed or it had
+    # failed; an in-flight 'pending' record is returned untouched and emits
+    # nothing. The outcome is the committed status, so a failed attempt is
+    # recorded as failed, never as a success.
+    if prior_status in (None, "failed") and promotion.status != "pending":
+        audit_atomicity_svc.emit(
+            db,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            event_type="engagement.governance_promotion_attempted",
+            actor=actor,
+            actor_type=_actor_type_from_context(actor_ctx),
+            reason_code=(
+                "GOVERNANCE_PROMOTION_COMPLETED"
+                if promotion.status == "completed"
+                else "GOVERNANCE_PROMOTION_FAILED"
+            ),
+            entity_type="governance_promotion",
+            entity_id=promotion.id,
+            correlation_id=msp_correlation_id(request),
+            payload={
+                "promotion_id": promotion.id,
+                "outcome": promotion.status,
+                "prior_status": prior_status,
+                "asset_count": promotion.asset_count,
+                "workflow_count": promotion.workflow_count,
+                "baseline_readiness_score": promotion.baseline_readiness_score,
+                # error_detail is exception text; only its presence is recorded.
+                "error_recorded": bool(promotion.error_detail),
+            },
+        )
+    # Serialized before commit (no post-commit reload under a cleared tenant
+    # binding; see create_connector_schedule).
+    response = _promotion_to_response(promotion)
     db.commit()
-    db.refresh(promotion)
-    return _promotion_to_response(promotion)
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -13474,6 +13620,21 @@ def patch_questionnaire_response(
                 f"response_status must be one of: {', '.join(sorted(VALID_RESPONSE_STATUSES))}",
             ),
         )
+    from api.db_models_questionnaire import FaQuestionnaireResponse as _QResp
+
+    prior = db.scalar(
+        select(_QResp).where(
+            _QResp.questionnaire_id == questionnaire_id,
+            _QResp.control_id == control_id,
+            _QResp.tenant_id == tenant_id,
+            _QResp.engagement_id == engagement_id,
+        )
+    )
+    before = (
+        _questionnaire_response_state(db, prior, tenant_id=tenant_id)
+        if prior is not None
+        else None
+    )
     try:
         r = update_response(
             db,
@@ -13656,8 +13817,37 @@ def patch_questionnaire_response(
                     delete(FaEvidenceLink).where(FaEvidenceLink.id.in_(auto_link_ids))
                 )
 
-    db.commit()
-    return UpdateResponseResponse(
+    after = _questionnaire_response_state(db, r, tenant_id=tenant_id)
+    if before != after:
+        # FG-AUDIT-COVERAGE-REPAIR-001: a persisted answer change is audited in
+        # the same transaction. A repeated save of the same answer emits
+        # nothing (only its timestamp moves). Evidence text is recorded as a
+        # SHA-256 and length, never verbatim.
+        audit_atomicity_svc.emit(
+            db,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            event_type="questionnaire.response_updated",
+            actor=actor,
+            actor_type=_actor_type_from_context(actor_ctx),
+            reason_code="QUESTIONNAIRE_RESPONSE_UPDATED",
+            entity_type="questionnaire_response",
+            entity_id=r.id,
+            correlation_id=msp_correlation_id(request),
+            before_hash=(
+                audit_atomicity_svc.compute_entity_hash(before) if before else None
+            ),
+            after_hash=audit_atomicity_svc.compute_entity_hash(after),
+            payload={
+                "questionnaire_id": questionnaire_id,
+                "control_id": r.control_id,
+                "before": before,
+                "after": after,
+            },
+        )
+    # Serialized before commit (no post-commit reload under a cleared tenant
+    # binding; see create_connector_schedule).
+    response = UpdateResponseResponse(
         id=r.id,
         control_id=r.control_id,
         response_status=r.response_status,
@@ -13666,6 +13856,35 @@ def patch_questionnaire_response(
         updated_at=r.updated_at,
         evidence_doc_id=resolved_doc_id,
     )
+    db.commit()
+    return response
+
+
+def _questionnaire_response_state(
+    db: Session, r: Any, *, tenant_id: str
+) -> dict[str, Any]:
+    """Audit-safe state of one questionnaire answer: status, confidence, a
+    SHA-256 and length of the evidence text (never the text) and the linked
+    evidence document id."""
+    text_value = r.evidence_text or ""
+    doc_id = db.scalar(
+        select(FaEvidenceLink.evidence_entity_id).where(
+            FaEvidenceLink.tenant_id == tenant_id,
+            FaEvidenceLink.engagement_id == r.engagement_id,
+            FaEvidenceLink.source_entity_type == "questionnaire_response",
+            FaEvidenceLink.source_entity_id == r.id,
+            FaEvidenceLink.evidence_entity_type == "document_analysis",
+        )
+    )
+    return {
+        "response_status": r.response_status,
+        "confidence_score": r.confidence_score,
+        "evidence_text_sha256": (
+            hashlib.sha256(text_value.encode()).hexdigest() if text_value else None
+        ),
+        "evidence_text_length": len(text_value),
+        "evidence_doc_id": doc_id,
+    }
 
 
 @router.post(
