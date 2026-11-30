@@ -218,8 +218,13 @@ def mark_under_review(
             status_code=404,
             detail=api_error("CANDIDATE_NOT_FOUND", "Candidate not found"),
         )
+    # FG-OFFER-A-RLS-001: serialized before commit. The commit ends the
+    # transaction that carries the tenant binding; under 0212's fail-closed RLS
+    # on ga_asset_candidates a post-commit reload of the expired row finds
+    # nothing (ObjectDeletedError, 500 after a durable write).
+    response = CandidateResponse(**candidate_svc.candidate_to_dict(candidate))
     db.commit()
-    return CandidateResponse(**candidate_svc.candidate_to_dict(candidate))
+    return response
 
 
 @router.post(
@@ -258,9 +263,15 @@ def promote_candidate(
         actor_email=body.reviewed_by or actor,
         auto_promoted=False,
     )
-    db.commit()
+    # FG-OFFER-A-RLS-001: serialized before commit. The commit ends the
+    # transaction that carries the tenant binding; under 0212's fail-closed RLS
+    # on ga_asset_candidates a post-commit reload of the expired row finds
+    # nothing (ObjectDeletedError, 500 after a durable write).
+    db.flush()
     db.refresh(candidate)
-    return CandidateResponse(**candidate_svc.candidate_to_dict(candidate))
+    response = CandidateResponse(**candidate_svc.candidate_to_dict(candidate))
+    db.commit()
+    return response
 
 
 @router.post(
@@ -295,8 +306,13 @@ def reject_candidate(
                 "CANDIDATE_PROMOTED", "Cannot reject a promoted candidate"
             ),
         )
+    # FG-OFFER-A-RLS-001: serialized before commit. The commit ends the
+    # transaction that carries the tenant binding; under 0212's fail-closed RLS
+    # on ga_asset_candidates a post-commit reload of the expired row finds
+    # nothing (ObjectDeletedError, 500 after a durable write).
+    response = CandidateResponse(**candidate_svc.candidate_to_dict(candidate))
     db.commit()
-    return CandidateResponse(**candidate_svc.candidate_to_dict(candidate))
+    return response
 
 
 @router.post(

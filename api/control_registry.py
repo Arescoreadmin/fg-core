@@ -18,10 +18,9 @@ Route ordering note:
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy.orm import Session
 
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from services.control_registry.engine import ControlRegistryEngine
 from services.control_registry.schemas import (
     CompleteControlReviewRequest,
@@ -74,8 +73,7 @@ def _actor(request: Request) -> str:
 )
 def control_dashboard(request: Request) -> ControlDashboardResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         return svc.dashboard()
 
@@ -92,8 +90,7 @@ def control_dashboard(request: Request) -> ControlDashboardResponse:
 )
 def expire_stale_verifications(request: Request) -> FreshnessSweepResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         result = svc.expire_stale_verifications(actor=_actor(request))
         db.commit()
@@ -112,8 +109,7 @@ def expire_stale_verifications(request: Request) -> FreshnessSweepResponse:
 )
 def mark_overdue_reviews(request: Request) -> ReviewSweepResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         result = svc.mark_overdue_reviews(actor=_actor(request))
         db.commit()
@@ -137,8 +133,7 @@ def create_control(
     notify_recipient: str | None = Query(default=None),
 ) -> ControlResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         try:
             result = svc.create_control(
@@ -171,8 +166,7 @@ def list_controls(
     offset: int = Query(default=0, ge=0),
 ) -> ControlListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         return svc.list_controls(
             control_status=status_filter,
@@ -195,8 +189,7 @@ def list_controls(
 )
 def get_control(ctl_id: str, request: Request) -> ControlResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         try:
             return svc.get_control(ctl_id)
@@ -221,8 +214,7 @@ def update_control(
     notify_recipient: str | None = Query(default=None),
 ) -> ControlResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         try:
             result = svc.update_control(
@@ -258,8 +250,7 @@ def verify_control(
     notify_recipient: str | None = Query(default=None),
 ) -> ControlResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         try:
             result = svc.verify_control(
@@ -294,8 +285,7 @@ def link_evidence(
     notify_recipient: str | None = Query(default=None),
 ) -> ControlEvidenceLinkResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         try:
             result = svc.link_evidence(
@@ -327,8 +317,7 @@ def list_evidence(
     offset: int = Query(default=0, ge=0),
 ) -> ControlEvidenceLinkListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         try:
             return svc.list_evidence(ctl_id, limit=limit, offset=offset)
@@ -354,8 +343,7 @@ def link_risk(
     notify_recipient: str | None = Query(default=None),
 ) -> RiskAcceptanceControlLinkResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         try:
             result = svc.link_risk(
@@ -389,8 +377,7 @@ def list_risk_links(
     offset: int = Query(default=0, ge=0),
 ) -> RiskAcceptanceControlLinkListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         try:
             return svc.list_risk_links(ctl_id, limit=limit, offset=offset)
@@ -416,8 +403,7 @@ def create_review(
     notify_recipient: str | None = Query(default=None),
 ) -> ControlReviewResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         try:
             result = svc.create_review(
@@ -449,8 +435,7 @@ def list_reviews(
     offset: int = Query(default=0, ge=0),
 ) -> ControlReviewListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         try:
             return svc.list_reviews(ctl_id, limit=limit, offset=offset)
@@ -476,8 +461,7 @@ def complete_review(
     notify_recipient: str | None = Query(default=None),
 ) -> ControlReviewResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         try:
             result = svc.complete_review(
@@ -514,8 +498,7 @@ def get_audit(
     offset: int = Query(default=0, ge=0),
 ) -> ControlAuditListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = ControlRegistryEngine(db, tenant_id=tenant_id)
         try:
             return svc.get_audit(ctl_id, limit=limit, offset=offset)

@@ -1,3 +1,21 @@
+## fix(security): FG-OFFER-A-RLS-001 Stage 1 — bind the Offer A governance routers to the tenant per transaction
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED on `main` `aebaa9a2b`. Founder decisions: the 7 Phase B tables plus 4 siblings; adopt the ORM-only tables into 0212; **two-stage rollout, application first.**
+- **Finding** (production Phase B; manifests verified): 11 Offer A report and control tables have no RLS. No migration creates them (ORM `create_all` only). Their routers open tenant-unbound sessions.
+- **Stage 1 fix:**
+  - 37 `Session(get_engine())` blocks in `api/control_registry.py`, `api/governance_reporting.py` and `api/governance_portal.py` now use `api.db.tenant_session(tenant_id)`.
+  - `api/governance_asset_candidates.py` (review, promote, reject) builds its response before commit. Under 0212's RLS the post-commit reload raised `ObjectDeletedError`.
+  - No schema, authentication or authority change.
+- **Proof:** `tests/test_offer_a_rls_runtime_postgres.py` covers the full app, real keys and the restricted role, on PG16 and PG18 with 0211.
+  - Flows: control registry, governance reporting, governance portal, asset candidates, and the orchestration and evidence count consumers.
+  - Positive controls show rows exist and are returned. A foreign tenant gets a 404 or an empty list with no durable effect.
+- **Compatibility (measured):**
+  - Stage 1 on 0211 passes.
+  - `main` on 0212 returns 500 on writes and empty 200s on reads, so Stage 2 merges only after Stage 1 is deployed and verified.
+- **CI:** the module is added to the PG16 and PG18 Migrations Replay steps. **This changes the CI workflow** (`.github/workflows/ci.yml`; test lists only).
+- **Found:** FG-RISK-ACCEPTANCE-PG-BIND-001. `api/risk_acceptance.py` opens unbound sessions, so `POST /risk-acceptances` answers 422 on PostgreSQL (the `fa_engagements` RLS hides the engagement).
+- Docs: `docs/security/FG_OFFER_A_RLS_001.md`.
+
 ## fix(security): FG-FA-SCAN-AUTH-PG-BIND-001 — restore PostgreSQL scan authorization and governed connector admission
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED on `main` `36517400f`. Founder decisions taken during the work: per-route `require_scopes` on activation, and FG-IDENTITY-RESOLVER-PG-BIND-001 included because it blocks the consent path.
