@@ -389,6 +389,7 @@ jobs:
           tests/test_offer_a_rls_runtime_postgres.py
           tests/test_offer_a_rls_postgres.py
           tests/test_risk_acceptance_runtime_postgres.py
+          tests/test_risk_acceptance_rls_postgres.py
           --junitxml artifacts/ci/junit/migrations-replay-pg16.xml
 
       - name: Fail-closed RLS proof on PostgreSQL 18
@@ -407,7 +408,17 @@ jobs:
           tests/test_offer_a_rls_runtime_postgres.py
           tests/test_offer_a_rls_postgres.py
           tests/test_risk_acceptance_runtime_postgres.py
+          tests/test_risk_acceptance_rls_postgres.py
           --junitxml artifacts/ci/junit/rls-fail-closed-pg18.xml
+
+      - name: PostgreSQL proof tests executed on both majors
+        # FG-RISK-ACCEPTANCE-RLS-001: every migrations-replay enforcing test of
+        # the invariant registry must have run and passed on PG16 and PG18.
+        if: ${{ !cancelled() }}
+        run: >-
+          python tools/ci/check_pg_proof_junit.py
+          16=artifacts/ci/junit/migrations-replay-pg16.xml
+          18=artifacts/ci/junit/rls-fail-closed-pg18.xml
 
       - name: Upload migration replay artifacts
         if: always()

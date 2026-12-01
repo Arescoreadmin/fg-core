@@ -313,11 +313,38 @@ OFFER_A_REPAIRED_TABLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "risk_governance_reports",
     )
 }
+# FG-RISK-ACCEPTANCE-RLS-001: the seven risk-acceptance / risk-governance
+# tables (the #939 census gaps #950 left) that only ORM create_all built.
+# Migration 0213 adopts them (as 0212 did) and states the same final state,
+# plus parent integrity: each table's restrictive WITH CHECK must consult the
+# listed parents (0211's direct+fk form; application references, no foreign
+# keys). Runtime proof: tests/test_risk_acceptance_rls_postgres.py,
+# tests/test_risk_acceptance_runtime_postgres.py.
+RISK_ACCEPTANCE_REPAIR_MIGRATION = "0213_risk_acceptance_tenant_isolation.sql"
+_RA = ("risk_acceptances",)
+RISK_ACCEPTANCE_REPAIRED_TABLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "risk_acceptances": (
+        "0213",
+        "direct+parent",
+        ("fa_engagements", "fa_normalized_findings"),
+    ),
+    "risk_acceptance_audits": ("0213", "direct+parent", _RA),
+    "risk_acceptance_approvals": ("0213", "direct+parent", _RA),
+    "risk_acceptance_approval_audits": (
+        "0213",
+        "direct+parent",
+        (*_RA, "risk_acceptance_approvals"),
+    ),
+    "risk_approval_policies": ("0213", "direct", ()),
+    "risk_reviews": ("0213", "direct+parent", _RA),
+    "risk_governance_escalations": ("0213", "direct+parent", _RA),
+}
 _REPAIR_REGISTRIES: tuple[
     tuple[str, dict[str, tuple[str, str, tuple[str, ...]]]], ...
 ] = (
     ("FA_DRIFT", FA_DRIFT_REPAIRED_TABLES),
     ("OFFER_A", OFFER_A_REPAIRED_TABLES),
+    ("RISK_ACCEPTANCE", RISK_ACCEPTANCE_REPAIRED_TABLES),
 )
 
 
@@ -400,20 +427,35 @@ def fail_open_policy_failures(migrations_dir: Path) -> list[str]:
                 # ORM-only construction: the migrations-only path would lack it.
                 failures.append(f"OFFER_A_NOT_ADOPTED       {table}")
                 created.add(table)  # still report its RLS and policy state
+    # Likewise from 0212 on, every risk-governance table must be adopted (0213).
+    if (migrations_dir / OFFER_A_REPAIR_MIGRATION).exists():
+        for table in sorted(RISK_ACCEPTANCE_REPAIRED_TABLES):
+            if table not in created:
+                failures.append(f"{'RISK_ACCEPTANCE_NOT_ADOPTED':<25} {table}")
+                created.add(table)
     for prefix, registry in _REPAIR_REGISTRIES:
         for table, (_, _, consulted) in sorted(registry.items()):
             if table not in created:
                 continue  # not part of the history under check
             if enabled.get(table) is not True:
-                failures.append(f"{prefix + '_NOT_ENABLED':<26}{table}")
+                failures.append(f"{prefix + '_NOT_ENABLED':<25} {table}")
             if forced.get(table) is not True:
-                failures.append(f"{prefix + '_NOT_FORCED':<26}{table}")
+                failures.append(f"{prefix + '_NOT_FORCED':<25} {table}")
             body = final.get((table, f"{table}_tenant_fail_closed"), ("", ""))[1]
             check = re.split(r"\bWITH\s+CHECK\b", body, flags=re.IGNORECASE)[-1]
             for rel in consulted:
-                if not re.search(rf"\bFROM\s+{rel}\b", check, re.IGNORECASE):
+                # The parent must be consulted AND bound to this row's tenant.
+                aliases = re.findall(rf"\bFROM\s+{rel}\s+(\w+)", check, re.IGNORECASE)
+                if not any(
+                    re.search(
+                        rf"\b{a}\.tenant_id\s*=\s*{table}\.tenant_id\b",
+                        check,
+                        re.IGNORECASE,
+                    )
+                    for a in aliases
+                ):
                     failures.append(
-                        f"{prefix + '_FK_UNCHECKED':<26}{table}: WITH CHECK does not"
+                        f"{prefix + '_FK_UNCHECKED':<25} {table}: WITH CHECK does not"
                         f" verify the {rel} row belongs to the tenant"
                     )
     for table, permissive in sorted(pairs.items()):
@@ -441,7 +483,7 @@ def fail_open_policy_failures(migrations_dir: Path) -> list[str]:
                     if not (
                         _FA_GUARD_RE.search(clause) and _FA_TENANT_RE.search(clause)
                     ):
-                        failures.append(f"{prefix + '_EXPRESSION':<26}{table}.{name}")
+                        failures.append(f"{prefix + '_EXPRESSION':<25} {table}.{name}")
                         break
     return failures
 

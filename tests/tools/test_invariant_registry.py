@@ -249,3 +249,107 @@ def test_real_invariants_reference_existing_tests_in_the_real_workflow():
         Path("tools/testing/policy/invariants.yaml").read_text(encoding="utf-8")
     )
     validate_enforcing_tests(invariants, Path(".github/workflows/ci.yml"))
+
+
+def _junit(path, cases):
+    """cases: (classname, name, outcome) with outcome passed|skipped|failure."""
+    import xml.etree.ElementTree as ET
+
+    suite = ET.Element("testsuite")
+    for classname, name, outcome in cases:
+        case = ET.SubElement(suite, "testcase", classname=classname, name=name)
+        if outcome != "passed":
+            ET.SubElement(case, outcome)
+    root = ET.Element("testsuites")
+    root.append(suite)
+    ET.ElementTree(root).write(path)
+    return path
+
+
+def test_pg_proof_junit_requires_every_enforcing_test_to_run_on_every_major(
+    tmp_path,
+):
+    """FG-RISK-ACCEPTANCE-RLS-001: a -k/-m filter, conftest hook or skip that
+    drops a mandatory PostgreSQL proof test at run time fails, per major."""
+    import yaml
+
+    from tools.ci.check_pg_proof_junit import failures
+
+    inv = tmp_path / "inv.yaml"
+    inv.write_text(
+        yaml.safe_dump(
+            [
+                {
+                    "id": "INV-X",
+                    "enforced_by": [
+                        {
+                            "test_nodeid": "tests/test_a.py::test_one",
+                            "lane": "migrations-replay",
+                        },
+                        {
+                            "test_nodeid": "tests/test_b.py::test_two",
+                            "lane": "migrations-replay",
+                        },
+                        {
+                            "test_nodeid": "tests/tools/test_c.py::test_three",
+                            "lane": "fg-fast",
+                        },
+                    ],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    ok = [
+        ("tests.test_a", "test_one", "passed"),
+        ("tests.test_b", "test_two[p1]", "passed"),
+    ]
+    j16 = _junit(tmp_path / "16.xml", ok)
+    assert failures(inv, {"16": j16, "18": _junit(tmp_path / "18.xml", ok)}) == []
+    cases = {
+        "dropped-on-18": ok[:1],
+        "skipped": [ok[0], ("tests.test_b", "test_two", "skipped")],
+        "one-param-failed": [
+            *ok,
+            ("tests.test_b", "test_two[p2]", "failure"),
+        ],
+    }
+    for label, pg18 in cases.items():
+        got = failures(inv, {"16": j16, "18": _junit(tmp_path / f"{label}.xml", pg18)})
+        assert len(got) == 1 and got[0].startswith("PostgreSQL 18: INV-X"), (label, got)
+        assert "tests/test_b.py::test_two" in got[0], (label, got)
+    assert failures(inv, {"16": j16, "18": tmp_path / "absent.xml"}) == [
+        f"PostgreSQL 18: no JUnit report at {tmp_path / 'absent.xml'}"
+    ]
+
+
+def test_pg_proof_junit_reads_the_real_registry():
+    from pathlib import Path
+
+    from tools.ci.check_pg_proof_junit import required_tests
+
+    required = required_tests(Path("tools/testing/policy/invariants.yaml"))
+    assert (
+        "tests/test_risk_acceptance_rls_postgres.py::test_foreign_and_missing_parents_are_denied"
+        in required["INV-RISK-ACCEPTANCE-RLS-001"]
+    )
+    assert all(n.startswith("tests/") for ids in required.values() for n in ids)
+
+
+def test_pg_proof_junit_step_runs_on_both_majors_in_the_real_workflow():
+    """Removing or narrowing the execution-proof step must not go unnoticed."""
+    from pathlib import Path
+
+    import yaml
+
+    wf = yaml.safe_load(Path(".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    steps = [
+        step
+        for job in wf["jobs"].values()
+        for step in job.get("steps") or []
+        if "tools/ci/check_pg_proof_junit.py" in str(step.get("run", ""))
+    ]
+    assert len(steps) == 1, steps
+    run = steps[0]["run"]
+    assert "16=artifacts/ci/junit/" in run and "18=artifacts/ci/junit/" in run
+    assert "!cancelled()" in str(steps[0].get("if", ""))
