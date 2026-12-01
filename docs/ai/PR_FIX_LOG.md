@@ -1,3 +1,47 @@
+## fix(security): FG-RISK-ACCEPTANCE-PG-BIND-001 — restore PostgreSQL risk acceptance authority and governed reporting lifecycle
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED on `main` `1869a530a` (contains #948 and #949). No migration.
+- **Root cause (reproduced on `main`, PG16, restricted role, real HTTP):**
+  - `api/risk_acceptance.py` (7) and `api/risk_governance.py` (17) opened tenant-unbound sessions.
+  - Creation returned 422: the engagement check reads forced-RLS `fa_engagements`.
+  - Notifying transitions returned 500 (`notifications`, FORCE RLS).
+  - Approval, review and escalation creation returned 500 (`governance_timeline_events`, FORCE RLS).
+  - Control risk-links accepted a foreign or unknown acceptance (201).
+  - Every risk and approval audit row read `actor="unknown"`.
+- **Fix:**
+  - 24 session blocks now use `api.db.tenant_session(tenant_id)`.
+  - `_actor` returns the canonical `ActorContext.subject`.
+  - `ControlRegistryEngine.link_risk` requires `fetch_risk_acceptance(tenant, id)` (existing `ControlTenantViolation` → 404 `Risk acceptance not found.`).
+  - No change to the state machine, scopes, permissions, expiry semantics, schema or OpenAPI.
+- **Proof:**
+  - `tests/test_risk_acceptance_runtime_postgres.py` (23 tests, PG16 and PG18) covers:
+    - positive controls on both tenants;
+    - the full lifecycle with exact audit trails;
+    - parent ownership with non-disclosure;
+    - foreign-tenant 404s identical to unknown ids;
+    - forged header and body;
+    - missing, invalid, revoked, read-only and role-denied authentication;
+    - the scope layer on its own;
+    - audit-failure atomicity;
+    - binding refusal, pool reuse and concurrency;
+    - approvals, reviews, escalations and policies;
+    - dashboard state semantics;
+    - the full governed reporting chain over HTTP;
+    - human attribution.
+  - The Offer A runtime proof creates risk acceptances over HTTP (no direct seeding).
+  - The final tests fail 50 times on the unmodified `1869a530a` tree.
+- **Guards:**
+  - `tests/tools/test_offer_a_tenant_predicates.py` gains the risk-family predicate control, the router binding control and the no-seeding control.
+  - `tests/tools/test_offer_a_tenant_predicates.py` and `tests/tools/test_invariant_registry.py` now carry the `security` marker, so they run in fg-fast. Before this, `tests/tools` ran only in the fg-full shards.
+  - `check_invariant_coverage.py` checks migrations-replay membership **per PostgreSQL major**. A one-sided PG16 or PG18 omission used to pass. **This changes CI guard behaviour.**
+- **Mutations:** M01–M26 plus M16b, executed in an isolated export. All are detected or contained by a regression-tested independent control. M09 and M20 gained detectors after the first run. All 14 mutated files were restored and SHA-verified.
+- **CI:** the new module is added to the PG16 and PG18 Migrations Replay steps. **This changes the CI workflow** (test lists only).
+- **Invariant:** INV-RISK-ACCEPTANCE-001.
+- **Residual:**
+  - FG-RISK-ACCEPTANCE-RLS-001: 7 risk tables have no RLS, which needs a founder-authorized 0213.
+  - FG-ACTOR-ATTRIBUTION-001: the service-key subject is `fgk` for every key.
+- Docs: `docs/security/FG_RISK_ACCEPTANCE_PG_BIND_001.md`.
+
 ## fix(security): FG-OFFER-A-RLS-001 Stage 2 — migration 0212 adopts and protects the Offer A tables
 
 - **Depends on Stage 1.** Merge only after Stage 1 is deployed and verified; `main` on 0212 was measured at 500 on writes and empty reads.

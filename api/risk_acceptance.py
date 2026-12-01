@@ -14,12 +14,11 @@ Security invariants:
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy.orm import Session
 
 from api.actor_context import ActorContext
 from api.auth_dispatch import require_permission
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from services.risk_acceptance.engine import RiskAcceptanceEngine
 from services.risk_acceptance.schemas import (
     AllowedTransitionsResponse,
@@ -40,10 +39,13 @@ router = APIRouter(tags=["risk-acceptance"])
 _ACTOR_UNKNOWN = "unknown"
 
 
-def _actor(request: Request) -> str:
-    return str(
-        getattr(getattr(request, "state", None), "key_prefix", None) or _ACTOR_UNKNOWN
-    )
+def _actor(actor_ctx: ActorContext) -> str:
+    """The canonical authenticated subject (ActorContext) for audit attribution.
+
+    FG-RISK-ACCEPTANCE-PG-BIND-001: ``request.state.key_prefix`` is never set
+    by the canonical credential authority, so every audit row read "unknown".
+    """
+    return str(actor_ctx.subject or _ACTOR_UNKNOWN)
 
 
 # ---------------------------------------------------------------------------
@@ -63,11 +65,10 @@ def create_risk_acceptance(
     actor_ctx: ActorContext = Depends(require_permission("risk.accept")),
 ) -> RiskAcceptanceResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = RiskAcceptanceEngine(db, tenant_id=tenant_id)
         try:
-            result = svc.create(body, actor=_actor(request))
+            result = svc.create(body, actor=_actor(actor_ctx))
             db.commit()
         except RiskAcceptanceTenantViolation as exc:
             raise HTTPException(status_code=422, detail=str(exc))
@@ -95,8 +96,7 @@ def list_risk_acceptances(
     offset: int = Query(default=0, ge=0),
 ) -> RiskAcceptanceListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = RiskAcceptanceEngine(db, tenant_id=tenant_id)
         return svc.list(
             status=status_filter,
@@ -124,8 +124,7 @@ def get_risk_acceptance(
     actor_ctx: ActorContext = Depends(require_permission("governance.read")),
 ) -> RiskAcceptanceResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = RiskAcceptanceEngine(db, tenant_id=tenant_id)
         try:
             return svc.get(ra_id)
@@ -150,11 +149,10 @@ def update_risk_acceptance(
     actor_ctx: ActorContext = Depends(require_permission("risk.accept")),
 ) -> RiskAcceptanceResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = RiskAcceptanceEngine(db, tenant_id=tenant_id)
         try:
-            result = svc.update(ra_id, body, actor=_actor(request))
+            result = svc.update(ra_id, body, actor=_actor(actor_ctx))
             db.commit()
             return result
         except RiskAcceptanceNotFound:
@@ -181,14 +179,13 @@ def transition_risk_acceptance(
     notify_recipient: str | None = Query(default=None),
 ) -> RiskAcceptanceResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = RiskAcceptanceEngine(db, tenant_id=tenant_id)
         try:
             result = svc.transition(
                 ra_id,
                 body,
-                actor=_actor(request),
+                actor=_actor(actor_ctx),
                 notification_recipient=notify_recipient,
             )
             db.commit()
@@ -215,8 +212,7 @@ def get_allowed_transitions(
     actor_ctx: ActorContext = Depends(require_permission("governance.read")),
 ) -> AllowedTransitionsResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = RiskAcceptanceEngine(db, tenant_id=tenant_id)
         try:
             return svc.allowed_transitions(ra_id)
@@ -242,8 +238,7 @@ def get_risk_acceptance_audit(
     offset: int = Query(default=0, ge=0),
 ) -> RiskAcceptanceAuditListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = RiskAcceptanceEngine(db, tenant_id=tenant_id)
         try:
             return svc.get_audit(ra_id, limit=limit, offset=offset)

@@ -10,6 +10,11 @@ from tools.testing.security.check_invariant_coverage import (
     validate_route_prefix_registrations,
 )
 
+# Required PR lane (fg-fast selects -m 'smoke or contract or security');
+# FG-RISK-ACCEPTANCE-PG-BIND-001 — these static controls otherwise ran only
+# in the fg-full shards.
+pytestmark = pytest.mark.security
+
 
 def test_critical_invariant_without_enforcement_fails() -> None:
     with pytest.raises(SystemExit):
@@ -81,12 +86,57 @@ def test_migrations_replay_module_must_be_in_the_workflow(tmp_path):
         }
     ]
     wf = tmp_path / "ci.yml"
-    wf.write_text(
-        "pytest -q tests/test_rls_fail_closed_postgres.py\n", encoding="utf-8"
-    )
+    wf.write_text(_workflow("tests/test_rls_fail_closed_postgres.py"), encoding="utf-8")
     with pytest.raises(SystemExit, match="is not a member of"):
         validate_enforcing_tests(inv, wf)
+    wf.write_text(_workflow("tests/test_offer_a_rls_postgres.py"), encoding="utf-8")
+    validate_enforcing_tests(inv, wf)
+    # a bare mention outside a PostgreSQL proof step is not membership
     wf.write_text("pytest -q tests/test_offer_a_rls_postgres.py\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="no PostgreSQL proof step"):
+        validate_enforcing_tests(inv, wf)
+
+
+def _workflow(pg16: str, pg18: str | None = None) -> str:
+    """A minimal workflow with the mandatory PG16 and PG18 proof steps."""
+    import yaml
+
+    steps = [
+        {"env": {"FG_EXPECT_PG_MAJOR": major}, "run": f"pytest -q {mods}"}
+        for major, mods in (("16", pg16), ("18", pg16 if pg18 is None else pg18))
+    ]
+    return yaml.safe_dump({"jobs": {"replay": {"steps": steps}}})
+
+
+def test_one_sided_postgres_omission_fails(tmp_path):
+    """FG-RISK-ACCEPTANCE-PG-BIND-001: dropping a proof module from only the
+    PG16 step or only the PG18 step must fail (it used to pass: membership was
+    a substring test over the whole workflow)."""
+    import pytest
+
+    from tools.testing.security.check_invariant_coverage import validate_enforcing_tests
+
+    mod = "tests/test_risk_acceptance_runtime_postgres.py"
+    inv = [
+        {
+            "id": "INV-X",
+            "enforced_by": [
+                {
+                    "test_nodeid": f"{mod}::test_runtime_role_is_the_production_shape",
+                    "lane": "migrations-replay",
+                }
+            ],
+        }
+    ]
+    other = "tests/test_offer_a_rls_postgres.py"
+    wf = tmp_path / "ci.yml"
+    wf.write_text(_workflow(f"{mod} {other}", other), encoding="utf-8")
+    with pytest.raises(SystemExit, match="PostgreSQL 18 step"):
+        validate_enforcing_tests(inv, wf)
+    wf.write_text(_workflow(other, f"{mod} {other}"), encoding="utf-8")
+    with pytest.raises(SystemExit, match="PostgreSQL 16 step"):
+        validate_enforcing_tests(inv, wf)
+    wf.write_text(_workflow(f"{mod} {other}"), encoding="utf-8")
     validate_enforcing_tests(inv, wf)
 
 

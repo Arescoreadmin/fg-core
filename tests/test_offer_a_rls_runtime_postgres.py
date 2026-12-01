@@ -250,7 +250,7 @@ def test_control_registry_lifecycle_over_http(r: R) -> None:
         f"/controls/{cid}/risk-links",
         "A",
         json={
-            "risk_acceptance_id": f"ra-{uuid.uuid4().hex[:8]}",
+            "risk_acceptance_id": _risk(r, "A")["id"],
             "rationale": "Synthetic mitigation.",
         },
     )
@@ -386,37 +386,27 @@ def _finding(r: R, who: str) -> tuple[str, str]:
 
 
 def _risk(r: R, who: str) -> dict:
-    """A risk acceptance for tenant *who*, seeded directly.
-
-    Not through POST /risk-acceptances: on PostgreSQL that router
-    (api/risk_acceptance.py) opens tenant-unbound sessions, so its engagement
-    lookup under the forced RLS of fa_engagements finds nothing and it answers
-    422 (pre-existing, outside FG-OFFER-A-RLS-001; recorded as
-    FG-RISK-ACCEPTANCE-PG-BIND-001). risk_acceptances itself has no RLS."""
-    from api.db import tenant_session
-    from api.db_models_risk_acceptance import RiskAcceptance
-
+    """A risk acceptance for tenant *who*, created through POST
+    /risk-acceptances (FG-RISK-ACCEPTANCE-PG-BIND-001 bound that router; it
+    used to answer 422 on PostgreSQL and was seeded here directly). Only the
+    engagement and finding are controlled prerequisites."""
     eid, fid = _finding(r, who)
-    rid = f"syn-ra-{uuid.uuid4().hex[:16]}"
-    now = "2026-11-30T00:00:00+00:00"
-    values: dict[str, Any] = dict(
-        id=rid,
-        tenant_id=r.tenants[who],
-        finding_id=fid,
-        assessment_id=eid,
-        title="Syn accepted risk",
-        business_justification="Synthetic justification.",
-        risk_rationale="Synthetic rationale.",
-        accepted_by="ciso@example.com",
+    resp = r.call(
+        "POST",
+        "/risk-acceptances",
+        who,
+        json={
+            "finding_id": fid,
+            "assessment_id": eid,
+            "title": "Syn accepted risk",
+            "business_justification": "Synthetic justification.",
+            "risk_rationale": "Synthetic rationale.",
+            "accepted_by": "ciso@example.com",
+        },
     )
-    for c in RiskAcceptance.__table__.columns:
-        if c.name in values or c.nullable or c.default is not None:
-            continue
-        values[c.name] = now if c.name.endswith("_at") else "syn"
-    with tenant_session(r.tenants[who]) as db:
-        db.add(RiskAcceptance(**values))
-        db.commit()
-    return {"id": rid}
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["tenant_id"] == r.tenants[who]
+    return resp.json()
 
 
 def test_governance_reporting_flow_over_http(r: R) -> None:

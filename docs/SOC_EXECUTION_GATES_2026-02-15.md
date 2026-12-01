@@ -9298,3 +9298,25 @@ Unchanged: roles, grants, ownership, functions, authentication and data.
 - FG-RISK-ACCEPTANCE-PG-BIND-001.
 - 43 remaining census gaps.
 - Production 0210/0211/0212 verification.
+
+## 2026-12-01 - fix(security): risk-acceptance authority bound to the tenant on PostgreSQL (FG-RISK-ACCEPTANCE-PG-BIND-001)
+
+**Scope:**
+- `api/risk_acceptance.py`, `api/risk_governance.py`: 24 tenant-unbound session blocks now use the canonical `api.db.tenant_session`; audit actor taken from `ActorContext.subject`.
+- `services/control_registry/engine.py`, `api/control_registry.py`: a control-risk link requires a risk acceptance owned by the tenant (non-disclosing 404).
+- `tools/testing/security/check_invariant_coverage.py`: migrations-replay membership checked per PostgreSQL major.
+- `.github/workflows/ci.yml`: the new PostgreSQL proof module in the PG16 and PG18 steps (test lists only).
+- Invariant `INV-RISK-ACCEPTANCE-001`; tests and documentation.
+
+Unchanged: schema, migrations, RLS, roles, grants, authentication, scopes, permissions, lifecycle states and OpenAPI.
+
+**Security analysis:**
+1. **Tenant authority:** only `require_bound_tenant` (the authenticated credential), bound per transaction; a forged header is refused (403) and body tenant fields are rejected (422).
+2. **Relationships:** foreign or unknown engagements, findings and acceptances never become relationships and are indistinguishable from each other.
+3. **Audit:** every governed mutation writes its exact event in the same transaction; a failed audit commits nothing; the actor is the authenticated subject.
+4. **Deployment:** application-only, compatible with 0212; an older application fails closed (422/500), it does not expose data.
+
+**Residual (tracked):**
+- FG-RISK-ACCEPTANCE-RLS-001 (seven risk tables without RLS; founder-authorized migration required).
+- FG-ACTOR-ATTRIBUTION-001.
+- Production verification of 0210–0212 and of this revision.

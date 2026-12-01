@@ -82,14 +82,36 @@ def _test_exists(nodeid: str) -> bool:
     return True
 
 
+def _postgres_steps(workflow: Path) -> dict[str, str]:
+    """``FG_EXPECT_PG_MAJOR`` -> the ``run`` text of the workflow steps that
+    pin that PostgreSQL major (the mandatory PG16 and PG18 proof steps)."""
+    doc = (
+        yaml.safe_load(workflow.read_text(encoding="utf-8"))
+        if workflow.is_file()
+        else None
+    )
+    out: dict[str, str] = {}
+    jobs = doc.get("jobs") if isinstance(doc, dict) else None
+    for job in (jobs or {}).values():
+        for step in (job or {}).get("steps") or []:
+            major = ((step or {}).get("env") or {}).get("FG_EXPECT_PG_MAJOR")
+            if major is not None:
+                out[str(major)] = out.get(str(major), "") + str(step.get("run") or "")
+    return out
+
+
 def validate_enforcing_tests(
     invariants: list[dict[str, object]], workflow: Path
 ) -> None:
     """Every enforcing test exists, and every migrations-replay test module is
     a member of the CI workflow (FG-OFFER-A-RLS-001: deleting an enforcing
     test, or dropping a PostgreSQL proof module from the mandatory steps, must
-    not pass silently)."""
-    ci = workflow.read_text(encoding="utf-8") if workflow.is_file() else ""
+    not pass silently).
+
+    FG-RISK-ACCEPTANCE-PG-BIND-001: membership is checked per PostgreSQL
+    major — the module must run in every step that pins FG_EXPECT_PG_MAJOR —
+    so dropping it from only the PG16 or only the PG18 step also fails."""
+    steps = _postgres_steps(workflow)
     for inv in invariants:
         for entry in inv.get("enforced_by") or []:  # type: ignore[union-attr]
             nodeid = str(entry.get("test_nodeid", ""))  # type: ignore[union-attr]
@@ -99,11 +121,18 @@ def validate_enforcing_tests(
                 )
             if entry.get("lane") == "migrations-replay":  # type: ignore[union-attr]
                 module = nodeid.split("::", 1)[0]
-                if module not in ci:
+                if not steps:
                     raise SystemExit(
                         f"invariant {inv.get('id')}: {module} (lane migrations-replay)"
-                        f" is not a member of {workflow}"
+                        f" is not a member of {workflow}: no PostgreSQL proof step"
                     )
+                for major, run in sorted(steps.items()):
+                    if module not in run:
+                        raise SystemExit(
+                            f"invariant {inv.get('id')}: {module} (lane"
+                            f" migrations-replay) is not a member of {workflow}"
+                            f" (PostgreSQL {major} step)"
+                        )
 
 
 def main() -> int:

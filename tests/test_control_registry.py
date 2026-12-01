@@ -174,11 +174,39 @@ def _evidence_body(**overrides: Any) -> dict:
 
 def _risk_link_body(**overrides: Any) -> dict:
     base: dict[str, Any] = {
-        "risk_acceptance_id": f"ra-{uuid.uuid4().hex[:8]}",
         "rationale": "Control directly mitigates the accepted risk.",
     }
     base.update(overrides)
+    if "risk_acceptance_id" not in base:
+        base["risk_acceptance_id"] = _owned_risk_acceptance(_TENANT_A)
     return base
+
+
+def _owned_risk_acceptance(tenant_id: str) -> str:
+    """A risk acceptance row owned by *tenant_id* (risk links now require one:
+    FG-RISK-ACCEPTANCE-PG-BIND-001)."""
+    from api.db_models_risk_acceptance import RiskAcceptance
+
+    rid = uuid.uuid4().hex
+    now = "2026-01-01T00:00:00+00:00"
+    values: dict[str, Any] = dict(
+        id=rid,
+        tenant_id=tenant_id,
+        finding_id=uuid.uuid4().hex,
+        assessment_id=uuid.uuid4().hex,
+        title="Accepted risk",
+        business_justification="Justification.",
+        risk_rationale="Rationale.",
+        accepted_by="ciso@example.com",
+    )
+    for c in RiskAcceptance.__table__.columns:
+        if c.name in values or c.nullable or c.default is not None:
+            continue
+        values[c.name] = now if c.name.endswith("_at") else "draft"
+    with Session(get_engine()) as db:
+        db.add(RiskAcceptance(**values))
+        db.commit()
+    return rid
 
 
 # ---------------------------------------------------------------------------
@@ -486,14 +514,32 @@ def test_ccr_18_verify_after_evidence(client):
 
 def test_ccr_19_link_risk(client):
     ctl_id = _json(client.post("/controls", json=_control_body()).json())["id"]
+    ra_id = _owned_risk_acceptance(_TENANT_A)
     r = client.post(
         f"/controls/{ctl_id}/risk-links",
-        json={"risk_acceptance_id": "ra-123", "rationale": "Direct mitigation."},
+        json={"risk_acceptance_id": ra_id, "rationale": "Direct mitigation."},
     )
     assert r.status_code == 201
     body = _json(r.json())
-    assert body["risk_acceptance_id"] == "ra-123"
+    assert body["risk_acceptance_id"] == ra_id
     assert body["control_id"] == ctl_id
+
+
+def test_ccr_19b_link_risk_requires_owned_acceptance(client):
+    """A foreign or unknown acceptance never becomes a link, and the two are
+    indistinguishable (FG-RISK-ACCEPTANCE-PG-BIND-001)."""
+    ctl_id = _json(client.post("/controls", json=_control_body()).json())["id"]
+    foreign = client.post(
+        f"/controls/{ctl_id}/risk-links",
+        json=_risk_link_body(risk_acceptance_id=_owned_risk_acceptance(_TENANT_B)),
+    )
+    unknown = client.post(
+        f"/controls/{ctl_id}/risk-links",
+        json=_risk_link_body(risk_acceptance_id=uuid.uuid4().hex),
+    )
+    assert foreign.status_code == unknown.status_code == 404
+    assert foreign.json() == unknown.json()
+    assert _json(client.get(f"/controls/{ctl_id}/risk-links").json())["total"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -503,8 +549,11 @@ def test_ccr_19_link_risk(client):
 
 def test_ccr_20_list_risk_links(client):
     ctl_id = _json(client.post("/controls", json=_control_body()).json())["id"]
-    client.post(f"/controls/{ctl_id}/risk-links", json=_risk_link_body())
-    client.post(f"/controls/{ctl_id}/risk-links", json=_risk_link_body())
+    for _ in range(2):
+        body = _risk_link_body(risk_acceptance_id=_owned_risk_acceptance(_TENANT_A))
+        assert (
+            client.post(f"/controls/{ctl_id}/risk-links", json=body).status_code == 201
+        )
     r = client.get(f"/controls/{ctl_id}/risk-links")
     body = _json(r.json())
     assert body["total"] == 2
@@ -1142,7 +1191,7 @@ def test_ccr_63_risk_link_rationale(client):
     r = client.post(
         f"/controls/{ctl_id}/risk-links",
         json={
-            "risk_acceptance_id": "ra-xyz",
+            "risk_acceptance_id": _owned_risk_acceptance(_TENANT_A),
             "rationale": "Specific mitigation rationale.",
         },
     )
