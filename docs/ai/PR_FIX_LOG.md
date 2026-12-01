@@ -1,3 +1,67 @@
+## fix(security): FG-RISK-ACCEPTANCE-PG-BIND-001 — restore PostgreSQL risk acceptance authority and governed reporting lifecycle
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED on `main` `1869a530a` (contains #948 and #949). No migration.
+- **Root cause (reproduced on `main`, PG16, restricted role, real HTTP):**
+  - `api/risk_acceptance.py` (7) and `api/risk_governance.py` (17) opened tenant-unbound sessions.
+  - Creation returned 422: the engagement check reads forced-RLS `fa_engagements`.
+  - Notifying transitions returned 500 (`notifications`, FORCE RLS).
+  - Approval, review and escalation creation returned 500 (`governance_timeline_events`, FORCE RLS).
+  - Control risk-links accepted a foreign or unknown acceptance (201).
+  - Every risk and approval audit row read `actor="unknown"`.
+- **Fix:**
+  - 24 session blocks now use `api.db.tenant_session(tenant_id)`.
+  - `_actor` returns the canonical `ActorContext.subject`.
+  - `ControlRegistryEngine.link_risk` requires `fetch_risk_acceptance(tenant, id)` (existing `ControlTenantViolation` → 404 `Risk acceptance not found.`).
+  - No change to the state machine, scopes, permissions, expiry semantics, schema or OpenAPI.
+- **Proof:**
+  - `tests/test_risk_acceptance_runtime_postgres.py` (23 tests, PG16 and PG18) covers:
+    - positive controls on both tenants;
+    - the full lifecycle with exact audit trails;
+    - parent ownership with non-disclosure;
+    - foreign-tenant 404s identical to unknown ids;
+    - forged header and body;
+    - missing, invalid, revoked, read-only and role-denied authentication;
+    - the scope layer on its own;
+    - audit-failure atomicity;
+    - binding refusal, pool reuse and concurrency;
+    - approvals, reviews, escalations and policies;
+    - dashboard state semantics;
+    - the full governed reporting chain over HTTP;
+    - human attribution.
+  - The Offer A runtime proof creates risk acceptances over HTTP (no direct seeding).
+  - The final tests fail 50 times on the unmodified `1869a530a` tree.
+- **Guards:**
+  - `tests/tools/test_offer_a_tenant_predicates.py` gains the risk-family predicate control, the router binding control and the no-seeding control.
+  - `tests/tools/test_offer_a_tenant_predicates.py` and `tests/tools/test_invariant_registry.py` now carry the `security` marker, so they run in fg-fast. Before this, `tests/tools` ran only in the fg-full shards.
+  - `check_invariant_coverage.py` checks migrations-replay membership **per PostgreSQL major**. A one-sided PG16 or PG18 omission used to pass. **This changes CI guard behaviour.**
+- **Mutations:** M01–M26 plus M16b, executed in an isolated export. All are detected or contained by a regression-tested independent control. M09 and M20 gained detectors after the first run. All 14 mutated files were restored and SHA-verified.
+- **CI:** the new module is added to the PG16 and PG18 Migrations Replay steps. **This changes the CI workflow** (test lists only).
+- **Invariant:** INV-RISK-ACCEPTANCE-001.
+- **Residual:**
+  - FG-RISK-ACCEPTANCE-RLS-001: 7 risk tables have no RLS, which needs a founder-authorized 0213.
+  - FG-ACTOR-ATTRIBUTION-001: the service-key subject is `fgk` for every key.
+- Docs: `docs/security/FG_RISK_ACCEPTANCE_PG_BIND_001.md`.
+- **PR #950 corrective pass (2026-12-01): critical dependency advisory and PostgreSQL-proof guard.**
+  - **Advisory:** GHSA-ghv9-86vm-4v8m / CVE-2026-137199, critical: `cross-spawn` command injection on Windows when spawning batch files. Affected `>= 7.0.0 < 7.1.0` and `< 6.0.7`. Published 2026-12-01T02:58Z, after the last green `main` run (02:06Z). `origin/main` `1869a530a` carries the identical lockfiles and is equally affected. This was not a regression from this PR.
+  - **Path:** `apps/console` and `apps/portal` each lock `cross-spawn@7.0.6` (dev only), reached only through root dev dependency `eslint@^8.57.0` → `eslint@8.57.1` → `cross-spawn@^7.0.2`. The production audit (`--omit=dev`) was clean. The full-tree gate fails closed correctly. `apps/web` and the root project have no `cross-spawn`. No 6.x consumer exists.
+  - **Fix:** `npm update cross-spawn` (normal transitive resolution, no override) in both apps: `7.0.6` → `7.1.2`. The lockfile diff is three lines per app (version, resolved, integrity). 7.1.2 is the newest release satisfying `^7.0.2`. It keeps the CommonJS 7.x API, `node >= 8` and the same three dependencies, and it adds the two upstream follow-up Windows hardening fixes on top of 7.1.0 (always quote cmd.exe commands; run batch files by resolved path). 8.0.0 (ESM only, Node ≥ 22.13) is outside ESLint's range and was not taken.
+  - **Unchanged:** `package.json` manifests, overrides, `tools/ci/frontend_dependency_exceptions.json`, `tools/ci/frontend_dependency_audit.py` and the frontend workflow are byte-identical. No exception, threshold change or `audit fix --force` was used.
+  - **Local proof:**
+    - Clean `npm ci --ignore-scripts` in both apps.
+    - `npm ls cross-spawn` gives `7.1.2` only.
+    - The `npm ls --all` problem set (unmet peer dependencies of the linked `packages/ui` and `packages/navigation`, plus optional sharp-wasm entries) is identical to an isolated export of the unchanged head: 103 lines for console and 77 for portal.
+    - `npm audit signatures` verified 496 (console) and 381 (portal) registry signatures.
+    - `npm audit` (all and `--omit=dev`): 0 vulnerabilities in both apps.
+    - `frontend_dependency_audit.py audit` and `sbom`: PASS for portal, console and web.
+    - `make ci-console`: lint clean, 2,577/2,579 pass, 0 fail, 2 skipped, audit PASS.
+    - `make ci-portal`: lint clean, 85/85, audit PASS.
+    - Console `tsc --noEmit`, `make console-build` and `make portal-build`: pass.
+  - **Windows:** ESLint calls `cross-spawn.sync` only for `eslint --init` and `--env-info`, with a fixed program and a separate argument list, which is the form 7.1.x keeps supporting. This is assessed from source. **Native Windows execution was not tested.**
+  - **Guard:** `check_invariant_coverage.py` discovered PostgreSQL majors from the steps present and used substring membership. Reproduced on the real `ci.yml`: removing the whole PG18 step, `if: false` or `${{ false }}`, `continue-on-error: true`, a job-level `if: false`, a shell comment, `--ignore=`/`--deselect` or an `echo` before pytest all **passed**.
+    - **Fix:** `REQUIRED_PG_MAJORS = ("16", "18")`. Each major must have an enabled step, and membership is a positional `pytest` argument parsed with `shlex`. A YAML comment was never membership; the parser strips it.
+    - **Regression tests:** `test_postgres_proof_step_cannot_be_removed_disabled_or_faked` (9 cases, all failing on the old checker) and `test_postgres_proof_step_positive_controls`.
+    - **Remaining limitation:** arbitrary `if` expressions, pytest `-k`/`-m` selection and conftest collection hooks are not evaluated statically. The JUnit counts in CI remain the runtime proof.
+
 ## fix(security): FG-OFFER-A-RLS-001 Stage 2 — migration 0212 adopts and protects the Offer A tables
 
 - **Depends on Stage 1.** Merge only after Stage 1 is deployed and verified; `main` on 0212 was measured at 500 on writes and empty reads.

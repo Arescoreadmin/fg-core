@@ -82,6 +82,7 @@ from services.control_registry.schemas import (
     ControlFreshness,
     ControlListResponse,
     ControlNotFound,
+    ControlTenantViolation,
     ControlResponse,
     ControlReviewConflict,
     ControlReviewListResponse,
@@ -106,6 +107,7 @@ from services.control_registry.schemas import (
 )
 from services.governance.timeline.adapters import control_registry_to_timeline_event
 from services.governance.timeline.store import TimelineStore
+from services.risk_acceptance.repository import fetch_risk_acceptance
 from services.notifications.engine import NotificationEngine
 from services.notifications.schemas import NotificationTrigger
 
@@ -515,6 +517,17 @@ class ControlRegistryEngine:
         # Governance rule: cannot link RETIRED control to risk acceptance
         if control.control_status == ControlStatus.RETIRED.value:
             raise ControlConflict("Cannot link a RETIRED control to a risk acceptance.")
+
+        # FG-RISK-ACCEPTANCE-PG-BIND-001: the acceptance must belong to this
+        # tenant; a foreign or unknown identifier never becomes a relationship
+        # (risk_acceptances has no RLS, so the predicate is the authority).
+        if (
+            fetch_risk_acceptance(
+                self._db, tenant_id=self._tenant_id, ra_id=request.risk_acceptance_id
+            )
+            is None
+        ):
+            raise ControlTenantViolation("Risk acceptance not found.")
 
         now = _now()
         link = RiskAcceptanceControlLink(

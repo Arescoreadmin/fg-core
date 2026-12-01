@@ -32,6 +32,7 @@ from services.control_registry.schemas import (
     ControlInvalidTransition,
     ControlListResponse,
     ControlNotFound,
+    ControlTenantViolation,
     ControlResponse,
     ControlReviewConflict,
     ControlReviewListResponse,
@@ -356,6 +357,8 @@ def link_risk(
             return result
         except ControlNotFound:
             raise HTTPException(status_code=404, detail="Control not found.")
+        except ControlTenantViolation:
+            raise HTTPException(status_code=404, detail="Risk acceptance not found.")
         except ControlConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc))
 

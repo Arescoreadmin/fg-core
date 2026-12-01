@@ -14,12 +14,11 @@ Security invariants:
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy.orm import Session
 
 from api.actor_context import ActorContext
 from api.auth_dispatch import require_permission
 from api.auth_scopes import require_bound_tenant, require_scopes
-from api.db import get_engine
+from api.db import tenant_session
 from services.risk_governance.engine import GovernanceEngine
 from services.risk_governance.schemas import (
     ApprovalAuditListResponse,
@@ -52,10 +51,13 @@ router = APIRouter(tags=["risk-governance"])
 _ACTOR_UNKNOWN = "unknown"
 
 
-def _actor(request: Request) -> str:
-    return str(
-        getattr(getattr(request, "state", None), "key_prefix", None) or _ACTOR_UNKNOWN
-    )
+def _actor(actor_ctx: ActorContext) -> str:
+    """The canonical authenticated subject (ActorContext) for audit attribution.
+
+    FG-RISK-ACCEPTANCE-PG-BIND-001: ``request.state.key_prefix`` is never set
+    by the canonical credential authority, so every audit row read "unknown".
+    """
+    return str(actor_ctx.subject or _ACTOR_UNKNOWN)
 
 
 # ---------------------------------------------------------------------------
@@ -77,14 +79,13 @@ def create_approval(
     notify_recipient: str | None = Query(default=None),
 ) -> ApprovalResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
         try:
             result = svc.create_approval(
                 ra_id,
                 body,
-                actor=_actor(request),
+                actor=_actor(actor_ctx),
                 notification_recipient=notify_recipient,
             )
             db.commit()
@@ -112,8 +113,7 @@ def list_approvals(
     offset: int = Query(default=0, ge=0),
 ) -> ApprovalListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
         try:
             return svc.list_approvals(
@@ -140,8 +140,7 @@ def get_approval(
     actor_ctx: ActorContext = Depends(require_permission("governance.read")),
 ) -> ApprovalResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
         try:
             return svc.get_approval(ra_id, approval_id)
@@ -170,15 +169,14 @@ def decide_approval(
     notify_recipient: str | None = Query(default=None),
 ) -> ApprovalResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
         try:
             result = svc.decide_approval(
                 ra_id,
                 approval_id,
                 body,
-                actor=_actor(request),
+                actor=_actor(actor_ctx),
                 notification_recipient=notify_recipient,
             )
             db.commit()
@@ -210,8 +208,7 @@ def get_approval_audit(
     offset: int = Query(default=0, ge=0),
 ) -> ApprovalAuditListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
         try:
             return svc.get_approval_audit(
@@ -242,14 +239,13 @@ def create_review(
     notify_recipient: str | None = Query(default=None),
 ) -> ReviewResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
         try:
             result = svc.create_review(
                 ra_id,
                 body,
-                actor=_actor(request),
+                actor=_actor(actor_ctx),
                 notification_recipient=notify_recipient,
             )
             db.commit()
@@ -277,8 +273,7 @@ def list_reviews(
     offset: int = Query(default=0, ge=0),
 ) -> ReviewListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
         try:
             return svc.list_reviews(
@@ -305,8 +300,7 @@ def get_review(
     actor_ctx: ActorContext = Depends(require_permission("governance.read")),
 ) -> ReviewResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
         try:
             return svc.get_review(ra_id, review_id)
@@ -335,15 +329,14 @@ def complete_review(
     notify_recipient: str | None = Query(default=None),
 ) -> ReviewResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
         try:
             result = svc.complete_review(
                 ra_id,
                 review_id,
                 body,
-                actor=_actor(request),
+                actor=_actor(actor_ctx),
                 notification_recipient=notify_recipient,
             )
             db.commit()
@@ -375,8 +368,7 @@ def list_escalations(
     offset: int = Query(default=0, ge=0),
 ) -> EscalationListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
         try:
             return svc.list_escalations(
@@ -406,15 +398,14 @@ def create_escalation_route(
     notify_recipient: str | None = Query(default=None),
 ) -> EscalationResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
         try:
             result = svc.create_escalation(
                 ra_id,
                 trigger=trigger,
                 level=level,
-                actor=_actor(request),
+                actor=_actor(actor_ctx),
                 notification_recipient=notify_recipient,
             )
             db.commit()
@@ -441,8 +432,7 @@ def list_policies(
     offset: int = Query(default=0, ge=0),
 ) -> PolicyListResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
         return svc.list_policies(active_only=active_only, limit=limit, offset=offset)
 
@@ -464,10 +454,9 @@ def create_policy(
     actor_ctx: ActorContext = Depends(require_permission("governance.decision")),
 ) -> PolicyResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
-        result = svc.create_policy(body, actor=_actor(request))
+        result = svc.create_policy(body, actor=_actor(actor_ctx))
         db.commit()
     return result
 
@@ -488,8 +477,7 @@ def get_policy(
     actor_ctx: ActorContext = Depends(require_permission("governance.read")),
 ) -> PolicyResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
         try:
             return svc.get_policy(policy_id)
@@ -512,8 +500,7 @@ def governance_dashboard(
     actor_ctx: ActorContext = Depends(require_permission("governance.read")),
 ) -> GovernanceDashboardResponse:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
         return svc.governance_dashboard()
 
@@ -532,10 +519,9 @@ def expire_overdue_approvals(
     actor_ctx: ActorContext = Depends(require_permission("governance.decision")),
 ) -> dict:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
-        count = svc.expire_overdue_approvals(actor=_actor(request))
+        count = svc.expire_overdue_approvals(actor=_actor(actor_ctx))
         db.commit()
     return {"expired": count}
 
@@ -554,9 +540,8 @@ def mark_overdue_reviews(
     actor_ctx: ActorContext = Depends(require_permission("governance.decision")),
 ) -> dict:
     tenant_id = require_bound_tenant(request)
-    engine = get_engine()
-    with Session(engine) as db:
+    with tenant_session(tenant_id) as db:
         svc = GovernanceEngine(db, tenant_id=tenant_id)
-        count = svc.mark_overdue_reviews(actor=_actor(request))
+        count = svc.mark_overdue_reviews(actor=_actor(actor_ctx))
         db.commit()
     return {"marked_overdue": count}

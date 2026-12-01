@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import shlex
 from pathlib import Path
 
 import yaml
@@ -82,14 +83,85 @@ def _test_exists(nodeid: str) -> bool:
     return True
 
 
+# FG-RLS-FAIL-CLOSED-001: the fail-closed RLS proof runs on both supported
+# PostgreSQL majors; removing either proof step must not pass silently.
+REQUIRED_PG_MAJORS = ("16", "18")
+_PYTEST_VALUE_OPTIONS = {"--ignore", "--ignore-glob", "--deselect"}
+_SHELL_OPERATORS = {"&&", "||", ";", "|", "&", "(", ")"}
+
+
+def _disabled(node: dict[str, object]) -> bool:
+    """A step or job that can never fail the build: statically ``if: false``
+    or ``continue-on-error`` set. Other ``if`` expressions are not evaluated."""
+    cond = str(node.get("if", "")).replace("${{", "").replace("}}", "")
+    coe = node.get("continue-on-error", False)
+    return cond.strip().lower() == "false" or coe not in (False, None, "false")
+
+
+def _pytest_modules(run: str) -> set[str]:
+    """The test files a step's ``pytest`` invocations collect: positional
+    arguments only — not shell comments, ``echo`` text or ``--ignore`` and
+    ``--deselect`` values."""
+    lexer = shlex.shlex(run, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return set()
+    modules: set[str] = set()
+    in_pytest = skip_next = False
+    for token in tokens:
+        if token in _SHELL_OPERATORS:
+            in_pytest = False
+        elif not in_pytest:
+            in_pytest = token.rsplit("/", 1)[-1] == "pytest"
+        elif skip_next:
+            skip_next = False
+        elif token in _PYTEST_VALUE_OPTIONS:
+            skip_next = True
+        elif not token.startswith("-"):
+            modules.add(token.split("::", 1)[0])
+    return modules
+
+
+def _postgres_steps(workflow: Path) -> dict[str, set[str]]:
+    """``FG_EXPECT_PG_MAJOR`` -> the test files collected by the enabled
+    workflow steps that pin that PostgreSQL major (the mandatory PG16 and
+    PG18 proof steps). Disabled steps and jobs are not proof."""
+    doc = (
+        yaml.safe_load(workflow.read_text(encoding="utf-8"))
+        if workflow.is_file()
+        else None
+    )
+    out: dict[str, set[str]] = {}
+    jobs = doc.get("jobs") if isinstance(doc, dict) else None
+    for job in (jobs or {}).values():
+        if not isinstance(job, dict) or _disabled(job):
+            continue
+        for step in job.get("steps") or []:
+            major = ((step or {}).get("env") or {}).get("FG_EXPECT_PG_MAJOR")
+            if major is not None and not _disabled(step):
+                out.setdefault(str(major), set()).update(
+                    _pytest_modules(str(step.get("run") or ""))
+                )
+    return out
+
+
 def validate_enforcing_tests(
     invariants: list[dict[str, object]], workflow: Path
 ) -> None:
     """Every enforcing test exists, and every migrations-replay test module is
     a member of the CI workflow (FG-OFFER-A-RLS-001: deleting an enforcing
     test, or dropping a PostgreSQL proof module from the mandatory steps, must
-    not pass silently)."""
-    ci = workflow.read_text(encoding="utf-8") if workflow.is_file() else ""
+    not pass silently).
+
+    FG-RISK-ACCEPTANCE-PG-BIND-001: membership is checked per PostgreSQL
+    major — the module must run in every step that pins FG_EXPECT_PG_MAJOR —
+    so dropping it from only the PG16 or only the PG18 step also fails.
+    Both REQUIRED_PG_MAJORS must have an enabled step, and membership means a
+    positional ``pytest`` argument — removing or disabling a whole step, or
+    leaving the module only in a comment, ``echo`` or ``--ignore``, fails."""
+    steps = _postgres_steps(workflow)
     for inv in invariants:
         for entry in inv.get("enforced_by") or []:  # type: ignore[union-attr]
             nodeid = str(entry.get("test_nodeid", ""))  # type: ignore[union-attr]
@@ -99,11 +171,20 @@ def validate_enforcing_tests(
                 )
             if entry.get("lane") == "migrations-replay":  # type: ignore[union-attr]
                 module = nodeid.split("::", 1)[0]
-                if module not in ci:
-                    raise SystemExit(
-                        f"invariant {inv.get('id')}: {module} (lane migrations-replay)"
-                        f" is not a member of {workflow}"
-                    )
+                for major in REQUIRED_PG_MAJORS:
+                    if major not in steps:
+                        raise SystemExit(
+                            f"invariant {inv.get('id')}: {module} (lane"
+                            f" migrations-replay) is not a member of {workflow}:"
+                            f" no PostgreSQL proof step (PostgreSQL {major})"
+                        )
+                for major, modules in sorted(steps.items()):
+                    if module not in modules:
+                        raise SystemExit(
+                            f"invariant {inv.get('id')}: {module} (lane"
+                            f" migrations-replay) is not a member of {workflow}"
+                            f" (PostgreSQL {major} step)"
+                        )
 
 
 def main() -> int:

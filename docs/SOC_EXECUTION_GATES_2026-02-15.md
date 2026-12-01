@@ -9298,3 +9298,36 @@ Unchanged: roles, grants, ownership, functions, authentication and data.
 - FG-RISK-ACCEPTANCE-PG-BIND-001.
 - 43 remaining census gaps.
 - Production 0210/0211/0212 verification.
+
+## 2026-12-01 - fix(security): risk-acceptance authority bound to the tenant on PostgreSQL (FG-RISK-ACCEPTANCE-PG-BIND-001)
+
+**Scope:**
+- `api/risk_acceptance.py`, `api/risk_governance.py`: 24 tenant-unbound session blocks now use the canonical `api.db.tenant_session`; audit actor taken from `ActorContext.subject`.
+- `services/control_registry/engine.py`, `api/control_registry.py`: a control-risk link requires a risk acceptance owned by the tenant (non-disclosing 404).
+- `tools/testing/security/check_invariant_coverage.py`: migrations-replay membership checked per PostgreSQL major.
+- `.github/workflows/ci.yml`: the new PostgreSQL proof module in the PG16 and PG18 steps (test lists only).
+- Invariant `INV-RISK-ACCEPTANCE-001`; tests and documentation.
+
+Unchanged: schema, migrations, RLS, roles, grants, authentication, scopes, permissions, lifecycle states and OpenAPI.
+
+**Security analysis:**
+1. **Tenant authority:** only `require_bound_tenant` (the authenticated credential), bound per transaction; a forged header is refused (403) and body tenant fields are rejected (422).
+2. **Relationships:** foreign or unknown engagements, findings and acceptances never become relationships and are indistinguishable from each other.
+3. **Audit:** every governed mutation writes its exact event in the same transaction; a failed audit commits nothing; the actor is the authenticated subject.
+4. **Deployment:** application-only, compatible with 0212; an older application fails closed (422/500), it does not expose data.
+
+**Residual (tracked):**
+- FG-RISK-ACCEPTANCE-RLS-001 (seven risk tables without RLS; founder-authorized migration required).
+- FG-ACTOR-ATTRIBUTION-001.
+- Production verification of 0210–0212 and of this revision.
+
+**PR #950 corrective pass (2026-12-01):**
+- **Advisory:** GHSA-ghv9-86vm-4v8m / CVE-2026-137199 (critical, `cross-spawn` Windows command injection) was published after the last green `main` run, so `main` is equally affected. The fail-closed frontend dependency gate blocked this PR correctly.
+- **Remediation:**
+  - `apps/console/package-lock.json` and `apps/portal/package-lock.json`: `cross-spawn` 7.0.6 → 7.1.2, a dev-only transitive of `eslint@8.57.1`. This uses normal resolution: no override, no manifest change, no exception, no threshold change.
+  - The production audit was already clean, and the full-tree audit is now clean.
+- **Guard:**
+  - `tools/testing/security/check_invariant_coverage.py` now requires an enabled proof step for both PostgreSQL 16 and 18.
+  - Membership means a positional `pytest` argument. Removing or disabling a whole proof step, or naming a module only in a comment, `echo` or `--ignore`, used to pass and now fails.
+  - **This changes CI guard behaviour.** The workflow is unchanged.
+- **Unchanged:** the frontend dependency policy, the exception registry and the audit tool.

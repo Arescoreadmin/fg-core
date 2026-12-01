@@ -10,6 +10,11 @@ from tools.testing.security.check_invariant_coverage import (
     validate_route_prefix_registrations,
 )
 
+# Required PR lane (fg-fast selects -m 'smoke or contract or security');
+# FG-RISK-ACCEPTANCE-PG-BIND-001 — these static controls otherwise ran only
+# in the fg-full shards.
+pytestmark = pytest.mark.security
+
 
 def test_critical_invariant_without_enforcement_fails() -> None:
     with pytest.raises(SystemExit):
@@ -81,13 +86,156 @@ def test_migrations_replay_module_must_be_in_the_workflow(tmp_path):
         }
     ]
     wf = tmp_path / "ci.yml"
-    wf.write_text(
-        "pytest -q tests/test_rls_fail_closed_postgres.py\n", encoding="utf-8"
-    )
+    wf.write_text(_workflow("tests/test_rls_fail_closed_postgres.py"), encoding="utf-8")
     with pytest.raises(SystemExit, match="is not a member of"):
         validate_enforcing_tests(inv, wf)
-    wf.write_text("pytest -q tests/test_offer_a_rls_postgres.py\n", encoding="utf-8")
+    wf.write_text(_workflow("tests/test_offer_a_rls_postgres.py"), encoding="utf-8")
     validate_enforcing_tests(inv, wf)
+    # a bare mention outside a PostgreSQL proof step is not membership
+    wf.write_text("pytest -q tests/test_offer_a_rls_postgres.py\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="no PostgreSQL proof step"):
+        validate_enforcing_tests(inv, wf)
+
+
+def _workflow(pg16: str, pg18: str | None = None) -> str:
+    """A minimal workflow with the mandatory PG16 and PG18 proof steps."""
+    import yaml
+
+    steps = [
+        {"env": {"FG_EXPECT_PG_MAJOR": major}, "run": f"pytest -q {mods}"}
+        for major, mods in (("16", pg16), ("18", pg16 if pg18 is None else pg18))
+    ]
+    return yaml.safe_dump({"jobs": {"replay": {"steps": steps}}})
+
+
+def test_one_sided_postgres_omission_fails(tmp_path):
+    """FG-RISK-ACCEPTANCE-PG-BIND-001: dropping a proof module from only the
+    PG16 step or only the PG18 step must fail (it used to pass: membership was
+    a substring test over the whole workflow)."""
+    import pytest
+
+    from tools.testing.security.check_invariant_coverage import validate_enforcing_tests
+
+    mod = "tests/test_risk_acceptance_runtime_postgres.py"
+    inv = [
+        {
+            "id": "INV-X",
+            "enforced_by": [
+                {
+                    "test_nodeid": f"{mod}::test_runtime_role_is_the_production_shape",
+                    "lane": "migrations-replay",
+                }
+            ],
+        }
+    ]
+    other = "tests/test_offer_a_rls_postgres.py"
+    wf = tmp_path / "ci.yml"
+    wf.write_text(_workflow(f"{mod} {other}", other), encoding="utf-8")
+    with pytest.raises(SystemExit, match="PostgreSQL 18 step"):
+        validate_enforcing_tests(inv, wf)
+    wf.write_text(_workflow(other, f"{mod} {other}"), encoding="utf-8")
+    with pytest.raises(SystemExit, match="PostgreSQL 16 step"):
+        validate_enforcing_tests(inv, wf)
+    wf.write_text(_workflow(f"{mod} {other}"), encoding="utf-8")
+    validate_enforcing_tests(inv, wf)
+
+
+_MOD = "tests/test_risk_acceptance_runtime_postgres.py"
+_OTHER = "tests/test_offer_a_rls_postgres.py"
+
+
+def _steps(**pg18: object) -> list[dict[str, object]]:
+    """PG16 and PG18 proof steps that both run _MOD; ``pg18`` overrides the
+    PG18 step (``None`` values delete a key)."""
+    steps: list[dict[str, object]] = [
+        {"env": {"FG_EXPECT_PG_MAJOR": m}, "run": f"pytest -q {_MOD} {_OTHER}"}
+        for m in ("16", "18")
+    ]
+    steps[1].update(pg18)
+    steps[1] = {k: v for k, v in steps[1].items() if v is not None}
+    return steps
+
+
+@pytest.mark.parametrize(
+    "steps, job_extra",
+    [
+        pytest.param(_steps()[:1], {}, id="whole-pg18-step-removed"),
+        pytest.param(_steps(**{"if": "false"}), {}, id="step-if-false"),
+        pytest.param(_steps(**{"if": "${{ false }}"}), {}, id="step-if-expr-false"),
+        pytest.param(_steps(**{"continue-on-error": True}), {}, id="continue-on-error"),
+        pytest.param(_steps(), {"if": "false"}, id="job-if-false"),
+        pytest.param(
+            _steps(run=f"pytest -q {_OTHER}  # {_MOD}"), {}, id="shell-comment-only"
+        ),
+        pytest.param(
+            _steps(run=f"pytest -q {_OTHER} --ignore={_MOD}"), {}, id="ignore-eq"
+        ),
+        pytest.param(
+            _steps(run=f"pytest -q {_OTHER} --deselect {_MOD}"), {}, id="deselect"
+        ),
+        pytest.param(
+            _steps(run=f"echo {_MOD} && pytest -q {_OTHER}"), {}, id="echo-only"
+        ),
+    ],
+)
+def test_postgres_proof_step_cannot_be_removed_disabled_or_faked(
+    tmp_path, steps, job_extra
+):
+    """PR #950 assurance: the per-major check used to discover majors from the
+    steps present, so removing or disabling the whole PG18 step — or leaving
+    the module only in a comment, ``echo`` or ``--ignore`` — passed."""
+    import yaml
+
+    from tools.testing.security.check_invariant_coverage import validate_enforcing_tests
+
+    inv = [
+        {
+            "id": "INV-X",
+            "enforced_by": [
+                {
+                    "test_nodeid": f"{_MOD}::test_runtime_role_is_the_production_shape",
+                    "lane": "migrations-replay",
+                }
+            ],
+        }
+    ]
+    wf = tmp_path / "ci.yml"
+    wf.write_text(
+        yaml.safe_dump({"jobs": {"replay": {**job_extra, "steps": steps}}}),
+        encoding="utf-8",
+    )
+    # job-if-false disables both majors, so PostgreSQL 16 is reported first
+    with pytest.raises(SystemExit, match="PostgreSQL 1[68]"):
+        validate_enforcing_tests(inv, wf)
+
+
+def test_postgres_proof_step_positive_controls(tmp_path):
+    """The real shapes still pass: ``if: !cancelled()``, folded multi-line
+    runs, pytest flags, a node id argument; a YAML comment is never membership."""
+    import yaml
+
+    from tools.testing.security.check_invariant_coverage import validate_enforcing_tests
+
+    nodeid = f"{_MOD}::test_runtime_role_is_the_production_shape"
+    inv = [
+        {
+            "id": "INV-X",
+            "enforced_by": [{"test_nodeid": nodeid, "lane": "migrations-replay"}],
+        }
+    ]
+    steps = _steps(
+        **{
+            "if": "${{ !cancelled() }}",
+            "run": f"pytest -q -s\n{nodeid}\n--junitxml x.xml",
+        }
+    )
+    wf = tmp_path / "ci.yml"
+    wf.write_text(yaml.safe_dump({"jobs": {"r": {"steps": steps}}}), encoding="utf-8")
+    validate_enforcing_tests(inv, wf)
+    text = yaml.safe_dump({"jobs": {"r": {"steps": _steps(run=f"pytest -q {_OTHER}")}}})
+    wf.write_text(text.replace("jobs:", f"# {_MOD}\njobs:"), encoding="utf-8")
+    with pytest.raises(SystemExit, match="PostgreSQL 18 step"):
+        validate_enforcing_tests(inv, wf)
 
 
 def test_real_invariants_reference_existing_tests_in_the_real_workflow():
