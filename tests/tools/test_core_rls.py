@@ -1,6 +1,14 @@
 from __future__ import annotations
 
+import re
+
+import pytest
+
 from tools.ci import check_core_rls
+
+# Required lane (fg-fast): the static RLS authority guards, incl. the 0213
+# registry, run on every PR (FG-RISK-ACCEPTANCE-RLS-001).
+pytestmark = pytest.mark.security
 
 
 # ---------------------------------------------------------------------------
@@ -769,3 +777,202 @@ def test_offer_a_missing_with_check_is_caught(tmp_path):
         "FAIL_CLOSED_NO_WITH_CHECK  control_audits.control_audits_tenant_fail_closed"
         in failures
     )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# FG-RISK-ACCEPTANCE-RLS-001 (migration 0213)
+# ─────────────────────────────────────────────────────────────────────────────
+
+_RA_MIG = check_core_rls.RISK_ACCEPTANCE_REPAIR_MIGRATION
+_RA_TABLES = set(check_core_rls.RISK_ACCEPTANCE_REPAIRED_TABLES)
+
+
+def _ra_block(sql: str, table: str) -> tuple[int, int]:
+    start = sql.index(f"-- {table} (ORM-only")
+    nxt = sql.find("\n-- ", start + 1)
+    return start, (
+        nxt if nxt != -1 else sql.index("\nSET LOCAL lock_timeout TO DEFAULT")
+    )
+
+
+def _ra_edit(tmp_path, table: str, old: str, new: str, *, policy: str | None = None):
+    d = _history(tmp_path)
+    p = d / _RA_MIG
+    sql = p.read_text(encoding="utf-8")
+    start, end = _ra_block(sql, table)
+    if policy is not None:  # confine the edit to one policy statement
+        start = sql.index(f"CREATE POLICY {table}_{policy}", start)
+        end = sql.index(");\n", sql.index("WITH CHECK", start)) + 3
+    block = sql[start:end]
+    assert old in block, (table, old)
+    p.write_text(sql[:start] + block.replace(old, new) + sql[end:])
+    return check_core_rls.fail_open_policy_failures(d)
+
+
+def test_risk_acceptance_registry_is_exactly_the_seven_tables_0213_adopts():
+    sql = (check_core_rls.MIGRATIONS_DIR / _RA_MIG).read_text(encoding="utf-8")
+    created = set(_re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", sql))
+    assert created == _RA_TABLES and len(created) == 7
+    first = check_core_rls.first_created_in(check_core_rls.MIGRATIONS_DIR)
+    assert {first[t] for t in created} == {"0213"}  # no earlier migration made them
+    # parents are created before the policies that consult them
+    order = [m.group(1) for m in _re.finditer(r"CREATE TABLE IF NOT EXISTS (\w+)", sql)]
+    for table, (
+        _,
+        _,
+        parents,
+    ) in check_core_rls.RISK_ACCEPTANCE_REPAIRED_TABLES.items():
+        for rel in parents:
+            if rel in order:
+                assert order.index(rel) < order.index(table), (table, rel)
+
+
+def test_risk_acceptance_omitted_migration_is_caught(tmp_path):
+    failures = check_core_rls.fail_open_policy_failures(
+        _history(tmp_path, without={_RA_MIG})
+    )
+    by_code: dict[str, set[str]] = {}
+    for f in failures:
+        by_code.setdefault(f.split()[0], set()).add(f.split()[1].rstrip(":"))
+    assert by_code["RISK_ACCEPTANCE_NOT_ADOPTED"] == _RA_TABLES
+    assert by_code["RISK_ACCEPTANCE_NOT_ENABLED"] == _RA_TABLES
+    assert by_code["RISK_ACCEPTANCE_NOT_FORCED"] == _RA_TABLES
+    assert by_code["FAIL_CLOSED_POLICY_SET"] == _RA_TABLES
+
+
+@pytest.mark.parametrize("table", sorted(_RA_TABLES))
+def test_risk_acceptance_table_omitted_from_the_migration_is_caught(tmp_path, table):
+    d = _history(tmp_path)
+    p = d / _RA_MIG
+    sql = p.read_text(encoding="utf-8")
+    start, end = _ra_block(sql, table)
+    p.write_text(sql[:start] + sql[end:])
+    failures = check_core_rls.fail_open_policy_failures(d)
+    assert {f.split()[1].rstrip(":").split(".")[0] for f in failures} >= {table}
+    assert "RISK_ACCEPTANCE_NOT_ADOPTED" in _codes(failures)
+
+
+@pytest.mark.parametrize("table", sorted(_RA_TABLES))
+@pytest.mark.parametrize(
+    "statement, code",
+    [
+        ("DISABLE ROW LEVEL SECURITY", "RISK_ACCEPTANCE_NOT_ENABLED"),
+        ("NO FORCE ROW LEVEL SECURITY", "RISK_ACCEPTANCE_NOT_FORCED"),
+    ],
+)
+def test_risk_acceptance_later_disable_or_no_force_is_caught(
+    tmp_path, table, statement, code
+):
+    extra = f"ALTER TABLE {table} {statement};\n"
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert failures == [f"{code:<25} {table}"]
+
+
+@pytest.mark.parametrize("table", sorted(_RA_TABLES))
+@pytest.mark.parametrize("policy", ["tenant_isolation", "tenant_fail_closed"])
+def test_risk_acceptance_dropped_policy_is_caught(tmp_path, table, policy):
+    extra = f"DROP POLICY {table}_{policy} ON {table};\n"
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    # dropping the guard of a parent-checked table also loses its parent check
+    assert "FAIL_CLOSED_POLICY_SET" in _codes(failures)
+    assert _codes(failures) <= {
+        "FAIL_CLOSED_POLICY_SET",
+        "RISK_ACCEPTANCE_FK_UNCHECKED",
+    }
+    assert {f.split()[1].rstrip(":") for f in failures} == {table}
+
+
+@pytest.mark.parametrize("table", sorted(_RA_TABLES))
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        # tenant equality replaced by unconditional access
+        ("AND tenant_id = current_setting('app.tenant_id', true)", "AND true"),
+        # non-blank context guard removed
+        (
+            "AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL",
+            "",
+        ),
+        # wrong tenant setting
+        ("current_setting('app.tenant_id', true)", "current_setting('app.tid', true)"),
+    ],
+    ids=["unconditional", "no-nonblank-guard", "wrong-setting"],
+)
+def test_risk_acceptance_weakened_expression_is_caught(tmp_path, table, old, new):
+    failures = _ra_edit(tmp_path, table, old, new)
+    assert failures, (table, old)
+    assert {f.split()[1].split(".")[0] for f in failures} == {table}
+
+
+@pytest.mark.parametrize("table", sorted(_RA_TABLES))
+def test_risk_acceptance_missing_with_check_is_caught(tmp_path, table):
+    d = _history(tmp_path)
+    p = d / _RA_MIG
+    sql = p.read_text(encoding="utf-8")
+    start = sql.index(f"CREATE POLICY {table}_tenant_fail_closed")
+    wc = sql.index("    WITH CHECK (", start)
+    end = sql.index(");\n", wc) + 3
+    p.write_text(sql[:wc].rstrip("\n") + ";\n" + sql[end:])
+    failures = check_core_rls.fail_open_policy_failures(d)
+    assert f"FAIL_CLOSED_NO_WITH_CHECK  {table}.{table}_tenant_fail_closed" in failures
+
+
+@pytest.mark.parametrize(
+    "table, rel",
+    [
+        (t, rel)
+        for t, (_, _, parents) in sorted(
+            check_core_rls.RISK_ACCEPTANCE_REPAIRED_TABLES.items()
+        )
+        for rel in parents
+    ],
+)
+def test_risk_acceptance_removed_parent_check_is_caught(tmp_path, table, rel):
+    """A restrictive WITH CHECK that no longer consults the parent lets a
+    tenant attach its rows to a foreign or missing risk acceptance, approval,
+    engagement or finding."""
+    failures = _ra_edit(
+        tmp_path, table, f"FROM {rel} ", "FROM pg_class ", policy="tenant_fail_closed"
+    )
+    assert failures == [
+        f"RISK_ACCEPTANCE_FK_UNCHECKED {table}: WITH CHECK does not verify"
+        f" the {rel} row belongs to the tenant"
+    ]
+
+
+@pytest.mark.parametrize(
+    "table, rel",
+    [
+        (t, rel)
+        for t, (_, _, parents) in sorted(
+            check_core_rls.RISK_ACCEPTANCE_REPAIRED_TABLES.items()
+        )
+        for rel in parents
+    ],
+)
+def test_risk_acceptance_unbound_parent_tenant_is_caught(tmp_path, table, rel):
+    """Consulting the parent without binding it to the row's tenant leaves
+    the parent check resting on the parent table's own RLS alone."""
+    sql = (check_core_rls.MIGRATIONS_DIR / _RA_MIG).read_text(encoding="utf-8")
+    start = sql.index(f"CREATE POLICY {table}_tenant_fail_closed")
+    alias = re.search(rf"FROM {rel} (\w+)", sql[start:]).group(1)
+    failures = _ra_edit(
+        tmp_path,
+        table,
+        f"{alias}.tenant_id = {table}.tenant_id",
+        "true",
+        policy="tenant_fail_closed",
+    )
+    assert failures == [
+        f"RISK_ACCEPTANCE_FK_UNCHECKED {table}: WITH CHECK does not verify"
+        f" the {rel} row belongs to the tenant"
+    ]
+
+
+def test_risk_acceptance_added_unconditional_permissive_policy_is_caught(tmp_path):
+    extra = (
+        "CREATE POLICY syn_wide_open ON risk_acceptances"
+        " AS PERMISSIVE FOR ALL USING (true) WITH CHECK (true);\n"
+    )
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert "FAIL_CLOSED_POLICY_SET" in _codes(failures)

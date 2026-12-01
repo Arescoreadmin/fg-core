@@ -1,3 +1,48 @@
+## fix(security): FG-RISK-ACCEPTANCE-RLS-001 — enforce risk governance tenant isolation and migration parity (0213)
+
+- **Authorization:**
+  - `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED.
+  - The founder directive authorizes developing and testing migration 0213 locally.
+  - **Merge, release and production execution are NOT authorized.**
+  - Base `main` `d87b60985` (#950).
+- **Gap (reproduced on 0212, disposable PG16, restricted role):** seven risk tables had no RLS and were ORM-created only:
+  - `risk_acceptances`, `risk_acceptance_audits`, `risk_acceptance_approvals` and `risk_acceptance_approval_audits`;
+  - `risk_approval_policies`, `risk_reviews` and `risk_governance_escalations`.
+  - The runtime role read every tenant's rows without context, wrote rows as another tenant, moved rows between tenants and attached rows to foreign parents.
+  - This is database-level only: HTTP stayed isolated through the #950 application predicates.
+- **Fix: `migrations/postgres/0213_risk_acceptance_tenant_isolation.sql` (new migration; schema and RLS change).**
+  - **Pre-change drift check:** an existing table that differs from the ORM aborts the migration with per-column diagnostics.
+  - **Adoption:** the tables are adopted with ORM-compiled DDL; the generator reproduces 0212 byte-for-byte.
+  - **Protection:** ENABLE + FORCE RLS, and the 0210–0212 fail-closed permissive + restrictive pair.
+  - **Parent integrity:** the restrictive WITH CHECK checks each row's parent in the same tenant (engagement and finding, risk acceptance, approval).
+  - **Bounds:** `lock_timeout` 5s; forward-only.
+- **No application change:** `api/` and `services/` are identical to #950.
+- **Proof:**
+  - **`tests/test_risk_acceptance_rls_postgres.py`:** 304 tests per major covering:
+    - three construction paths converging on one catalog, including grants;
+    - 6 drift refusals;
+    - the per-table restricted-role matrix on every path;
+    - the parent matrix, including the same-tenant wrong-engagement and approval/risk-acceptance mismatch cases;
+    - transaction context, savepoints, pool reuse and concurrency;
+    - 8 escalation attempts the role cannot make;
+    - a bounded lock (5.03s) with byte-identical data afterwards;
+    - injected failures at 5 points × 2 database shapes, plus a real failure partway through;
+    - historical orphans and performance.
+  - **Red-to-green:** without 0213, 276 failed and 28 passed.
+  - **Full membership (fresh databases, 0 skips):** PG16 1,628 and PG18 1,580 (+305 each).
+- **Compatibility (fresh databases):**
+  - #950 on 0213: 23/23 on PG16 and PG18; existing records readable.
+  - #949 on 0213: existing records invisible (404, empty list), failing closed.
+  - **Minimum compatible application: #950.**
+- **Guards:**
+  - **`check_core_rls`:** the `RISK_ACCEPTANCE` registry, including `RISK_ACCEPTANCE_NOT_ADOPTED` and the per-table parent checks; static count 169 → 176. Codes are now separated from table names; existing output is byte-identical.
+  - **`tests/tools/test_core_rls.py`:** +59 tests and the `security` marker, so it now runs in fg-fast.
+  - **New `tools/ci/check_pg_proof_junit.py`:** every migrations-replay enforcing test must have executed and passed on each major.
+  - **Invariant:** `INV-RISK-ACCEPTANCE-RLS-001`.
+- **Historical boundary:** the census ratchet goes 43 → 36. The 0212 module accepts later migrations and keeps all of its assertions.
+- **CI (calls out a workflow change):** the new module is added to the PG16 and PG18 steps, and one new step runs `check_pg_proof_junit.py`.
+- **Production:** NOT verified. This is a hard merge blocker; see §25 of `docs/security/FG_RISK_ACCEPTANCE_RLS_001.md`.
+
 ## fix(security): FG-RISK-ACCEPTANCE-PG-BIND-001 — restore PostgreSQL risk acceptance authority and governed reporting lifecycle
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED on `main` `1869a530a` (contains #948 and #949). No migration.
@@ -75,7 +120,7 @@
   - **`check_invariant_coverage.py`** (fg-security) now requires every enforcing test to exist and every migrations-replay module to be in `ci.yml`. It found INV-RLS-001 pointing at a test renamed by #627, now fixed. **This changes CI guard behaviour.**
   - The #939 census ratchet goes from 54 to 43.
   - #939's PostgreSQL tests no longer assume 0211 is the newest migration: they assert 0211 is applied first, followed only by later versions.
-- **Mutations:** all 24 planned mutations handled.
+- **Mutations:** 112 run in an isolated workspace (per table where applicable). All are detected or contained, and the workspace was restored by SHA-256 after each run. Two first-pass gaps (M12 parent tenant binding, M29b execution-proof step removal) were closed with new static guards and rerun as detected.
   - 22 executed and detected.
   - M15 was contained by RLS, and is also detected by the predicate control.
   - M06 permissive-only was contained by the restrictive guard, and is detected by the static guard.

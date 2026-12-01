@@ -81,10 +81,12 @@ PATHS = ("A", "B")
 # Tenant tables without RLS after 0211, by construction path. A ratchet: a new
 # unprotected tenant table fails the census, and a table that gains RLS must
 # be removed here. These are OPEN gaps owned by follow-on items, NOT accepted.
-#   * 43 = production's 86 unprotected tables minus the 31 repaired here minus
+#   * 36 = production's 86 unprotected tables minus the 31 repaired here minus
 #     products (protected on both paths here; unprotected in production:
 #     production-only drift, see docs/security/FG_FA_RLS_DRIFT_001.md) minus
-#     the 11 Offer A tables 0212 adopts and protects (FG-OFFER-A-RLS-001).
+#     the 11 Offer A tables 0212 adopts and protects (FG-OFFER-A-RLS-001) =
+#     43; minus the 7 risk-governance tables 0213 adopts and protects
+#     (FG-RISK-ACCEPTANCE-RLS-001) = 36.
 #   * 6 more on Path B only: fa_* tables the ORM created before the 0094/0095
 #     loops in every real history (protected in production and on a fresh
 #     install), unprotected only when migrations run before any ORM create_all.
@@ -102,10 +104,7 @@ REMAINING_GAP = frozenset(
     readiness_assessments readiness_audit_events readiness_controls
     readiness_domains readiness_evidence_references readiness_frameworks
     readiness_maturity_tiers readiness_monitoring_runs
-    readiness_scoring_contracts risk_acceptance_approval_audits
-    risk_acceptance_approvals risk_acceptance_audits risk_acceptances
-    risk_approval_policies risk_governance_escalations risk_reviews
-    subscription_contracts subscription_event_ledger subscription_items
+    readiness_scoring_contracts subscription_contracts subscription_event_ledger subscription_items
     tenant_identity_governance_actions tenant_lifecycle_transitions tenants
     """.split()
 )

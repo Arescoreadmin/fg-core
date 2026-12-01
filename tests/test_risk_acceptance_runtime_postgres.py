@@ -3,13 +3,14 @@
 Same production identity split as FG-OFFER-A-RLS-001: FG_DB_URL is a fresh
 LOGIN role that is NOSUPERUSER, NOBYPASSRLS, NOINHERIT and owns nothing;
 FG_DB_MIGRATION_URL owns the schema and api.db.init_db applies every
-migration (through 0212) there. The full FastAPI app runs on the runtime role
+migration (through 0213) there. The full FastAPI app runs on the runtime role
 with canonical API keys; committed rows are read back through the owner.
 
-On unchanged main the risk-acceptance router (api/risk_acceptance.py) and the
+On the #949 main the risk-acceptance router (api/risk_acceptance.py) and the
 risk-governance router (api/risk_governance.py) opened tenant-unbound
-sessions. Their own tables carry no RLS, but each operation also touches
-force-RLS authorities that fail closed without app.tenant_id:
+sessions. Their own tables then carried no RLS (0213 adds it:
+FG-RISK-ACCEPTANCE-RLS-001), but each operation also touches force-RLS
+authorities that fail closed without app.tenant_id:
 
   POST /risk-acceptances            reads fa_engagements / fa_normalized_findings
                                     (ownership checks) -> 422 for a legitimate
@@ -302,6 +303,36 @@ def test_parent_authorities_are_forced_rls_and_unbound_reads_see_nothing(
         assert db.execute(q, {"i": eid}).scalar() == 1
     with tenant_session(r.tenants["B"]) as db:
         assert db.execute(q, {"i": eid}).scalar() == 0
+
+
+def test_lifecycle_runs_on_the_0213_protected_schema(r: R) -> None:
+    """FG-RISK-ACCEPTANCE-RLS-001: every HTTP proof in this module runs with
+    the seven risk-governance tables under ENABLE + FORCE RLS and the
+    fail-closed policy pair (migration 0213), and an unbound session of the
+    runtime role sees none of their rows once they exist."""
+    from tools.ci.check_core_rls import RISK_ACCEPTANCE_REPAIRED_TABLES
+
+    tables = sorted(RISK_ACCEPTANCE_REPAIRED_TABLES)
+    rows = r.rows(
+        "SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,"
+        " (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid)"
+        " FROM pg_class c WHERE c.relname = ANY(:t) AND c.relkind = 'r'",
+        t=tables,
+    )
+    assert sorted(tuple(x) for x in rows) == [(t, True, True, 2) for t in tables]
+    assert (
+        r.rows("SELECT count(*) FROM schema_migrations WHERE version = '0213'")[0][0]
+        == 1
+    )
+    rid = create_risk(r, "A")["id"]
+    from sqlalchemy.orm import Session
+
+    from api.db import get_engine
+
+    with Session(get_engine()) as db:  # the runtime role, never bound
+        for t in tables:
+            assert db.execute(text(f"SELECT count(*) FROM {t}")).scalar() == 0, t
+    assert r.count("risk_acceptances", "A", id=rid) == 1  # positive control
 
 
 def test_binding_refuses_missing_blank_and_second_tenants(r: R) -> None:

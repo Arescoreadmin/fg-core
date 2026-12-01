@@ -156,8 +156,10 @@ def test_before_0212_every_table_is_unprotected_as_in_production(
 
 
 def test_0212_is_applied_on_every_path(built: dict[str, Built]) -> None:
-    assert built["A"].applied == [VERSION]
-    assert built["B"].applied == [VERSION]
+    # 0212 first; later migrations (0213+) may follow it in the same run
+    for path in ("A", "B"):
+        applied = built[path].applied
+        assert applied[0] == VERSION and all(v > VERSION for v in applied[1:]), path
     assert VERSION in built["C"].applied
     for b in built.values():
         assert _state(b.engine) == dict.fromkeys(TABLES, ((True, True), 2)), b.path
@@ -647,7 +649,7 @@ def test_0212_under_lock_fails_bounded_atomic_and_retries_cleanly(
     assert _state(db_at_0211) == before_state  # nothing partial
     assert VERSION not in _applied(db_at_0211)  # no ledger entry
     start = time.monotonic()
-    assert apply_migrations(db_at_0211) == [VERSION]
+    assert apply_migrations(db_at_0211)[0] == VERSION  # 0213+ may follow
     print(f"0212 applied in {time.monotonic() - start:.2f}s on {len(TABLES)} tables")
     assert _state(db_at_0211) == dict.fromkeys(TABLES, ((True, True), 2))
     assert _fingerprint(db_at_0211) == before_data  # rows, indexes, constraints kept
@@ -686,7 +688,7 @@ def test_0212_failure_midway_rolls_back_everything(db_at_0211: Engine) -> None:
                 conn.execute(text(f"REASSIGN OWNED BY {role} TO CURRENT_USER"))
                 conn.execute(text(f"DROP OWNED BY {role}"))
                 conn.execute(text(f"DROP ROLE {role}"))
-    assert apply_migrations(db_at_0211) == [VERSION]
+    assert apply_migrations(db_at_0211)[0] == VERSION  # 0213+ may follow
     assert _state(db_at_0211) == dict.fromkeys(TABLES, ((True, True), 2))
 
 

@@ -9331,3 +9331,29 @@ Unchanged: schema, migrations, RLS, roles, grants, authentication, scopes, permi
   - Membership means a positional `pytest` argument. Removing or disabling a whole proof step, or naming a module only in a comment, `echo` or `--ignore`, used to pass and now fails.
   - **This changes CI guard behaviour.** The workflow is unchanged.
 - **Unchanged:** the frontend dependency policy, the exception registry and the audit tool.
+
+## 2026-12-01 - fix(security): risk-governance tables tenant-isolated by the database (FG-RISK-ACCEPTANCE-RLS-001, migration 0213)
+
+**Scope:**
+- `migrations/postgres/0213_risk_acceptance_tenant_isolation.sql` (**new migration**). It adopts seven ORM-only risk tables after a pre-change drift check, then applies ENABLE + FORCE RLS, the fail-closed permissive + restrictive pair and parent-integrity WITH CHECK.
+- `tools/ci/check_core_rls.py`: the `RISK_ACCEPTANCE` registry and the adoption guard.
+- `tools/ci/check_pg_proof_junit.py` (new): an execution-based check of PostgreSQL proof membership.
+- `.github/workflows/ci.yml`: the new proof module on PG16 and PG18, plus the JUnit check step (**CI workflow change**).
+- The invariant `INV-RISK-ACCEPTANCE-RLS-001`; tests and documentation.
+
+Unchanged: application code, authentication, scopes, permissions, roles, grants, functions, other tables, and migrations 0001–0212.
+
+**Security analysis:**
+1. **Isolation:** the runtime role sees and writes only the bound tenant's rows. Missing, blank or malformed context matches nothing, and a later permissive policy cannot widen access.
+2. **Relationships:** a row whose engagement, finding, risk acceptance or approval is foreign or missing is refused by the database.
+3. **Migration safety:** a drifted existing table aborts it, and it is lock-bounded (5s) and atomic. Existing rows are preserved.
+4. **Deployment:** the minimum compatible application is #950. An older application on 0213 fails closed: existing records become invisible, with no exposure.
+
+**Production:** not verified; merge is blocked pending founder production verification and release authorization.
+
+**Residual (tracked):**
+- FG-ACTOR-ATTRIBUTION-001;
+- FG-SCHEMA-AUTHORITY-001 (the `fa_engagements` ORM/migration drift);
+- `remediation_task_id` (application-only reference);
+- production orphan count unknown.
+
