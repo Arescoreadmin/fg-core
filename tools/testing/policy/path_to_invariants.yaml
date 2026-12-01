@@ -7,3 +7,9 @@ migrations/:
   - "INV-RLS-002"
 security/:
   - "INV-RLS-001"
+api/db.py:
+  - "INV-SCHEMA-AUTHORITY-001"
+api/schema_authority.py:
+  - "INV-SCHEMA-AUTHORITY-001"
+api/schema_migrator.py:
+  - "INV-SCHEMA-AUTHORITY-001"

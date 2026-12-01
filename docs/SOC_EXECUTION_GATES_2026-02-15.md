@@ -9357,3 +9357,42 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - `remediation_task_id` (application-only reference);
 - production orphan count unknown.
 
+
+## 2026-12-01 - fix(security): separate runtime and schema execution authority (FG-PRODUCTION-RELEASE-AUTHORITY-001A)
+
+**Scope:**
+- `api/schema_authority.py` (new): the execution modes (`FG_DB_EXECUTION_MODE`), read-only runtime-role and migration-ledger verification, and readiness revalidation.
+- `api/schema_migrator.py` (new): the dedicated canonical migrator. It reuses the canonical construction sequence, requires its own explicit credential, takes a bounded advisory lock, refuses unsafe ledgers, writes sanitized evidence, and carries the Stage B release-authorization hook (not enforced).
+- `api/db.py`:
+  - `construct_schema` is now the single owner of the construction sequence;
+  - the restricted boot performs no DDL;
+  - there is no fallback database in restricted mode.
+- `api/main.py`:
+  - the lifespan resolves the mode, fails closed on unknown values, and refuses to serve in migrator mode;
+  - readiness 503 details are stable codes only.
+- `api/config/required_env.py`: the restricted mode requires `FG_DB_URL` instead of the unused `DATABASE_URL`.
+- `.github/workflows/ci.yml`: the new proof module on PG16 and PG18 (**CI workflow change**).
+- The invariant `INV-SCHEMA-AUTHORITY-001`; tests and documentation.
+
+**Unchanged:**
+- migrations, schema, roles and grants;
+- authentication, scopes and permissions;
+- deployment and Railway/Vercel configuration;
+- the unset-mode (legacy) startup path.
+
+**Security analysis:**
+1. **Credential separation:** in restricted mode the API constructs no elevated engine, never reads or needs `FG_DB_MIGRATION_URL` or `DATABASE_URL`, and never falls back to another database.
+2. **No DDL:** proven on PG16 and PG18 by capturing every SQL statement through a full application lifespan and business lifecycle, with an unchanged catalog fingerprint.
+3. **Fail closed:** startup and readiness refuse a privileged runtime role (superuser, BYPASSRLS, CREATEROLE/CREATEDB, database or schema CREATE, ownership, or owner membership) and an incompatible ledger (missing, gap, divergent, or required object missing).
+4. **Migrator safety:** it is serialized, atomic and preflighted, and it starts no server or worker.
+5. **Information exposure:** public readiness no longer returns exception text (FG-READINESS-DETAIL-001).
+
+**Production:**
+- Nothing changed; elevated credentials remain until the founder executes transition steps T1–T6.
+- Merge is BLOCKED pending approval of the deployment containment plan, because Railway auto-deploys `main` without CI.
+
+**Residual (tracked):**
+- FG-PRODUCTION-RELEASE-AUTHORITY-001B (signed release authorization);
+- FG-IDENTITY-PROJECTION-AUTHORITY-001;
+- admin-gateway Alembic governance and provenance;
+- the `api/db_migrations.py` CLI fallback (non-canonical).

@@ -30,6 +30,25 @@ REQUIRED_PROD_ENV_VARS: tuple[str, ...] = (
 )
 
 
+def required_prod_env_vars(
+    env: Mapping[str, str] | None = None,
+) -> tuple[str, ...]:
+    """The required list for this process's database execution mode.
+
+    FG-PRODUCTION-RELEASE-AUTHORITY-001A: DATABASE_URL is never used to
+    connect (only presence- and loopback-checked). The restricted runtime
+    (FG_DB_EXECUTION_MODE=restricted) requires its one real credential,
+    FG_DB_URL, instead; legacy_boot keeps the historical list unchanged."""
+    from api.schema_authority import MODE_RESTRICTED, ENV_MODE
+
+    e: Mapping[str, str] = env if env is not None else os.environ
+    if (e.get(ENV_MODE) or "").strip().lower() == MODE_RESTRICTED:
+        return tuple(
+            "FG_DB_URL" if k == "DATABASE_URL" else k for k in REQUIRED_PROD_ENV_VARS
+        )
+    return REQUIRED_PROD_ENV_VARS
+
+
 def get_missing_required_env(
     env: Mapping[str, str] | None = None,
 ) -> list[str]:
@@ -37,7 +56,7 @@ def get_missing_required_env(
     still contain a CHANGE_ME_* placeholder (i.e. never rotated)."""
     e: Mapping[str, str] = env if env is not None else os.environ
     missing: list[str] = []
-    for k in REQUIRED_PROD_ENV_VARS:
+    for k in required_prod_env_vars(e):
         v = (e.get(k) or "").strip()
         if not v or v.startswith("CHANGE_ME_"):
             missing.append(k)

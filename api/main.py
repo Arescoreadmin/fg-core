@@ -338,6 +338,20 @@ def build_app(auth_enabled: Optional[bool] = None) -> FastAPI:
         if ai_external_provider_enabled():
             raise RuntimeError("AI_EXTERNAL_PROVIDER_NOT_ALLOWED")
 
+        # FG-PRODUCTION-RELEASE-AUTHORITY-001A: an unknown FG_DB_EXECUTION_MODE
+        # fails closed; the migrator mode never serves requests.
+        from api.schema_authority import (
+            MODE_MIGRATOR,
+            report_execution_mode,
+            resolve_execution_mode,
+        )
+
+        db_execution_mode = resolve_execution_mode()
+        if db_execution_mode == MODE_MIGRATOR:
+            raise RuntimeError("FG_DB_EXECUTION_MODE=migrator cannot serve the API")
+        app.state.db_execution_mode = db_execution_mode
+        report_execution_mode(db_execution_mode)
+
         try:
             assert_prod_invariants()
         except Exception:
@@ -424,9 +438,11 @@ def build_app(auth_enabled: Optional[bool] = None) -> FastAPI:
 
             app.state.db_init_ok = True
             app.state.db_init_error = None
+            app.state.db_init_error_code = None
         except Exception as exc:
             app.state.db_init_ok = False
             app.state.db_init_error = f"{type(exc).__name__}: {exc}"
+            app.state.db_init_error_code = getattr(exc, "code", None)
             log.exception("DB init failed")
             if is_production or is_strict_env_required():
                 raise
@@ -681,6 +697,8 @@ def build_app(auth_enabled: Optional[bool] = None) -> FastAPI:
     app.state.api_version = API_VERSION
     app.state.db_init_ok = False
     app.state.db_init_error = None
+    app.state.db_init_error_code = None
+    app.state.db_execution_mode = None
     app.state.startup_validation = None
     app.state.dos_guard_enabled = bool(dos_guard_config.enabled)
 
@@ -963,20 +981,33 @@ def build_app(auth_enabled: Optional[bool] = None) -> FastAPI:
         if getattr(startup_validation, "has_errors", False):
             raise HTTPException(status_code=503, detail="startup_validation_failed")
 
+        # Public readiness detail carries stable codes only (FG-READINESS-
+        # DETAIL-001, folded into FG-PRODUCTION-RELEASE-AUTHORITY-001A): the
+        # exception text stays in app.state.db_init_error and the logs.
         if not bool(app.state.db_init_ok):
+            code = getattr(app.state, "db_init_error_code", None)
             raise HTTPException(
                 status_code=503,
-                detail=f"db_init_failed: {app.state.db_init_error or 'unknown'}",
+                detail=f"db_init_failed:{code}" if code else "db_init_failed",
             )
+
+        if getattr(app.state, "db_execution_mode", None) == "restricted":
+            from api.schema_authority import revalidate_restricted_runtime
+
+            schema_code = revalidate_restricted_runtime(get_engine())
+            if schema_code:
+                raise HTTPException(
+                    status_code=503, detail=f"schema_authority_failed:{schema_code}"
+                )
+            deps_status["schema"] = "compatible"
 
         if (os.getenv("FG_DB_URL") or "").strip():
             deps_status["db"] = "postgres"
         else:
             sqlite_path = Path(_sqlite_path_from_env())
             if not sqlite_path.exists():
-                raise HTTPException(
-                    status_code=503, detail=f"DB missing: {sqlite_path}"
-                )
+                log.warning("readiness: sqlite database missing at %s", sqlite_path)
+                raise HTTPException(status_code=503, detail="db_missing")
             deps_status["db"] = "sqlite"
 
         # Auth store readiness check — backend-aware.
@@ -1068,21 +1099,23 @@ def build_app(auth_enabled: Optional[bool] = None) -> FastAPI:
         if rl_enabled in _TRUE and rl_backend == "redis":
             if checker is None:
                 deps_status["redis"] = "error"
-                failures.append("redis: health checker unavailable")
+                failures.append("redis")
             else:
                 try:
                     redis_check = checker.check_redis()
                     if redis_check is not None:
                         deps_status["redis"] = redis_check.status.value
                         if redis_check.status == HealthStatus.UNHEALTHY:
-                            failures.append(
-                                f"redis: {redis_check.message or 'unhealthy'}"
+                            log.warning(
+                                "readiness: redis unhealthy: %s", redis_check.message
                             )
+                            failures.append("redis")
                     else:
                         deps_status["redis"] = "unknown"
                 except Exception as exc:
                     deps_status["redis"] = "error"
-                    failures.append(f"redis: {type(exc).__name__}: {exc}")
+                    log.warning("readiness: redis check failed: %s", exc)
+                    failures.append("redis")
 
         nats_enabled = (
             (os.getenv("FG_NATS_ENABLED", "false") or "false").strip().lower()
@@ -1090,7 +1123,7 @@ def build_app(auth_enabled: Optional[bool] = None) -> FastAPI:
         if nats_enabled in _TRUE:
             if checker is None:
                 deps_status["nats"] = "error"
-                failures.append("nats: health checker unavailable")
+                failures.append("nats")
             else:
                 check_nats = getattr(checker, "check_nats", None)
                 if not callable(check_nats):
@@ -1104,14 +1137,16 @@ def build_app(auth_enabled: Optional[bool] = None) -> FastAPI:
                         if nats_check is not None:
                             deps_status["nats"] = nats_check.status.value
                             if nats_check.status == HealthStatus.UNHEALTHY:
-                                failures.append(
-                                    f"nats: {nats_check.message or 'unhealthy'}"
+                                log.warning(
+                                    "readiness: nats unhealthy: %s", nats_check.message
                                 )
+                                failures.append("nats")
                         else:
                             deps_status["nats"] = "unknown"
                     except Exception as exc:
                         deps_status["nats"] = "error"
-                        failures.append(f"nats: {type(exc).__name__}: {exc}")
+                        log.warning("readiness: nats check failed: %s", exc)
+                        failures.append("nats")
 
         if failures:
             raise HTTPException(

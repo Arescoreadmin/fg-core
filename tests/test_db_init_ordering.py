@@ -294,16 +294,47 @@ class TestFaSchemaGaps:
 
 class TestInitDbOrdering:
     def test_create_all_before_apply_migrations_in_source(self) -> None:
-        """Structural guard: create_all() must precede apply_migrations() in init_db()."""
+        """Structural guard: create_all() must precede apply_migrations() in the
+        canonical construction sequence.
+
+        FG-PRODUCTION-RELEASE-AUTHORITY-001A moved the sequence out of init_db()
+        into api.db.construct_schema(), which both the legacy boot path
+        (init_db) and the dedicated migrator (api.schema_migrator) call, so the
+        ordering is checked where it is now owned, and both callers must use it.
+        """
         from api import db as db_module
+        from api import schema_migrator
 
-        source = inspect.getsource(db_module.init_db)
-        create_pos = source.find("create_all")
-        migrate_pos = source.find("apply_migrations")
+        import ast
+        import textwrap
 
-        assert create_pos != -1, "create_all not found in init_db source"
-        assert migrate_pos != -1, "apply_migrations not found in init_db source"
+        tree = ast.parse(textwrap.dedent(inspect.getsource(db_module.construct_schema)))
+        # Call sites only (docstrings and comments mention both names).
+        calls = [
+            (n.lineno, n.col_offset, ast.unparse(n.func))
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Call)
+        ]
+        create_pos = min(
+            (c[:2] for c in calls if c[2].endswith("create_all")), default=-1
+        )
+        migrate_pos = min(
+            (c[:2] for c in calls if c[2].endswith("apply_migrations")), default=-1
+        )
+
+        assert create_pos != -1, "create_all not found in construct_schema source"
+        assert migrate_pos != -1, (
+            "apply_migrations not found in construct_schema source"
+        )
         assert create_pos < migrate_pos, (
-            "create_all() must appear before apply_migrations() in init_db() "
+            "create_all() must appear before apply_migrations() in construct_schema() "
             "so FA substrate tables exist when ALTER TABLE migrations run on fresh Postgres"
         )
+        init_src = inspect.getsource(db_module.init_db)
+        assert "construct_schema(" in init_src, (
+            "init_db must construct via construct_schema"
+        )
+        assert "apply_migrations(" not in init_src, (
+            "init_db must not run migrations outside construct_schema"
+        )
+        assert "construct_schema(" in inspect.getsource(schema_migrator.run)
