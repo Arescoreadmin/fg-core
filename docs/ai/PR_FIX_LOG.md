@@ -10,6 +10,7 @@
   - **`tests/tools/test_offer_a_tenant_predicates.py`** is an application tenant-predicate control. It found `upsert_candidate`, which is now fixed.
   - **`check_invariant_coverage.py`** (fg-security) now requires every enforcing test to exist and every migrations-replay module to be in `ci.yml`. It found INV-RLS-001 pointing at a test renamed by #627, now fixed. **This changes CI guard behaviour.**
   - The #939 census ratchet goes from 54 to 43.
+  - #939's PostgreSQL tests no longer assume 0211 is the newest migration: they assert 0211 is applied first, followed only by later versions.
 - **Mutations:** all 24 planned mutations handled.
   - 22 executed and detected.
   - M15 was contained by RLS, and is also detected by the predicate control.

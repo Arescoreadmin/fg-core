@@ -255,7 +255,9 @@ def test_incremental_history_reproduces_the_production_drift(
     built by pre-creating ORM tables (the fresh shortcut), 0094/0095 would
     enable RLS on the 29 ORM tables and this would fail."""
     assert built["B"].before_repair == dict.fromkeys(TABLES, ((False, False), 0))
-    assert built["B"].applied_by_runner == [REPAIR_VERSION]
+    # 0211 first; later migrations (0212+) may follow it in the same run
+    applied = built["B"].applied_by_runner
+    assert applied[0] == REPAIR_VERSION and all(v > REPAIR_VERSION for v in applied[1:])
 
 
 def test_migrations_only_runner_on_an_empty_database(su_engine: Engine) -> None:
@@ -287,7 +289,9 @@ def test_fresh_install_left_only_the_sql_only_tables_unprotected(
     before = built["A"].before_repair
     assert {t for t, (rls, _) in before.items() if rls == (False, False)} == SQL_ONLY
     assert all(before[t] == ((True, True), 1) for t in TABLES if t not in SQL_ONLY)
-    assert built["A"].applied_by_runner == [REPAIR_VERSION]
+    # 0211 first; later migrations (0212+) may follow it in the same run
+    applied = built["A"].applied_by_runner
+    assert applied[0] == REPAIR_VERSION and all(v > REPAIR_VERSION for v in applied[1:])
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1079,7 +1083,8 @@ def test_0211_under_lock_fails_bounded_atomic_and_retries_cleanly(
     assert _state(db_at_0210) == before_state  # nothing partial
     assert REPAIR_VERSION not in _applied(db_at_0210)
     start = time.monotonic()
-    assert apply_migrations(db_at_0210) == [REPAIR_VERSION]
+    retried = apply_migrations(db_at_0210)  # 0211, then any later migration
+    assert retried[0] == REPAIR_VERSION and all(v > REPAIR_VERSION for v in retried[1:])
     print(
         f"0211 applied in {time.monotonic() - start:.2f}s on {len(TABLES)} tables x 3 rows"
     )
