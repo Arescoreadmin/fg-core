@@ -1,3 +1,39 @@
+## fix(security): FG-PRODUCTION-RELEASE-AUTHORITY-001A — separate runtime and schema execution authority
+
+- **Authorization:**
+  - `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED.
+  - The founder directive authorizes preparation and disposable local testing only.
+  - **Merge is BLOCKED** pending founder approval of the deployment containment plan; production release is NOT authorized.
+  - Base `main` `80cd20efb` (#952). No migration.
+- **Gap (FG-PRODUCTION-RLS-PROOF-001 C1/C2; source census):**
+  - Every API boot runs ORM `create_all`, the pending migrations and grants, using `FG_DB_MIGRATION_URL`. That owner/superuser-class credential stays in the API process.
+  - When the credential is unset, `init_db` silently runs the DDL as the runtime role.
+  - `DATABASE_URL` is required in production but never used to connect.
+  - Public readiness returns exception text.
+  - Railway deploys `main` without CI.
+- **Fix:**
+  - **`FG_DB_EXECUTION_MODE`:**
+    - `restricted`: no DDL, no migration, no grants and no elevated engine; requires and reads only `FG_DB_URL`; no SQLite fallback. Read-only startup verification of the runtime role and migration ledger, with readiness revalidation.
+    - `migrator`: the API refuses to serve.
+    - unset: the unchanged transitional legacy boot.
+  - **`python -m api.schema_migrator`:** reuses `api.db.construct_schema`, the canonical sequence now owned by one function. It needs its own explicit credential, takes a bounded advisory lock, refuses unsafe ledgers before any statement, rolls back atomically, writes sanitized JSON evidence, and carries the Stage B `release_authorization` hook (not enforced).
+  - **Readiness:** stable codes only (FG-READINESS-DETAIL-001).
+  - **Required env:** in restricted mode, `FG_DB_URL` replaces `DATABASE_URL`.
+- **Proof:**
+  - `tests/test_schema_authority_postgres.py`: 16 per major. A full-lifespan restricted runtime runs the risk lifecycle through a governance report with **0 DDL statements** (captured before execution) and an unchanged catalog fingerprint. Also covered: privileged-role and ledger refusals; migrator fresh, historical, concurrent, lock, failure and retry cases.
+  - Compatibility matrix: 12 rows × 2 majors, including the exact #952 source.
+  - Measured rollback boundary: after credential removal, #952 cannot boot.
+  - `tests/security/test_schema_authority.py`: 48 tests.
+  - Mutations: 28/28 detected and restored.
+  - PG16 1,644 / PG18 1,596 passed with 0 skips; JUnit proof OK; fg-security 1,782.
+  - New invariant: `INV-SCHEMA-AUTHORITY-001`.
+- **CI change:** the new module is added to both PostgreSQL proof steps in `.github/workflows/ci.yml`.
+- **Not done (founder):**
+  - containment C-1, C-2 or C-3;
+  - transition T1–T6: migrator service, restricted mode, credential removal, rejection.
+- **Next:** FG-PRODUCTION-RELEASE-AUTHORITY-001B (signed release authorization).
+- **Record:** `docs/security/FG_PRODUCTION_RELEASE_AUTHORITY_001A.md`.
+
 ## fix(security): FG-RISK-ACCEPTANCE-RLS-001 — enforce risk governance tenant isolation and migration parity (0213)
 
 - **Authorization:**

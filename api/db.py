@@ -97,6 +97,12 @@ def _grant_runtime_role_access(mig_engine: "Engine", runtime_engine: "Engine") -
     runtime_role = runtime_engine.url.username
     if not runtime_role:
         return
+    _grant_runtime_role_access_to(mig_engine, runtime_role)
+
+
+def _grant_runtime_role_access_to(mig_engine: "Engine", runtime_role: str) -> None:
+    """The grants of _grant_runtime_role_access for a role named directly, so the
+    dedicated migrator needs the runtime role's name but never its credential."""
     qr = _pg_quote_ident(runtime_role)
     with mig_engine.begin() as conn:
         mig_role = conn.exec_driver_sql("SELECT current_user").scalar()
@@ -129,6 +135,18 @@ def _db_url(*, sqlite_path: Optional[str] = None) -> str:
         return _sqlite_url(_resolve_sqlite_path(sqlite_path))
 
     db_url = (os.getenv("FG_DB_URL") or "").strip()
+    if not db_url:
+        from api.schema_authority import (
+            MODE_RESTRICTED,
+            SchemaAuthorityError,
+            resolve_execution_mode,
+        )
+
+        # FG-PRODUCTION-RELEASE-AUTHORITY-001A: the restricted runtime has
+        # exactly one database credential. It never falls back to SQLite, to
+        # DATABASE_URL or to FG_DB_MIGRATION_URL.
+        if resolve_execution_mode() == MODE_RESTRICTED:
+            raise SchemaAuthorityError("runtime_credential_missing")
     if db_url:
         # psycopg3 requires postgresql+psycopg:// scheme; normalize bare URLs
         if db_url.startswith("postgres://"):
@@ -1959,7 +1977,57 @@ def ensure_tenant_canonical_row(sqlite_path: str, tenant_id: str) -> None:
         con.close()
 
 
+def construct_schema(mig_engine: Engine, *, runtime_role: str | None) -> list[str]:
+    """The canonical schema construction sequence, owned by one function so the
+    legacy boot path and the dedicated migrator (api.schema_migrator) cannot
+    diverge: ORM create_all (checkfirst), then every pending SQL migration in
+    the existing single transaction, then runtime-role grants. Returns the
+    versions applied. Never called by the restricted runtime."""
+    from api.db_migrations import apply_migrations
+
+    _ensure_models_imported()
+    Base = _get_base()
+    # Create ORM-managed tables BEFORE running numbered migrations.
+    # Migrations 0073+ use ALTER TABLE on FA substrate tables that have no
+    # earlier CREATE TABLE migration — they rely on ORM create_all() to
+    # materialise the table first.  checkfirst=True makes this idempotent
+    # on existing databases where the tables are already present.
+    Base.metadata.create_all(bind=mig_engine, checkfirst=True)
+
+    applied = apply_migrations(mig_engine)
+    if runtime_role:
+        _grant_runtime_role_access_to(mig_engine, runtime_role)
+    return applied
+
+
+def _init_db_restricted(*, sqlite_path: Optional[str] = None) -> None:
+    """Restricted runtime boot (FG_DB_EXECUTION_MODE=restricted): no DDL, no
+    migration execution, no elevated engine — read-only verification only."""
+    from api.schema_authority import SchemaAuthorityError, verify_restricted_runtime
+
+    if sqlite_path and str(sqlite_path).strip():
+        raise SchemaAuthorityError("restricted_runtime_requires_postgres")
+    verify_restricted_runtime(get_engine())
+
+
 def init_db(*, sqlite_path: Optional[str] = None) -> None:
+    from api.schema_authority import (
+        MODE_MIGRATOR,
+        MODE_RESTRICTED,
+        SchemaAuthorityError,
+        resolve_execution_mode,
+    )
+
+    mode = resolve_execution_mode()
+    if mode == MODE_RESTRICTED:
+        _init_db_restricted(sqlite_path=sqlite_path)
+        return
+    if mode == MODE_MIGRATOR:
+        # Schema construction belongs to python -m api.schema_migrator only.
+        raise SchemaAuthorityError("migrator_mode_not_servable")
+
+    # legacy_boot (TRANSITIONAL, see api/schema_authority.py): unchanged
+    # historical behaviour — DDL at every boot on FG_DB_MIGRATION_URL.
     engine = get_engine(sqlite_path=sqlite_path)
 
     _ensure_models_imported()
@@ -1979,7 +2047,7 @@ def init_db(*, sqlite_path: Optional[str] = None) -> None:
             logger.exception("sqlite auto-migration failed (best effort)")
 
     elif engine.dialect.name == "postgresql":
-        from api.db_migrations import apply_migrations, assert_migrations_applied  # noqa
+        from api.db_migrations import assert_migrations_applied
 
         # When FG_DB_MIGRATION_URL is set (elevated postgres credential), DDL runs
         # on that engine while the runtime engine (fg_app, restricted) handles reads.
@@ -1988,16 +2056,11 @@ def init_db(*, sqlite_path: Optional[str] = None) -> None:
             create_engine(migration_url, future=True) if migration_url else engine
         )
 
-        # Create ORM-managed tables BEFORE running numbered migrations.
-        # Migrations 0073+ use ALTER TABLE on FA substrate tables that have no
-        # earlier CREATE TABLE migration — they rely on ORM create_all() to
-        # materialise the table first.  checkfirst=True makes this idempotent
-        # on existing databases where the tables are already present.
-        Base.metadata.create_all(bind=mig_engine, checkfirst=True)
-
-        apply_migrations(mig_engine)
+        construct_schema(
+            mig_engine,
+            runtime_role=engine.url.username if mig_engine is not engine else None,
+        )
         if mig_engine is not engine:
-            _grant_runtime_role_access(mig_engine, engine)
             mig_engine.dispose()
 
         if _env_bool("FG_DB_MIGRATIONS_REQUIRED", True):
