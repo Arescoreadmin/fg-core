@@ -28,6 +28,10 @@
   - PG16 1,644 / PG18 1,596 passed with 0 skips; JUnit proof OK; fg-security 1,782.
   - New invariant: `INV-SCHEMA-AUTHORITY-001`.
 - **CI change:** the new module is added to both PostgreSQL proof steps in `.github/workflows/ci.yml`.
+- **CI fix (#953, fg-full shard 8):** `tests/test_db_init_ordering.py::TestInitDbOrdering` searched the text of `init_db` for `create_all` before `apply_migrations`. That sequence now lives in `construct_schema`.
+  - The guard now checks call positions (AST) in `construct_schema`, so docstring mentions can no longer satisfy it.
+  - It also requires that `init_db` and the migrator construct only through `construct_schema`.
+  - Negative control: reversing the calls fails the guard.
 - **Not done (founder):**
   - containment C-1, C-2 or C-3;
   - transition T1–T6: migrator service, restricted mode, credential removal, rejection.
