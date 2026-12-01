@@ -41,6 +41,26 @@
   - FG-RISK-ACCEPTANCE-RLS-001: 7 risk tables have no RLS, which needs a founder-authorized 0213.
   - FG-ACTOR-ATTRIBUTION-001: the service-key subject is `fgk` for every key.
 - Docs: `docs/security/FG_RISK_ACCEPTANCE_PG_BIND_001.md`.
+- **PR #950 corrective pass (2026-12-01): critical dependency advisory and PostgreSQL-proof guard.**
+  - **Advisory:** GHSA-ghv9-86vm-4v8m / CVE-2026-137199, critical: `cross-spawn` command injection on Windows when spawning batch files. Affected `>= 7.0.0 < 7.1.0` and `< 6.0.7`. Published 2026-12-01T02:58Z, after the last green `main` run (02:06Z). `origin/main` `1869a530a` carries the identical lockfiles and is equally affected. This was not a regression from this PR.
+  - **Path:** `apps/console` and `apps/portal` each lock `cross-spawn@7.0.6` (dev only), reached only through root dev dependency `eslint@^8.57.0` → `eslint@8.57.1` → `cross-spawn@^7.0.2`. The production audit (`--omit=dev`) was clean. The full-tree gate fails closed correctly. `apps/web` and the root project have no `cross-spawn`. No 6.x consumer exists.
+  - **Fix:** `npm update cross-spawn` (normal transitive resolution, no override) in both apps: `7.0.6` → `7.1.2`. The lockfile diff is three lines per app (version, resolved, integrity). 7.1.2 is the newest release satisfying `^7.0.2`. It keeps the CommonJS 7.x API, `node >= 8` and the same three dependencies, and it adds the two upstream follow-up Windows hardening fixes on top of 7.1.0 (always quote cmd.exe commands; run batch files by resolved path). 8.0.0 (ESM only, Node ≥ 22.13) is outside ESLint's range and was not taken.
+  - **Unchanged:** `package.json` manifests, overrides, `tools/ci/frontend_dependency_exceptions.json`, `tools/ci/frontend_dependency_audit.py` and the frontend workflow are byte-identical. No exception, threshold change or `audit fix --force` was used.
+  - **Local proof:**
+    - Clean `npm ci --ignore-scripts` in both apps.
+    - `npm ls cross-spawn` gives `7.1.2` only.
+    - The `npm ls --all` problem set (unmet peer dependencies of the linked `packages/ui` and `packages/navigation`, plus optional sharp-wasm entries) is identical to an isolated export of the unchanged head: 103 lines for console and 77 for portal.
+    - `npm audit signatures` verified 496 (console) and 381 (portal) registry signatures.
+    - `npm audit` (all and `--omit=dev`): 0 vulnerabilities in both apps.
+    - `frontend_dependency_audit.py audit` and `sbom`: PASS for portal, console and web.
+    - `make ci-console`: lint clean, 2,577/2,579 pass, 0 fail, 2 skipped, audit PASS.
+    - `make ci-portal`: lint clean, 85/85, audit PASS.
+    - Console `tsc --noEmit`, `make console-build` and `make portal-build`: pass.
+  - **Windows:** ESLint calls `cross-spawn.sync` only for `eslint --init` and `--env-info`, with a fixed program and a separate argument list, which is the form 7.1.x keeps supporting. This is assessed from source. **Native Windows execution was not tested.**
+  - **Guard:** `check_invariant_coverage.py` discovered PostgreSQL majors from the steps present and used substring membership. Reproduced on the real `ci.yml`: removing the whole PG18 step, `if: false` or `${{ false }}`, `continue-on-error: true`, a job-level `if: false`, a shell comment, `--ignore=`/`--deselect` or an `echo` before pytest all **passed**.
+    - **Fix:** `REQUIRED_PG_MAJORS = ("16", "18")`. Each major must have an enabled step, and membership is a positional `pytest` argument parsed with `shlex`. A YAML comment was never membership; the parser strips it.
+    - **Regression tests:** `test_postgres_proof_step_cannot_be_removed_disabled_or_faked` (9 cases, all failing on the old checker) and `test_postgres_proof_step_positive_controls`.
+    - **Remaining limitation:** arbitrary `if` expressions, pytest `-k`/`-m` selection and conftest collection hooks are not evaluated statically. The JUnit counts in CI remain the runtime proof.
 
 ## fix(security): FG-OFFER-A-RLS-001 Stage 2 — migration 0212 adopts and protects the Offer A tables
 

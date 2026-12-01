@@ -9320,3 +9320,14 @@ Unchanged: schema, migrations, RLS, roles, grants, authentication, scopes, permi
 - FG-RISK-ACCEPTANCE-RLS-001 (seven risk tables without RLS; founder-authorized migration required).
 - FG-ACTOR-ATTRIBUTION-001.
 - Production verification of 0210–0212 and of this revision.
+
+**PR #950 corrective pass (2026-12-01):**
+- **Advisory:** GHSA-ghv9-86vm-4v8m / CVE-2026-137199 (critical, `cross-spawn` Windows command injection) was published after the last green `main` run, so `main` is equally affected. The fail-closed frontend dependency gate blocked this PR correctly.
+- **Remediation:**
+  - `apps/console/package-lock.json` and `apps/portal/package-lock.json`: `cross-spawn` 7.0.6 → 7.1.2, a dev-only transitive of `eslint@8.57.1`. This uses normal resolution: no override, no manifest change, no exception, no threshold change.
+  - The production audit was already clean, and the full-tree audit is now clean.
+- **Guard:**
+  - `tools/testing/security/check_invariant_coverage.py` now requires an enabled proof step for both PostgreSQL 16 and 18.
+  - Membership means a positional `pytest` argument. Removing or disabling a whole proof step, or naming a module only in a comment, `echo` or `--ignore`, used to pass and now fails.
+  - **This changes CI guard behaviour.** The workflow is unchanged.
+- **Unchanged:** the frontend dependency policy, the exception registry and the audit tool.

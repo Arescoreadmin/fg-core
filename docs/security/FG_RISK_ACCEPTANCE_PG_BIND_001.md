@@ -308,6 +308,8 @@ Both guard modules now carry the `security` marker and run in the **required fg-
 
 **Invariant checker:** the #949 check was a substring test over the whole workflow, so a module removed from only the PG16 or only the PG18 step passed. The reproducer is `test_one_sided_postgres_omission_fails`. The smallest fix requires membership in every step that pins `FG_EXPECT_PG_MAJOR`, and fails closed when no such step exists.
 
+The PR #950 corrective pass found that majors were still discovered from the steps present. Removing or disabling the whole PG18 step therefore passed, as did a module named only in a shell comment, an `echo` or an `--ignore`. That gap is now closed; see §21.
+
 **Limits:** static analysis does not prove runtime behaviour. M02, M03 and M05 are visible only statically, M09–M21 only at runtime, and M22–M24 only through the registry. The guards complement the runtime proof; they do not replace it.
 
 ## 16. Performance observations
@@ -340,6 +342,7 @@ Both guard modules now carry the `security` marker and run in the **required fg-
 | `GovernanceEngine` swallows notify exceptions inside the transaction | `services/risk_governance/engine.py` `except Exception: pass` after `notify` | Low (a failed flush would make the commit fail with 500, not a silent loss) | No | Use a savepoint or move notify after commit |
 | Invariant lane labels: `tests/tools/test_core_rls.py` and `test_sql_bind_params.py` are labelled `fg-fast` but carry no fg-fast marker | `tools/testing/policy/invariants.yaml` | Low | No | Mark them, or relabel to `fg-full` |
 | Duplicate `set_config` in the first transaction of `tenant_session` | §16 | Informational | No | Micro-optimisation |
+| The PostgreSQL proof guard does not evaluate arbitrary `if` expressions, pytest `-k`/`-m` selection or conftest collection hooks | §21 | Low (the CI JUnit counts remain the runtime proof) | No | Compare per-major JUnit counts against the registered modules in a later CI-assurance item |
 
 O2 (verification foreign-evidence ownership): the risk-acceptance lifecycle consumes no evidence references, so it was not inspected. O3 (scan supersession), O4 (SECURITY DEFINER) and O5 (billing RLS) are preserved as separate items and were not touched.
 
@@ -362,3 +365,56 @@ The full AC01–AC56 matrix, with an evidence reference for each criterion, is i
 | Business lifecycle (AC21–AC30) | PASS. Renewal and supersession are NOT APPLICABLE: no such operation exists (§10) |
 | Audit and evidence (AC31–AC40) | PASS (§11, §12); offline evidence regenerated canonically after the final source |
 | Regression and operations (AC41–AC56) | PASS locally. CI on the final head is pending until it runs. Production is **not verified** (§19) |
+
+## 21. PR #950 corrective pass
+
+**Advisory:** [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) / CVE-2026-137199, critical. `cross-spawn` allows command injection on Windows when spawning batch files.
+- **Affected:** `>= 7.0.0 < 7.1.0` and `< 6.0.7`.
+- **Published:** 2026-12-01T02:58Z, after the last green `main` frontend run at 02:06Z.
+- **`origin/main` (`1869a530a`):** has the same lockfiles and is equally affected.
+
+| | Console | Portal |
+|---|---|---|
+| Path | root dev dependency `eslint@^8.57.0` → `eslint@8.57.1` → `cross-spawn@^7.0.2` | same |
+| Before | `cross-spawn@7.0.6` (dev), full tree 1 critical, production 0 | same |
+| After | `cross-spawn@7.1.2` (dev), full tree 0, production 0 | same |
+| Lockfile diff | 3 lines (version, resolved, integrity) | 3 lines |
+
+**Not affected:** `apps/web` and the root project contain no `cross-spawn`, and nothing consumes the 6.x line.
+
+**Mechanism:** `npm update cross-spawn` (normal transitive resolution). No override, manifest, policy, exception or threshold changed.
+
+**Why 7.1.2, not 7.1.0:** it is what resolution selects inside `^7.0.2`.
+- It has the same API, `node >= 8` and dependencies.
+- It adds the upstream follow-up Windows hardening fixes (quoting, running batch files by resolved path).
+- 8.0.0 is ESM-only, requires Node ≥ 22.13 and is outside ESLint's range.
+
+**Proof (local, Node 22.22.2 / npm 10.9.7; the lockfile format is unchanged for CI's Node 20):**
+- `npm ci` is clean in both apps.
+- `npm ls --all` gives the same problem set as an isolated export of the unchanged head (pre-existing linked-package peer dependencies).
+- `npm audit signatures` verified every package.
+- `npm audit` is 0/0.
+- The canonical `frontend_dependency_audit.py` audit and SBOM pass.
+- `make ci-console` passed 2,577 of 2,579 tests (0 failures, 2 skipped).
+- `make ci-portal` passed 85/85.
+- The console typecheck and both production builds pass.
+
+**Windows:** ESLint uses `cross-spawn.sync` only for `--init` and `--env-info`, with a fixed program and a separate argument list. This was assessed from source; native Windows execution was **not** tested.
+
+**Guard reproducer:** run on the unchanged checker against mutated copies of the real `ci.yml`. Each of these passed:
+- the whole PG18 step removed;
+- `if: false` or `${{ false }}`;
+- `continue-on-error: true`;
+- a job-level `if: false`;
+- the module only in a shell comment, `--ignore=` or `--deselect`, or an `echo`.
+
+Removing both steps already failed. A YAML comment can never count, because the parser strips it.
+
+**Guard fix:**
+- `REQUIRED_PG_MAJORS = ("16", "18")`.
+- Disabled steps and jobs are not counted.
+- Membership is a positional `pytest` argument parsed with `shlex`.
+
+**Guard tests:** `test_postgres_proof_step_cannot_be_removed_disabled_or_faked` (9 cases, all 9 failing on the old checker) and `test_postgres_proof_step_positive_controls` (the real `if: ${{ !cancelled() }}` shape).
+
+**Remaining limitation:** see the §18 row.
