@@ -154,6 +154,28 @@ def test_runtime_role_is_the_production_shape(r: R) -> None:
     assert get_engine().url.username == r.role
 
 
+def test_0212_is_in_force_for_the_runtime(r: R) -> None:
+    """Stage 2: every one of the eleven tables is RLS-enabled, forced and
+    carries exactly the fail-closed pair, and 0212 is recorded."""
+    from tools.ci.check_core_rls import OFFER_A_REPAIRED_TABLES
+
+    tables = sorted(OFFER_A_REPAIRED_TABLES)
+    with r.owner.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,"
+                " (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid)"
+                " FROM pg_class c WHERE c.relname = ANY(:t) AND c.relkind = 'r'"
+            ),
+            {"t": tables},
+        ).fetchall()
+        applied = conn.execute(
+            text("SELECT count(*) FROM schema_migrations WHERE version = '0212'")
+        ).scalar()
+    assert sorted(rows) == [(t, True, True, 2) for t in tables]
+    assert applied == 1
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Control registry
 # ─────────────────────────────────────────────────────────────────────────────
@@ -206,7 +228,23 @@ def test_control_registry_lifecycle_over_http(r: R) -> None:
         },
     )
     assert ev.status_code == 201, ev.text
-    assert len(r.call("GET", f"/controls/{cid}/evidence", "A").json()["items"]) == 1
+    # a second control with its own evidence: each control lists only its own
+    other = _control(r, "A", title="Syn second control")["id"]
+    assert (
+        r.call(
+            "POST",
+            f"/controls/{other}/evidence",
+            "A",
+            json={
+                "evidence_id": f"ev-{uuid.uuid4().hex[:8]}",
+                "evidence_type": "scan_report",
+                "linked_by": "ops@example.com",
+            },
+        ).status_code
+        == 201
+    )
+    own = r.call("GET", f"/controls/{cid}/evidence", "A").json()["items"]
+    assert len(own) == 1 and own[0]["evidence_id"] == ev.json()["evidence_id"]
     rl = r.call(
         "POST",
         f"/controls/{cid}/risk-links",
@@ -241,7 +279,17 @@ def test_control_registry_lifecycle_over_http(r: R) -> None:
     ver = r.call("POST", f"/controls/{cid}/verify", "A", json={})
     assert ver.status_code == 200, ver.text
     audit = r.call("GET", f"/controls/{cid}/audit", "A")
-    assert audit.status_code == 200 and len(audit.json()["items"]) >= 3
+    assert audit.status_code == 200
+    events = [a["event_type"] for a in audit.json()["items"]]
+    # each governed change is attributed in control_audits (tenant A only)
+    for expected in (
+        "control_created",
+        "control_updated",
+        "control_evidence_linked",
+        "control_verified",
+    ):
+        assert events.count(expected) == 1, (expected, events)
+    assert {a["tenant_id"] for a in audit.json()["items"]} == {r.tenants["A"]}
     assert r.call("GET", "/controls/dashboard", "A").status_code == 200
     for sweep in ("freshness", "review-sweep"):
         assert r.call("POST", f"/controls/maintenance/{sweep}", "A").status_code == 200

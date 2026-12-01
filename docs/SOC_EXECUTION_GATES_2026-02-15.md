@@ -9275,3 +9275,26 @@ Unchanged: schema, migrations, RLS, roles, grants, authentication and permission
 3. **Under 0212:** the same flows pass and isolate tenants (Stage 2). The old application on 0212 fails closed, with 500s and empty reads, so this stage is a deployment prerequisite.
 
 **Residual (tracked):** FG-RISK-ACCEPTANCE-PG-BIND-001; the remaining RLS census.
+
+## 2026-12-01 - fix(security): Offer A table adoption and tenant RLS, migration 0212 (FG-OFFER-A-RLS-001, Stage 2)
+
+**Scope:**
+- `migrations/postgres/0212_offer_a_tenant_isolation.sql`: adopts the 11 ORM-only Offer A tables (DDL compiled from the models), then ENABLE + FORCE RLS and the fail-closed policy pair.
+- `tools/ci/check_core_rls.py`: the Offer A registry.
+- `tools/testing/security/check_invariant_coverage.py`: enforcing tests must exist, and migrations-replay modules must be CI members.
+- `services/governance_asset_registry/candidates.py`: an explicit tenant predicate.
+- `.github/workflows/ci.yml`: the PostgreSQL proof module (test lists only).
+- Invariant `INV-RLS-002`; tests and documentation.
+
+Unchanged: roles, grants, ownership, functions, authentication and data.
+
+**Security analysis:**
+1. **Fail-closed on every construction path.** Fresh, production-history and migrations-only paths end in the same catalog. Missing, empty, malformed or foreign context matches no row. WITH CHECK denies cross-tenant writes and reassignment.
+2. **Defense in depth.** The restrictive guard blocks any added permissive policy, and the application tenant predicates are independently required by a source-level control.
+3. **Atomic and bounded.** `lock_timeout` is 5 s. A failure leaves no partial state and no ledger entry, as proven for a lock wait and for a midway failure.
+4. **Deployment.** Requires Stage 1 deployed first, because the old application on 0212 fails closed with 500s and empty reads. Recovery is forward-only.
+
+**Residual (tracked):**
+- FG-RISK-ACCEPTANCE-PG-BIND-001.
+- 43 remaining census gaps.
+- Production 0210/0211/0212 verification.

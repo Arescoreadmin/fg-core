@@ -81,33 +81,32 @@ PATHS = ("A", "B")
 # Tenant tables without RLS after 0211, by construction path. A ratchet: a new
 # unprotected tenant table fails the census, and a table that gains RLS must
 # be removed here. These are OPEN gaps owned by follow-on items, NOT accepted.
-#   * 54 = production's 86 unprotected tables minus the 31 repaired here minus
+#   * 43 = production's 86 unprotected tables minus the 31 repaired here minus
 #     products (protected on both paths here; unprotected in production:
-#     production-only drift, see docs/security/FG_FA_RLS_DRIFT_001.md).
+#     production-only drift, see docs/security/FG_FA_RLS_DRIFT_001.md) minus
+#     the 11 Offer A tables 0212 adopts and protects (FG-OFFER-A-RLS-001).
 #   * 6 more on Path B only: fa_* tables the ORM created before the 0094/0095
 #     loops in every real history (protected in production and on a fresh
 #     install), unprotected only when migrations run before any ORM create_all.
 REMAINING_GAP = frozenset(
     """
-    ai_query_log billing_accounts billing_event_ledger billing_subscription_links
-    control_audits control_evidence_links control_registry control_reviews
-    ga_asset_candidates governance_asset_attestations governance_asset_audit_events
-    governance_asset_owners governance_asset_policy_bindings
-    governance_asset_relationships governance_asset_risk_scores
-    governance_asset_versions governance_graph_anomalies governance_graph_edges
-    governance_graph_nodes governance_graph_snapshots governance_portal_audits
-    portal_acknowledgements readiness_alert_escalations readiness_alert_instances
-    readiness_alert_runs readiness_alert_suppressions readiness_alert_transitions
-    readiness_assessment_results readiness_assessments readiness_audit_events
-    readiness_controls readiness_domains readiness_evidence_references
-    readiness_frameworks readiness_maturity_tiers readiness_monitoring_runs
+    ai_query_log billing_accounts billing_event_ledger
+    billing_subscription_links governance_asset_attestations
+    governance_asset_audit_events governance_asset_owners
+    governance_asset_policy_bindings governance_asset_relationships
+    governance_asset_risk_scores governance_asset_versions
+    governance_graph_anomalies governance_graph_edges governance_graph_nodes
+    governance_graph_snapshots readiness_alert_escalations
+    readiness_alert_instances readiness_alert_runs readiness_alert_suppressions
+    readiness_alert_transitions readiness_assessment_results
+    readiness_assessments readiness_audit_events readiness_controls
+    readiness_domains readiness_evidence_references readiness_frameworks
+    readiness_maturity_tiers readiness_monitoring_runs
     readiness_scoring_contracts risk_acceptance_approval_audits
-    risk_acceptance_approvals risk_acceptance_audits risk_acceptance_control_links
-    risk_acceptances risk_approval_policies risk_governance_attestations
-    risk_governance_escalations risk_governance_report_audits
-    risk_governance_reports risk_reviews subscription_contracts
-    subscription_event_ledger subscription_items tenant_identity_governance_actions
-    tenant_lifecycle_transitions tenants
+    risk_acceptance_approvals risk_acceptance_audits risk_acceptances
+    risk_approval_policies risk_governance_escalations risk_reviews
+    subscription_contracts subscription_event_ledger subscription_items
+    tenant_identity_governance_actions tenant_lifecycle_transitions tenants
     """.split()
 )
 CONSTRUCTION_ORDER_GAP = frozenset(
@@ -256,7 +255,9 @@ def test_incremental_history_reproduces_the_production_drift(
     built by pre-creating ORM tables (the fresh shortcut), 0094/0095 would
     enable RLS on the 29 ORM tables and this would fail."""
     assert built["B"].before_repair == dict.fromkeys(TABLES, ((False, False), 0))
-    assert built["B"].applied_by_runner == [REPAIR_VERSION]
+    # 0211 first; later migrations (0212+) may follow it in the same run
+    applied = built["B"].applied_by_runner
+    assert applied[0] == REPAIR_VERSION and all(v > REPAIR_VERSION for v in applied[1:])
 
 
 def test_migrations_only_runner_on_an_empty_database(su_engine: Engine) -> None:
@@ -288,7 +289,9 @@ def test_fresh_install_left_only_the_sql_only_tables_unprotected(
     before = built["A"].before_repair
     assert {t for t, (rls, _) in before.items() if rls == (False, False)} == SQL_ONLY
     assert all(before[t] == ((True, True), 1) for t in TABLES if t not in SQL_ONLY)
-    assert built["A"].applied_by_runner == [REPAIR_VERSION]
+    # 0211 first; later migrations (0212+) may follow it in the same run
+    applied = built["A"].applied_by_runner
+    assert applied[0] == REPAIR_VERSION and all(v > REPAIR_VERSION for v in applied[1:])
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1080,7 +1083,8 @@ def test_0211_under_lock_fails_bounded_atomic_and_retries_cleanly(
     assert _state(db_at_0210) == before_state  # nothing partial
     assert REPAIR_VERSION not in _applied(db_at_0210)
     start = time.monotonic()
-    assert apply_migrations(db_at_0210) == [REPAIR_VERSION]
+    retried = apply_migrations(db_at_0210)  # 0211, then any later migration
+    assert retried[0] == REPAIR_VERSION and all(v > REPAIR_VERSION for v in retried[1:])
     print(
         f"0211 applied in {time.monotonic() - start:.2f}s on {len(TABLES)} tables x 3 rows"
     )

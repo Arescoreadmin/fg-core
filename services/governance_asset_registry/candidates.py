@@ -82,7 +82,12 @@ def upsert_candidate(
     now = utc_iso8601_z_now()
 
     existing = db.execute(
-        select(GaAssetCandidate).where(GaAssetCandidate.candidate_id == candidate_id)
+        select(GaAssetCandidate).where(
+            GaAssetCandidate.candidate_id == candidate_id,
+            # explicit even though candidate_id is derived from tenant_id
+            # (FG-OFFER-A-RLS-001 application tenant-predicate control)
+            GaAssetCandidate.tenant_id == tenant_id,
+        )
     ).scalar_one_or_none()
 
     if existing is not None:

@@ -285,6 +285,49 @@ _RLS_FORCE_RE = re.compile(
 )
 
 
+# FG-OFFER-A-RLS-001: Offer A report/control tables (and the four tenant-bearing
+# siblings their services write) that only ORM create_all built and that had
+# no RLS in production. Migration 0212 adopts them (CREATE TABLE IF NOT EXISTS,
+# DDL compiled from the models) and states their protection. Same required
+# final state as FA_DRIFT_REPAIRED_TABLES (ENABLE + FORCE, the fail-closed
+# permissive + restrictive pair with WITH CHECK, the shared guard expression in
+# every clause), plus: each table must be created by a migration, so the
+# migrations-only construction path cannot miss it. Parent identifiers are
+# application references (no foreign keys), so nothing else is consulted.
+# Runtime proof: tests/test_offer_a_rls_postgres.py,
+# tests/test_offer_a_rls_runtime_postgres.py.
+OFFER_A_REPAIR_MIGRATION = "0212_offer_a_tenant_isolation.sql"
+OFFER_A_REPAIRED_TABLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    t: ("0212", "direct", ())
+    for t in (
+        "control_audits",
+        "control_evidence_links",
+        "control_registry",
+        "control_reviews",
+        "ga_asset_candidates",
+        "governance_portal_audits",
+        "portal_acknowledgements",
+        "risk_acceptance_control_links",
+        "risk_governance_attestations",
+        "risk_governance_report_audits",
+        "risk_governance_reports",
+    )
+}
+_REPAIR_REGISTRIES: tuple[
+    tuple[str, dict[str, tuple[str, str, tuple[str, ...]]]], ...
+] = (
+    ("FA_DRIFT", FA_DRIFT_REPAIRED_TABLES),
+    ("OFFER_A", OFFER_A_REPAIRED_TABLES),
+)
+
+
+def _registry_prefix(table: str) -> str | None:
+    for prefix, registry in _REPAIR_REGISTRIES:
+        if table in registry:
+            return prefix
+    return None
+
+
 def final_policies(migrations_dir: Path) -> dict[tuple[str, str], tuple[str, str]]:
     """(table, policy) -> (migration file, policy body) after all migrations."""
     final: dict[tuple[str, str], tuple[str, str]] = {}
@@ -344,24 +387,35 @@ def fail_open_policy_failures(migrations_dir: Path) -> list[str]:
             if pattern.search(body):
                 failures.append(f"{code:<26}{table}.{policy} ({fname})")
     pairs = dict(FAIL_CLOSED_POLICY_TABLES)
-    pairs.update({t: f"{t}_tenant_isolation" for t in FA_DRIFT_REPAIRED_TABLES})
+    for _, registry in _REPAIR_REGISTRIES:
+        pairs.update({t: f"{t}_tenant_isolation" for t in registry})
     forced = final_force_state(migrations_dir)
     enabled = final_enable_state(migrations_dir)
-    for table, (_, _, consulted) in sorted(FA_DRIFT_REPAIRED_TABLES.items()):
-        if table not in created:
-            continue  # not part of the history under check
-        if enabled.get(table) is not True:
-            failures.append(f"FA_DRIFT_NOT_ENABLED      {table}")
-        if forced.get(table) is not True:
-            failures.append(f"FA_DRIFT_NOT_FORCED       {table}")
-        body = final.get((table, f"{table}_tenant_fail_closed"), ("", ""))[1]
-        check = re.split(r"\bWITH\s+CHECK\b", body, flags=re.IGNORECASE)[-1]
-        for rel in consulted:
-            if not re.search(rf"\bFROM\s+{rel}\b", check, re.IGNORECASE):
-                failures.append(
-                    f"FA_DRIFT_FK_UNCHECKED     {table}: WITH CHECK does not verify"
-                    f" the {rel} row belongs to the tenant"
-                )
+    # A history that reaches the 0211 repair is the real one (or a copy of it):
+    # from there on every Offer A table must be created by a migration, so
+    # omitting 0212 (or one of its tables) cannot pass as "not in history".
+    if (migrations_dir / FA_DRIFT_REPAIR_MIGRATION).exists():
+        for table in sorted(OFFER_A_REPAIRED_TABLES):
+            if table not in created:
+                # ORM-only construction: the migrations-only path would lack it.
+                failures.append(f"OFFER_A_NOT_ADOPTED       {table}")
+                created.add(table)  # still report its RLS and policy state
+    for prefix, registry in _REPAIR_REGISTRIES:
+        for table, (_, _, consulted) in sorted(registry.items()):
+            if table not in created:
+                continue  # not part of the history under check
+            if enabled.get(table) is not True:
+                failures.append(f"{prefix + '_NOT_ENABLED':<26}{table}")
+            if forced.get(table) is not True:
+                failures.append(f"{prefix + '_NOT_FORCED':<26}{table}")
+            body = final.get((table, f"{table}_tenant_fail_closed"), ("", ""))[1]
+            check = re.split(r"\bWITH\s+CHECK\b", body, flags=re.IGNORECASE)[-1]
+            for rel in consulted:
+                if not re.search(rf"\bFROM\s+{rel}\b", check, re.IGNORECASE):
+                    failures.append(
+                        f"{prefix + '_FK_UNCHECKED':<26}{table}: WITH CHECK does not"
+                        f" verify the {rel} row belongs to the tenant"
+                    )
     for table, permissive in sorted(pairs.items()):
         if table not in created:
             continue  # not part of the history under check
@@ -379,14 +433,15 @@ def fail_open_policy_failures(migrations_dir: Path) -> list[str]:
                 failures.append(f"FAIL_CLOSED_NOT_{kind:<11}{table}.{name}")
             if not re.search(r"\bWITH\s+CHECK\b", body, re.IGNORECASE):
                 failures.append(f"FAIL_CLOSED_NO_WITH_CHECK  {table}.{name}")
-            if table in FA_DRIFT_REPAIRED_TABLES:
+            prefix = _registry_prefix(table)
+            if prefix is not None:
                 # USING and WITH CHECK each keep the non-blank guard and the
-                # tenant comparison (the shared 0210/0211 rule).
+                # tenant comparison (the shared 0210/0211/0212 rule).
                 for clause in re.split(r"\bWITH\s+CHECK\b", body, flags=re.I):
                     if not (
                         _FA_GUARD_RE.search(clause) and _FA_TENANT_RE.search(clause)
                     ):
-                        failures.append(f"FA_DRIFT_EXPRESSION       {table}.{name}")
+                        failures.append(f"{prefix + '_EXPRESSION':<26}{table}.{name}")
                         break
     return failures
 

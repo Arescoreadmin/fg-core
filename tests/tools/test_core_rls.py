@@ -628,3 +628,144 @@ def test_fa_drift_removed_tenant_comparison_is_caught(tmp_path):
         "FA_DRIFT_EXPRESSION       fa_remediation_outcome.fa_remediation_outcome_tenant_isolation",
         "FA_DRIFT_EXPRESSION       fa_remediation_outcome.fa_remediation_outcome_tenant_fail_closed",
     ]
+
+
+# ---------------------------------------------------------------------------
+# FG-OFFER-A-RLS-001 — Offer A tables adopted and protected by 0212
+# ---------------------------------------------------------------------------
+
+import re as _re  # noqa: E402
+
+_OFFER_A = check_core_rls.OFFER_A_REPAIR_MIGRATION
+
+
+def test_offer_a_registry_is_exactly_the_eleven_tables_0212_adopts():
+    sql = (check_core_rls.MIGRATIONS_DIR / _OFFER_A).read_text(encoding="utf-8")
+    created = set(_re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", sql))
+    assert created == set(check_core_rls.OFFER_A_REPAIRED_TABLES)
+    assert len(created) == 11
+    first = check_core_rls.first_created_in(check_core_rls.MIGRATIONS_DIR)
+    assert {first[t] for t in created} == {"0212"}  # no earlier migration made them
+
+
+def test_offer_a_omitted_migration_is_caught(tmp_path):
+    failures = check_core_rls.fail_open_policy_failures(
+        _history(tmp_path, without={_OFFER_A})
+    )
+    by_code: dict[str, set[str]] = {}
+    for f in failures:
+        by_code.setdefault(f.split()[0], set()).add(f.split()[1].rstrip(":"))
+    expected = set(check_core_rls.OFFER_A_REPAIRED_TABLES)
+    assert by_code["OFFER_A_NOT_ADOPTED"] == expected
+    assert by_code["OFFER_A_NOT_ENABLED"] == expected
+    assert by_code["OFFER_A_NOT_FORCED"] == expected
+    assert by_code["FAIL_CLOSED_POLICY_SET"] == expected
+
+
+def test_offer_a_table_omitted_from_the_migration_is_caught(tmp_path):
+    d = _history(tmp_path)
+    p = d / _OFFER_A
+    sql = p.read_text(encoding="utf-8")
+    start = sql.index("-- portal_acknowledgements (ORM-only")
+    end = sql.index("\n-- risk_acceptance_control_links (ORM-only", start)
+    p.write_text(sql[:start] + sql[end:])
+    failures = check_core_rls.fail_open_policy_failures(d)
+    assert {f.split()[1].rstrip(":") for f in failures} == {"portal_acknowledgements"}
+    assert _codes(failures) == {
+        "OFFER_A_NOT_ADOPTED",
+        "OFFER_A_NOT_ENABLED",
+        "OFFER_A_NOT_FORCED",
+        "FAIL_CLOSED_POLICY_SET",
+    }
+
+
+@pytest.mark.parametrize(
+    "extra, expected",
+    [
+        (
+            "ALTER TABLE control_registry DISABLE ROW LEVEL SECURITY;\n",
+            ["OFFER_A_NOT_ENABLED       control_registry"],
+        ),
+        (
+            "ALTER TABLE control_registry NO FORCE ROW LEVEL SECURITY;\n",
+            ["OFFER_A_NOT_FORCED        control_registry"],
+        ),
+    ],
+)
+def test_offer_a_later_disable_or_no_force_is_caught(tmp_path, extra, expected):
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert failures == expected
+
+
+def test_offer_a_dropped_restrictive_guard_is_caught(tmp_path):
+    extra = (
+        "DROP POLICY risk_governance_reports_tenant_fail_closed"
+        " ON risk_governance_reports;\n"
+    )
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert _codes(failures) == {"FAIL_CLOSED_POLICY_SET"}
+
+
+@pytest.mark.parametrize(
+    "using, codes",
+    [
+        # empty-context wildcard
+        (
+            "tenant_id = current_setting('app.tenant_id', true)"
+            " OR current_setting('app.tenant_id', true) = ''",
+            {"EMPTY_CONTEXT_WILDCARD", "OFFER_A_EXPRESSION"},
+        ),
+        # unconditional
+        ("true", {"OFFER_A_EXPRESSION"}),
+        # wrong tenant setting
+        (
+            "NULLIF(btrim(current_setting('app.current_tenant_id', true)), '') IS NOT NULL"
+            " AND tenant_id = current_setting('app.current_tenant_id', true)",
+            {"OFFER_A_EXPRESSION"},
+        ),
+    ],
+)
+def test_offer_a_weakened_permissive_policy_is_caught(tmp_path, using, codes):
+    extra = (
+        "DROP POLICY IF EXISTS ga_asset_candidates_tenant_isolation ON ga_asset_candidates;\n"
+        "CREATE POLICY ga_asset_candidates_tenant_isolation ON ga_asset_candidates\n"
+        "    AS PERMISSIVE FOR ALL TO PUBLIC\n"
+        f"    USING ({using})\n"
+        f"    WITH CHECK ({using});\n"
+    )
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert codes <= _codes(failures), failures
+    assert {f.split()[1].split(".")[0] for f in failures} == {"ga_asset_candidates"}
+
+
+def test_offer_a_removed_tenant_comparison_is_caught(tmp_path):
+    d = _history(tmp_path)
+    p = d / _OFFER_A
+    sql = p.read_text(encoding="utf-8")
+    start = sql.index("-- control_reviews (ORM-only")
+    end = sql.index("\n-- ga_asset_candidates (ORM-only", start)
+    block = sql[start:end].replace(
+        "\n        AND tenant_id = current_setting('app.tenant_id', true)", ""
+    )
+    p.write_text(sql[:start] + block + sql[end:])
+    failures = check_core_rls.fail_open_policy_failures(d)
+    assert failures == [
+        "OFFER_A_EXPRESSION        control_reviews.control_reviews_tenant_isolation",
+        "OFFER_A_EXPRESSION        control_reviews.control_reviews_tenant_fail_closed",
+    ]
+
+
+def test_offer_a_missing_with_check_is_caught(tmp_path):
+    extra = (
+        "DROP POLICY IF EXISTS control_audits_tenant_fail_closed ON control_audits;\n"
+        "CREATE POLICY control_audits_tenant_fail_closed ON control_audits\n"
+        "    AS RESTRICTIVE FOR ALL TO PUBLIC\n"
+        "    USING (tenant_id IS NOT NULL"
+        " AND NULLIF(btrim(current_setting('app.tenant_id', true)), '') IS NOT NULL"
+        " AND tenant_id = current_setting('app.tenant_id', true));\n"
+    )
+    failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
+    assert (
+        "FAIL_CLOSED_NO_WITH_CHECK  control_audits.control_audits_tenant_fail_closed"
+        in failures
+    )
