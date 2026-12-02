@@ -1700,6 +1700,29 @@ def test_legacy_schema_paths_cannot_change_a_governed_database(gov: Gov) -> None
             reset_engine_cache()
 
 
+def test_legacy_cli_invoked_by_path_reaches_the_governance_guard(world) -> None:
+    """CI runs ``python api/db_migrations.py`` by path (sys.path[0] == api/);
+    the guard's ``api.*`` import must resolve when migrations are pending."""
+    cl = world["cluster"]
+    db = cl.create_db(template=world["t0213"])  # 0214 pending, never governed
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("FG_DB", "DATABASE_URL", "PYTHONPATH"))
+    }
+    env.update({"FG_DB_URL": cl.su(db), "FG_ENV": "test"})
+    out = subprocess.run(
+        [sys.executable, "api/db_migrations.py", "--backend", "postgres", "--apply"],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert out.returncode == 0, out.stderr
+    assert "Applied migrations: 0214" in out.stdout
+
+
 def test_status_is_read_only_and_needs_no_write_authority(gov: Gov) -> None:
     with migration(gov.mig, "0215", SYN()):
         before = gov.state()

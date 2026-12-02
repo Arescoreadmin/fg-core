@@ -369,4 +369,9 @@ def main(argv: Iterable[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # Invoked by path (``python api/db_migrations.py``, as CI does), sys.path[0]
+    # is ``api/`` and the governance guard's ``api.*`` import would not resolve.
+    import sys
+
+    sys.path.insert(0, str(_repo_root()))
     raise SystemExit(main())

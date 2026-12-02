@@ -40,6 +40,10 @@
   - restricted runtime;
   - credential removal.
 - **Record:** `docs/security/FG_PRODUCTION_RELEASE_AUTHORITY_001B.md`.
+- **CI fix (DB Postgres Verify):**
+  - **Cause:** CI runs `python api/db_migrations.py` by path, so `sys.path[0]` is `api/`, and the governance guard's lazy `api.release_state` import raised `ModuleNotFoundError` once migrations were pending.
+  - **Fix:** the `__main__` block puts the repo root on `sys.path`. The CI command is unchanged.
+  - **Test:** `test_legacy_cli_invoked_by_path_reaches_the_governance_guard` runs the exact CI command on a fresh database and fails without the fix. Registered under INV-RELEASE-AUTHORITY-001.
 
 ## fix(security): FG-PRODUCTION-RELEASE-AUTHORITY-001A — separate runtime and schema execution authority
 

@@ -236,6 +236,8 @@
       lane: "migrations-replay"
     - test_nodeid: "tests/test_release_authority_postgres.py::test_legacy_schema_paths_cannot_change_a_governed_database"
       lane: "migrations-replay"
+    - test_nodeid: "tests/test_release_authority_postgres.py::test_legacy_cli_invoked_by_path_reaches_the_governance_guard"
+      lane: "migrations-replay"
     - test_nodeid: "tests/test_release_authority_postgres.py::test_status_is_read_only_and_needs_no_write_authority"
       lane: "migrations-replay"
     - test_nodeid: "tests/test_release_authority_postgres.py::test_restricted_runtime_requires_declared_compatibility_for_newer_schemas"
