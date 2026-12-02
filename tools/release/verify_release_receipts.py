@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
-"""Offline verification of FrostGate release receipts (FG-PRODUCTION-RELEASE-AUTHORITY-001B).
+"""Offline verification of FrostGate release receipts (FG-PRODUCTION-RELEASE-AUTHORITY-001B, 001B.1).
 
 usage: verify_release_receipts.py --receipts EXPORT.json --policy P1.json [--policy P2.json ...]
            --root-fingerprints FP[,FP...] [--approval A.json ...] [--register-head sha256:...]
+           [--revocation R.json ...] [--attestation RECEIPT_DIGEST=ATT.json ...]
+           [--expect-environment ENV]
 
 EXPORT.json is the output of ``python -m api.schema_migrator --export-receipts``.
 Needs no database access. Prints one JSON verdict; exit 0 verified, 1 refused.
+The verdict reports each claim separately (001B.1): structure, digest
+integrity, chain continuity, approval authenticity (under each approval's own
+policy version and the supplied revocation history), execution
+authentication (dedicated execution_attest attestations only; receipts are
+unsigned digest chains), external head binding, and never current authority.
 """
 
 from __future__ import annotations
@@ -31,6 +38,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root-fingerprints", required=True)
     ap.add_argument("--approval", action="append", default=[])
     ap.add_argument("--register-head")
+    ap.add_argument("--revocation", action="append", default=[])
+    ap.add_argument("--attestation", action="append", default=[])
+    ap.add_argument("--expect-environment")
     a = ap.parse_args(argv)
     try:
         export = json.loads(Path(a.receipts).read_text())
@@ -47,6 +57,14 @@ def main(argv: list[str] | None = None) -> int:
             ),
             approvals=approvals,
             register_head_digest=a.register_head,
+            revocations=[load_document(p) for p in a.revocation]
+            if a.revocation
+            else None,
+            attestations={
+                item.partition("=")[0]: load_document(item.partition("=")[2])
+                for item in a.attestation
+            },
+            expect_environment=a.expect_environment,
         )
     except ReleaseAuthorityError as exc:
         print(json.dumps({"verified": False, "code": exc.code}))

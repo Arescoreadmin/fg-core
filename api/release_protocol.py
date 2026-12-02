@@ -20,7 +20,14 @@ Pure, database-free authority for the documents that govern schema execution:
 * Migration manifest over the exact bytes of the artifact's migrations, read
   once (snapshot) so the verified bytes are the executed bytes.
 * Execution receipts: canonical, digest-chained, **unsigned** (integrity is
-  relative to an externally recorded digest; see the record).
+  relative to an externally recorded digest; see the record). Version 2
+  (001B.1) binds the security epoch and trust-policy digest it ran under; a
+  receipt is execution-authenticated only by a separate
+  ``execution_attestation`` from a dedicated ``execution_attest`` key.
+* 001B.1: revocation applies to key material (fingerprints) as well as key
+  ids; a trust update may not reintroduce revoked material; the security
+  state (policy chain + revocations) has a canonical digest; the offline
+  verifier reports each claim separately and never current authority.
 
 No private key is read here; signing exists only in tests and operator tools.
 """
@@ -56,6 +63,9 @@ REVOCATION = "revocation"
 RECOVERY_APPROVAL = "recovery_approval"
 TRUST_UPDATE = "trust_update"
 EXECUTION_RECEIPT = "execution_receipt"
+# 001B.1: a signed statement by a dedicated execution key that a receipt
+# records what the migrator committed (see EXECUTION_ATTESTATION_FIELDS).
+EXECUTION_ATTESTATION = "execution_attestation"
 SIGNED_TYPES = (
     TRUST_POLICY,
     BUILD_ATTESTATION,
@@ -64,6 +74,7 @@ SIGNED_TYPES = (
     REVOCATION,
     RECOVERY_APPROVAL,
     TRUST_UPDATE,
+    EXECUTION_ATTESTATION,
 )
 
 # Which key purpose may sign which message type. Roots sign trust policies,
@@ -73,9 +84,13 @@ PURPOSE_FOR_TYPE: Mapping[str, str] = {
     RELEASE_APPROVAL: "release_approve",
     REVOCATION: "revoke",
     RECOVERY_APPROVAL: "recovery_approve",
+    EXECUTION_ATTESTATION: "execution_attest",
 }
 ROOT_SIGNED_TYPES = (TRUST_POLICY, TRUST_UPDATE, BOOTSTRAP_APPROVAL)
 PURPOSES = frozenset(PURPOSE_FOR_TYPE.values())
+# An execution key must hold no other purpose: an approval key can never
+# become an execution key (or the reverse) by accident of policy authoring.
+DEDICATED_PURPOSES = frozenset({"execution_attest"})
 
 HARD_MAX_VALIDITY_SECONDS = 7 * 24 * 3600
 HARD_MAX_SKEW_SECONDS = 300
@@ -349,11 +364,12 @@ def _validate_payload(kind: str, p: Any) -> dict[str, Any]:
             )
             ids.append(_str(s["key_id"], "signers[].key_id", _KEY_ID))
             _b64(s["public_key"], "signers[].public_key", 32)
-            for purpose in _str_list(
-                s["purposes"], "signers[].purposes", _KEY_ID, 1, 8
-            ):
+            purposes = _str_list(s["purposes"], "signers[].purposes", _KEY_ID, 1, 8)
+            for purpose in purposes:
                 if purpose not in PURPOSES:
                     raise _fail("authorization_invalid", "unknown purpose")
+            if len(purposes) > 1 and DEDICATED_PURPOSES & set(purposes):
+                raise _fail("authorization_invalid", "dedicated purpose shared")
             _str_list(s["environments"], "signers[].environments", _IDENT, 1, 16)
             _str_list(s["services"], "signers[].services", _IDENT, 1, 16)
             nbf = _ts(s["not_before"], "signers[].not_before")
@@ -498,7 +514,50 @@ def _validate_payload(kind: str, p: Any) -> dict[str, Any]:
         _int(o["register_sequence"], "observed.register_sequence", 0, 2**62)
         _target(p["target"], revision=False)
         return p
+    if kind == EXECUTION_ATTESTATION:
+        p = _obj(p, "payload", EXECUTION_ATTESTATION_FIELDS)
+        _int(p["attestation_version"], "attestation_version", 1, 1)
+        _str(p["receipt_digest"], "receipt_digest", _DIGEST)
+        _int(p["receipt_sequence"], "receipt_sequence", 1, 2**62)
+        _str(p["database_id"], "database_id", _DIGEST)
+        _str(p["release_id"], "release_id", _UUID)
+        _str(p["attempt_id"], "attempt_id", _UUID)
+        _opt(p["artifact_digest"], _str, "artifact_digest", _DIGEST)
+        ex = _obj(p["executor"], "executor", ("identity", "run_id"))
+        _str(ex["identity"], "executor.identity", _IDENT)
+        _str(ex["run_id"], "executor.run_id", _IDENT)
+        sec = _obj(p["security"], "security", ("epoch", "trust_policy_digest"))
+        _int(sec["epoch"], "security.epoch", 1, 2**62)
+        _str(sec["trust_policy_digest"], "security.trust_policy_digest", _DIGEST)
+        r = _obj(
+            p["result"],
+            "result",
+            ("ledger_fingerprint", "schema_fingerprint", "ledger_head"),
+        )
+        _str(r["ledger_fingerprint"], "result.ledger_fingerprint", _DIGEST)
+        _str(r["schema_fingerprint"], "result.schema_fingerprint", _DIGEST)
+        _opt(r["ledger_head"], _str, "result.ledger_head", _VERSION)
+        if p["outcome"] not in ("succeeded", "failed"):
+            raise _fail("authorization_invalid", "outcome")
+        _ts(p["issued_at"], "issued_at")
+        return p
     raise _fail("authorization_invalid", "unsupported type")
+
+
+EXECUTION_ATTESTATION_FIELDS = (
+    "attestation_version",
+    "receipt_digest",
+    "receipt_sequence",
+    "database_id",
+    "release_id",
+    "attempt_id",
+    "artifact_digest",
+    "executor",
+    "security",
+    "result",
+    "outcome",
+    "issued_at",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -673,6 +732,60 @@ def apply_trust_update(current: TrustPolicy, doc: Mapping[str, Any]) -> TrustPol
     return successor
 
 
+def chain_policies(docs: Sequence[Mapping[str, Any]]) -> list[TrustPolicy]:
+    """Every policy of a chain (historical authenticity only: the caller has
+    verified the chain); used to resolve revoked key ids to key material."""
+    out = [_policy_from(parse_envelope(docs[0], TRUST_POLICY), docs[0])]
+    out += [_policy_from(parse_envelope(d, TRUST_UPDATE), d) for d in docs[1:]]
+    return out
+
+
+def revoked_key_material(
+    policies: Iterable[TrustPolicy], revoked_ids: Iterable[str]
+) -> frozenset[str]:
+    """Public-key fingerprints of every key ever listed under a revoked id,
+    as a root or a signer, in any policy of the chain."""
+    ids = set(revoked_ids)
+    fps: set[str] = set()
+    for p in policies:
+        for kid, s in p.signers.items():
+            if kid in ids:
+                fps.add(key_fingerprint(s.public_key))
+        for kid, pub in p.roots.items():
+            if kid in ids:
+                fps.add(key_fingerprint(pub))
+    return frozenset(fps)
+
+
+def refuse_revoked_reintroduction(
+    successor: TrustPolicy,
+    revoked_ids: frozenset[str],
+    revoked_fingerprints: frozenset[str],
+) -> None:
+    """A trust update may not list revoked key material or a revoked key id,
+    under any id or as a root. There is no reinstatement path."""
+    for kid, s in successor.signers.items():
+        if kid in revoked_ids or key_fingerprint(s.public_key) in revoked_fingerprints:
+            raise _fail("revoked_key_reintroduced", kid)
+    for kid, pub in successor.roots.items():
+        if kid in revoked_ids or key_fingerprint(pub) in revoked_fingerprints:
+            raise _fail("revoked_key_reintroduced", kid)
+
+
+def security_state_digest(
+    policy_digests: Sequence[str], revocation_digests: Iterable[str]
+) -> str:
+    """Identity of the security state: the ordered trust-policy chain and the
+    set of revocations. Equal digests mean equal security state."""
+    body = (
+        "FG-SECURITY-STATE/v1\n"
+        + ",".join(policy_digests)
+        + "\n"
+        + ",".join(sorted(revocation_digests))
+    )
+    return "sha256:" + hashlib.sha256(body.encode()).hexdigest()
+
+
 def _policy_from(env: Envelope, doc: Mapping[str, Any]) -> TrustPolicy:
     p = env.payload
     roots = {r["key_id"]: base64.b64decode(r["public_key"]) for r in p["roots"]}
@@ -710,10 +823,13 @@ def verify_signed(
     environment: str,
     service: str,
     revoked_keys: frozenset[str] = frozenset(),
+    revoked_fingerprints: frozenset[str] = frozenset(),
 ) -> tuple[str, ...]:
     """Verify an operational message against the trusted policy. Returns the
     verified signer key ids (at least the purpose threshold). Untrusted,
-    wrong-purpose, out-of-scope, inactive, retired or revoked keys never count."""
+    wrong-purpose, out-of-scope, inactive, retired or revoked keys never count.
+    Revocation applies to the key id AND to the public key material, so a
+    revoked key listed again under another id is still revoked."""
     if env.kind in ROOT_SIGNED_TYPES:
         raise _fail("authorization_type_mismatch")
     purpose = PURPOSE_FOR_TYPE[env.kind]
@@ -724,7 +840,10 @@ def verify_signed(
         s = policy.signers.get(key_id)
         if s is None:
             reasons.append("signer_untrusted")
-        elif key_id in revoked_keys:
+        elif (
+            key_id in revoked_keys
+            or key_fingerprint(s.public_key) in revoked_fingerprints
+        ):
             reasons.append("signer_revoked")
         elif purpose not in s.purposes:
             reasons.append("signer_purpose_mismatch")
@@ -898,6 +1017,10 @@ RECEIPT_FIELDS = (
     "recovery_of",
     "authentication",
 )
+# 001B.1 (receipt_version 2): binds the security state the execution ran
+# under: {"epoch": external security epoch, "trust_policy_digest": active}.
+RECEIPT_FIELDS_V2 = RECEIPT_FIELDS + ("security",)
+RECEIPT_AUTHENTICATION = "unsigned-digest-chain"
 
 
 def receipt_digest(receipt: Mapping[str, Any]) -> str:
@@ -913,9 +1036,42 @@ def utc(ts: datetime) -> str:
     return ts.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def execution_attestation_payload(
+    receipt: Mapping[str, Any],
+    digest_: str,
+    *,
+    executor: Mapping[str, str],
+    issued_at: datetime,
+) -> dict[str, Any]:
+    """The exact claims an execution attestation signs for a v2 receipt."""
+    return {
+        "attestation_version": 1,
+        "receipt_digest": digest_,
+        "receipt_sequence": receipt["sequence"],
+        "database_id": receipt["target"]["database_id"],
+        "release_id": receipt["release_id"],
+        "attempt_id": receipt["attempt_id"],
+        "artifact_digest": receipt["artifact_digest"],
+        "executor": dict(executor),
+        "security": dict(receipt["security"]),
+        "result": dict(receipt["result"]),
+        "outcome": receipt["outcome"],
+        "issued_at": utc(issued_at),
+    }
+
+
 # ---------------------------------------------------------------------------
 # Offline receipt-chain verification (no database access)
 # ---------------------------------------------------------------------------
+
+
+def _policy_index(
+    docs: Sequence[Mapping[str, Any]], pinned_root_fingerprints: frozenset[str]
+) -> tuple[TrustPolicy, list[TrustPolicy]]:
+    latest = verify_policy_chain(
+        list(docs), pinned_root_fingerprints=pinned_root_fingerprints
+    )
+    return latest, chain_policies(docs)
 
 
 def verify_receipt_chain(
@@ -925,64 +1081,130 @@ def verify_receipt_chain(
     pinned_root_fingerprints: frozenset[str],
     approvals: Mapping[str, Mapping[str, Any]] | None = None,
     register_head_digest: str | None = None,
+    revocations: Sequence[Mapping[str, Any]] | None = None,
+    attestations: Mapping[str, Mapping[str, Any]] | None = None,
+    expect_environment: str | None = None,
 ) -> dict[str, Any]:
-    """Independently verify exported receipts.
+    """Independently verify exported receipts, reporting each claim separately.
 
-    Establishes: structure; contiguous sequence; digest chain (each recorded
-    digest recomputed, each link to its predecessor); for every receipt whose
-    approval is supplied, a valid signature by a key the pinned trust chain
-    authorizes for that purpose (bootstrap approvals: by its roots), and that
-    the receipt's authorization digest, commit, artifact, manifest, target
-    database, predecessor fingerprints and applied set are the approved ones;
-    continuity (each receipt's predecessor is the previous receipt's result,
-    so a schema change outside the governed path breaks the chain); and,
-    when given, that the head equals the externally recorded register digest.
-
-    Receipts are unsigned: this proves integrity relative to the externally
-    recorded head digest and authorization relative to the signed approvals,
-    not that the migrator executed as claimed."""
+    * structure / digest integrity / chain continuity: every receipt, always.
+    * approval authenticity: for each receipt whose approval is supplied, a
+      valid signature under the policy version the approval itself cites (the
+      historical policy, not the latest), by a key authorized for that purpose
+      and not revoked at issuance; and the receipt's scope equals the approval.
+    * execution authentication: receipts are unsigned digest chains. A v2
+      receipt is execution-authenticated only by a supplied
+      ``execution_attestation`` from a dedicated ``execution_attest`` key of
+      the policy the receipt names, binding every execution claim.
+    * external head: only when the externally recorded head digest is given.
+    * current authority: never established here. Historical authenticity is
+      not permission to act now; a signer revoked after issuance is reported,
+      not retro-invalidated.
+    """
     approvals = approvals or {}
+    attestations = attestations or {}
+    latest, chain = _policy_index(policy_chain, pinned_root_fingerprints)
+    by_version = {p.version: p for p in chain}
+    by_digest = {p.digest: p for p in chain}
+    first = chain[0]
+
+    # signed revocations (historical): key id / release id -> effective time
+    revoked_signers: dict[str, datetime] = {}
+    revoked_releases: dict[str, datetime] = {}
+    for doc in revocations or ():
+        env = parse_envelope(doc, REVOCATION)
+        _verify_historical(env, chain, env.payload["target"])
+        when = _ts(env.payload["effective_at"], "effective_at")
+        target = (
+            revoked_signers if env.payload["kind"] == "signer" else revoked_releases
+        )
+        subject = env.payload["subject"]
+        target[subject] = min(when, target.get(subject, when))
+    revoked_material = {
+        fp: when
+        for kid, when in revoked_signers.items()
+        for fp in revoked_key_material(chain, {kid})
+    }
+
     checks: list[str] = []
-    policy = verify_policy_chain(
-        list(policy_chain), pinned_root_fingerprints=pinned_root_fingerprints
-    )
-    first_env = parse_envelope(policy_chain[0], TRUST_POLICY)
-    first = _policy_from(first_env, policy_chain[0])
+    authorized = 0
+    attested = 0
+    revoked_since: list[str] = []
     prev_digest: str | None = None
     prev_result: Mapping[str, Any] | None = None
+    prev_epoch = 0
     for i, item in enumerate(receipts, start=1):
         r = item["receipt"] if "receipt" in item else item
         recorded = item.get("receipt_digest") if "receipt" in item else None
-        if set(r.keys()) != set(RECEIPT_FIELDS):
+        version = r.get("receipt_version")
+        expected = {1: RECEIPT_FIELDS, 2: RECEIPT_FIELDS_V2}.get(
+            version if isinstance(version, int) else -1
+        )
+        if expected is None or set(r.keys()) != set(expected):
             raise _fail("receipt_invalid", f"fields at {i}")
         if r["sequence"] != i or r["previous_receipt_digest"] != prev_digest:
             raise _fail("receipt_chain_broken", f"sequence {i}")
         d = receipt_digest(r)
         if recorded is not None and recorded != d:
             raise _fail("receipt_digest_mismatch", f"sequence {i}")
-        if r["authentication"] != "unsigned-digest-chain":
+        if r["authentication"] != RECEIPT_AUTHENTICATION:
+            # a receipt is never self-authenticating: only a separate signed
+            # execution attestation can authenticate it
             raise _fail("receipt_invalid", "authentication")
+        if expect_environment is not None and (
+            r["target"]["environment"] != expect_environment
+        ):
+            raise _fail("receipt_environment_mismatch", f"sequence {i}")
         if prev_result is not None and dict(r["predecessor"]) != {
             "ledger_fingerprint": prev_result["ledger_fingerprint"],
             "schema_fingerprint": prev_result["schema_fingerprint"],
         }:
             raise _fail("receipt_continuity_broken", f"sequence {i}")
-        doc = approvals.get(r["release_id"])
-        if doc is not None:
-            kind = str(doc.get("type") or "")
-            env = parse_envelope(doc, kind)
+        receipt_policy: TrustPolicy | None = None
+        if version == 2:
+            sec = r["security"]
+            receipt_policy = by_digest.get(sec.get("trust_policy_digest"))
+            if receipt_policy is None:
+                raise _fail("receipt_trust_policy_unknown", f"sequence {i}")
+            if not isinstance(sec.get("epoch"), int) or sec["epoch"] < prev_epoch:
+                raise _fail("receipt_security_epoch_regressed", f"sequence {i}")
+            prev_epoch = sec["epoch"]
+        approval = approvals.get(r["release_id"])
+        if approval is not None:
+            kind = str(approval.get("type") or "")
+            env = parse_envelope(approval, kind)
             if env.digest != r["authorization_digest"]:
                 raise _fail("receipt_authorization_mismatch", f"sequence {i}")
             if kind == BOOTSTRAP_APPROVAL:
                 verify_root_signed(env, first.roots, first.root_threshold)
             else:
+                issued = _ts(env.payload["issued_at"], "issued_at")
+                policy = latest
+                if kind == RELEASE_APPROVAL:
+                    policy = by_version.get(env.payload["trust_policy_version"])  # type: ignore[assignment]
+                    if policy is None:
+                        raise _fail("receipt_trust_policy_unknown", f"sequence {i}")
+                    if receipt_policy is not None and receipt_policy is not policy:
+                        raise _fail("receipt_scope_mismatch", f"policy at {i}")
                 verify_signed(
                     env,
                     policy,
-                    now=_ts(env.payload["issued_at"], "issued_at"),
+                    now=issued,
                     environment=r["target"]["environment"],
                     service=r["target"]["service"],
+                    revoked_keys=frozenset(
+                        k for k, w in revoked_signers.items() if w <= issued
+                    ),
+                    revoked_fingerprints=frozenset(
+                        f for f, w in revoked_material.items() if w <= issued
+                    ),
                 )
+                for k, s in policy.signers.items():
+                    if any(k == sk for sk, _ in env.signatures) and (
+                        k in revoked_signers
+                        or key_fingerprint(s.public_key) in revoked_material
+                    ):
+                        revoked_since.append(f"{i}:{k}")
             p = env.payload
             if kind in (RELEASE_APPROVAL, BOOTSTRAP_APPROVAL):
                 same = (
@@ -1003,7 +1225,35 @@ def verify_receipt_chain(
                     or r["result"]["ledger_head"] != p["target"]["schema_revision"]
                 ):
                     raise _fail("receipt_scope_mismatch", f"applied at {i}")
+            authorized += 1
             checks.append(f"{i}:authorized")
+        if r["release_id"] in revoked_releases and r["outcome"] == "succeeded":
+            if r["kind"] == "release":
+                raise _fail("receipt_release_revoked", f"sequence {i}")
+        att = attestations.get(d)
+        if att is not None:
+            if version != 2 or receipt_policy is None:
+                raise _fail("execution_attestation_unsupported", f"sequence {i}")
+            aenv = parse_envelope(att, EXECUTION_ATTESTATION)
+            verify_signed(
+                aenv,
+                receipt_policy,
+                now=_ts(aenv.payload["issued_at"], "issued_at"),
+                environment=r["target"]["environment"],
+                service=r["target"]["service"],
+                revoked_keys=frozenset(revoked_signers),
+                revoked_fingerprints=frozenset(revoked_material),
+            )
+            expected_claims = execution_attestation_payload(
+                r,
+                d,
+                executor=aenv.payload["executor"],
+                issued_at=_ts(aenv.payload["issued_at"], "issued_at"),
+            )
+            if aenv.payload != expected_claims:
+                raise _fail("execution_attestation_mismatch", f"sequence {i}")
+            attested += 1
+            checks.append(f"{i}:execution_attested")
         if (
             r["outcome"] == "failed"
             and r["result"]["schema_fingerprint"]
@@ -1016,13 +1266,52 @@ def verify_receipt_chain(
         checks.append(f"{i}:chained")
     if register_head_digest is not None and register_head_digest != prev_digest:
         raise _fail("receipt_head_mismatch")
+    n = len(receipts)
     return {
         "verified": True,
-        "receipts": len(receipts),
+        "receipts": n,
         "head_digest": prev_digest,
-        "trust_policy_version": policy.version,
+        "trust_policy_version": latest.version,
         "authenticated_by": "external head digest"
         if register_head_digest
         else "none (integrity only)",
+        "claims": {
+            "structure": "verified",
+            "digest_integrity": "verified",
+            "chain_continuity": "verified",
+            "approval_authenticity": f"{authorized}/{n} receipts (approvals supplied)",
+            "execution_authentication": f"{attested}/{n} receipts attested"
+            if attested
+            else "none (receipts are unsigned digest chains)",
+            "external_head": "bound" if register_head_digest else "not_supplied",
+            "revocation_history": "supplied"
+            if revocations is not None
+            else "not_supplied",
+            "signers_revoked_since_issuance": revoked_since,
+            "environment": expect_environment or "not_asserted",
+            "current_authority": "not_established (historical evidence only)",
+        },
         "checks": checks,
     }
+
+
+def _verify_historical(
+    env: Envelope, chain: Sequence[TrustPolicy], target: Mapping[str, Any]
+) -> None:
+    """A document is historically authentic when SOME policy of the verified
+    chain authorized its signer for its purpose at issuance."""
+    issued = _ts(env.payload["issued_at"], "issued_at")
+    last: ReleaseAuthorityError | None = None
+    for policy in reversed(chain):
+        try:
+            verify_signed(
+                env,
+                policy,
+                now=issued,
+                environment=target["environment"],
+                service=target["service"],
+            )
+            return
+        except ReleaseAuthorityError as exc:
+            last = exc
+    raise last or _fail("signer_untrusted")

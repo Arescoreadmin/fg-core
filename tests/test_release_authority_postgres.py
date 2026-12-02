@@ -691,9 +691,11 @@ def test_trust_root_substitution_is_refused(gov: Gov) -> None:
             doc=json.dumps(evil),
         )
         code, ev = gov.apply(appr, att)
-        assert (code, ev["code"]) == (6, "authorization_type_mismatch") or ev[
-            "code"
-        ] in ("signer_untrusted", "trust_root_mismatch"), ev
+        # 001B.1: the out-of-band row is first caught by trust continuity
+        # (the register never recorded it); chain verification refusing the
+        # same forged policy when the register holds it too is proven in
+        # tests/test_release_trust_continuity_postgres.py
+        assert (code, ev["code"]) == (7, "security_authority_conflict"), ev
         assert gov.state()["catalog"] == before["catalog"]
 
 
@@ -807,7 +809,12 @@ def test_cloned_database_is_a_different_target(world, gov: Gov) -> None:
         g2 = Gov(world, clone, gov.trust, gov.register, gov.tmp, gov.policy)
         before = g2.state()
         code, ev = g2.apply(appr, att)
-        assert ev["code"] in ("target_mismatch", "register_behind"), ev
+        # 001B.1: the clone has no external security state of its own
+        assert ev["code"] in (
+            "target_mismatch",
+            "register_behind",
+            "security_authority_missing",
+        ), ev
         assert g2.state()["catalog"] == before["catalog"]
 
 
@@ -1059,18 +1066,34 @@ def test_revocation_cannot_interleave_with_execution(gov: Gov) -> None:
             gov.env(FG_MIGRATOR_LOCK_TIMEOUT_SECONDS="1"),
             gov.auth(),
         )
-        assert (code, ev["code"]) == (3, "lock_timeout")
-        assert _result(p)["code"] == 0
-        # recorded after commit; a committed release cannot be undone by revocation
+        # 001B.1: register first — the revocation is effective at once; only
+        # its database replica waits for the execution's lock
+        assert (code, ev["code"]) == (7, "revocation_recorded_externally"), ev
+        # the in-flight execution re-reads the security epoch before commit
+        # and rolls back: it can never commit after the revocation
+        r = _result(p)
+        assert (r["code"], r["ev"]["code"]) == (6, "security_state_changed"), r
+        assert gov.cl.sql(
+            gov.db, "SELECT to_regclass('public.zz_synthetic_0215') IS NULL"
+        ) == [(True,)]
+        # the database replica catches up only through --reconcile
         code, ev = run(
             ["--revoke", "--authorization", gov.file("r.json", rev)],
             gov.env(),
             gov.auth(),
         )
-        assert code == 0, ev
+        assert (code, ev["code"]) == (7, "revocation_rollback_detected"), ev
+        code, ev = run(["--reconcile"], gov.env(), gov.auth())
+        assert code == 0 and ev["security_reconciled"]["revocations"] == 1, ev
+        code, ev = run(
+            ["--revoke", "--authorization", gov.file("r.json", rev)],
+            gov.env(),
+            gov.auth(),
+        )
+        assert (code, ev["code"]) == (6, "revocation_replayed"), ev
     assert gov.cl.sql(
         gov.db, "SELECT state FROM fg_release_authority.releases WHERE kind = 'release'"
-    ) == [("succeeded",)]
+    ) == [("failed",)]
 
 
 def test_release_records_are_immutable_and_transitions_are_single(gov: Gov) -> None:

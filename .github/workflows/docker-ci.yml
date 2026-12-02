@@ -537,6 +537,25 @@ jobs:
 
           echo "pgvector preflight: OK"
 
+      - name: Declare the CI database disposable
+        # FG-PRODUCTION-RELEASE-AUTHORITY-001B.1: this stack runs the
+        # production profile (FG_ENV=prod) against a database created by this
+        # job. Before bootstrap, ungoverned schema construction is refused on
+        # every production-capable target unless the database's creator
+        # declares it disposable ON THE DATABASE (api/release_state.py).
+        # Only this CI job does so; production databases never carry it.
+        shell: bash
+        run: |
+          set -euo pipefail
+          # the application database the migrate/core services connect to
+          docker exec -i fg-core-postgres-1 sh -ec \
+            'psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:?}" -d "${POSTGRES_APP_DB:?}"' <<'SQL'
+          DO $d$ BEGIN
+            EXECUTE format('COMMENT ON DATABASE %I IS %L', current_database(),
+                           'frostgate:disposable-database/v1');
+          END $d$;
+          SQL
+
       - name: Start full stack
         shell: bash
         env:

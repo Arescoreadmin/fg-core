@@ -173,6 +173,9 @@ class Cluster:
             "FG_DB_MIGRATION_URL": self.su(db),
             "FG_DB_RUNTIME_ROLE": self.role,
             "FG_MIGRATOR_LOCK_TIMEOUT_SECONDS": "20",
+            # 001B.1: an unset FG_ENV is production-capable; these disposable
+            # databases are constructed by a declared test process
+            "FG_ENV": "test",
         }
         e.update(env)
         return run(list(args) or ["--apply"], {k: v for k, v in e.items() if v != ""})

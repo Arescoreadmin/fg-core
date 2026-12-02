@@ -2026,9 +2026,26 @@ def construct_schema(
     Base.metadata.create_all(bind=mig_engine, checkfirst=True)
 
     applied = apply_migrations(mig_engine, snapshot=snapshot, governed=governed)
-    if runtime_role:
+    # FG-PRODUCTION-RELEASE-AUTHORITY-001B.1: on a governed or
+    # production-capable target without an admitted governed execution the
+    # guards above have already refused any pending change; the runtime
+    # grants are privileged too, so such a boot issues no DDL at all.
+    if runtime_role and _ungoverned_change_permitted(mig_engine, governed):
         _grant_runtime_role_access_to(mig_engine, runtime_role)
     return applied
+
+
+def _ungoverned_change_permitted(bind: Any, governed: object) -> bool:
+    from sqlalchemy.engine import Connection as _Connection
+
+    from api.release_state import is_governed, ungoverned_change_refusal
+
+    if is_governed(governed):
+        return True
+    if isinstance(bind, _Connection):
+        return ungoverned_change_refusal(bind, os.environ) is None
+    with bind.connect() as conn:
+        return ungoverned_change_refusal(conn, os.environ) is None
 
 
 def _require_governance_for_orm(bind: Any, base: Any, governed: object) -> None:
@@ -2053,7 +2070,7 @@ def _require_governance_for_orm(bind: Any, base: Any, governed: object) -> None:
             if (t.schema or "public") == "public" and t.name not in existing
         ]
         if missing:
-            require_governance_for_change(conn, governed)
+            require_governance_for_change(conn, governed, os.environ)
 
 
 def _init_db_restricted(*, sqlite_path: Optional[str] = None) -> None:

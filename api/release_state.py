@@ -20,8 +20,17 @@ Read-only measurements and the durable state helpers used by
 * ``authority_state``: ``absent`` (no schema), ``empty`` (0214 applied, not
   bootstrapped) or ``governed`` (a trust policy is recorded). Governance is
   anchored in the database, not in configuration.
-* ``ReplayRegister``: the external, restore-independent single-use authority
-  (contract only; no production implementation exists in Stage B).
+* ``ReplayRegister``: the external, restore-independent single-use and
+  trust-continuity authority (contract only; no production implementation
+  exists yet — Stage C). 001B.1: the register is the security-effective
+  authority for the trust-policy chain and revocations; the database holds a
+  replica that must equal it (``security_continuity``).
+* ``ungoverned_change_refusal`` (001B.1): who may change a never-bootstrapped
+  database without authorization — a declared non-production process or a
+  database its creator declared disposable; every other target is
+  production-capable and governed even before bootstrap.
+* ``authority_conformance`` (001B.1): structural identity of an existing
+  empty authority schema with the verified 0214 before it is adopted.
 * ``GovernedExecution``: the in-process capability that lets
   ``apply_migrations`` / ``construct_schema`` change a governed database.
 """
@@ -275,21 +284,61 @@ class RegisterHead:
     pending_release_id: str | None
     epoch: int
     pending_authorization_digest: str | None = None
+    security_epoch: int = 0
+
+
+@dataclass(frozen=True)
+class SecurityState:
+    """The external, restore-independent security high-water mark of one
+    database (001B.1): the signed trust-policy chain (bootstrap policy first)
+    and every signed revocation, as the register recorded them. The register
+    is the security-effective authority; the database holds a replica that
+    must equal it before anything is admitted."""
+
+    epoch: int
+    policies: tuple[dict[str, Any], ...]
+    revocations: tuple[dict[str, Any], ...]
+
+    @property
+    def policy_digests(self) -> list[str]:
+        from api.release_protocol import TRUST_POLICY, digest
+
+        return [digest(TRUST_POLICY, d["payload"]) for d in self.policies]
+
+    @property
+    def revocation_digests(self) -> frozenset[str]:
+        from api.release_protocol import REVOCATION, digest
+
+        return frozenset(digest(REVOCATION, d["payload"]) for d in self.revocations)
+
+    @property
+    def digest(self) -> str:
+        from api.release_protocol import security_state_digest
+
+        return security_state_digest(self.policy_digests, self.revocation_digests)
 
 
 class ReplayRegister(Protocol):
-    """Restore-independent single-use authority, outside the governed
-    database. Required semantics (all atomic, compare-and-set):
+    """Restore-independent single-use and trust-continuity authority, outside
+    the governed database. Required semantics (all atomic, compare-and-set):
 
     * ``reserve``: refuses a release id ever reserved anywhere
       (``release_replayed``), a revoked id (``release_revoked``), a database
-      with a pending reservation (``recovery_required``) or whose recorded
-      sequence differs from ``expected_sequence`` (``restore_detected``).
+      with a pending reservation (``recovery_required``), whose recorded
+      sequence differs from ``expected_sequence`` (``restore_detected``) or
+      whose security epoch differs from ``expected_security_epoch``
+      (``security_state_changed``).
     * ``finalize``: only for the pending release, at exactly sequence + 1.
     * ``revoke``: future reservations of the id are refused.
     * ``recover``: resolves a pending reservation (``mark_failed``) or adopts
       a restored database head (``accept_restored_state``, new epoch); never
-      makes a consumed id reusable.
+      makes a consumed id reusable and NEVER changes the security state.
+    * ``security_state``: the recorded chain, revocations and security epoch.
+    * ``advance_security``: appends one signed trust policy or revocation
+      when the security epoch equals ``expected_epoch`` (else
+      ``security_state_conflict``); recording a document already recorded is
+      idempotent (a retry after a lost response). Monotonic: nothing is ever
+      removed, and no operation resets a database's security state.
     """
 
     def head(self, database_id: str) -> RegisterHead: ...
@@ -301,7 +350,19 @@ class ReplayRegister(Protocol):
         release_id: str,
         authorization_digest: str,
         expected_sequence: int,
+        expected_security_epoch: int,
     ) -> None: ...
+
+    def security_state(self, database_id: str) -> SecurityState: ...
+
+    def advance_security(
+        self,
+        *,
+        database_id: str,
+        expected_epoch: int,
+        kind: str,
+        document: dict[str, Any],
+    ) -> int: ...
 
     def finalize(
         self,
@@ -335,6 +396,217 @@ class UnavailableReplayRegister:
         raise ReleaseAuthorityError("replay_authority_unavailable")
 
     head = reserve = finalize = revoke = recover = _no  # type: ignore[assignment]
+    security_state = advance_security = _no  # type: ignore[assignment]
+
+
+# ---------------------------------------------------------------------------
+# Trust continuity (001B.1): the database security state versus the register
+# ---------------------------------------------------------------------------
+
+
+def database_security_state(conn: Any) -> tuple[list[str], frozenset[str]]:
+    """(trust policy digests in version order, revocation document digests)."""
+    policies = [
+        r[0]
+        for r in conn.execute(
+            text(
+                "SELECT policy_digest FROM fg_release_authority.trust_policies"
+                " ORDER BY policy_version"
+            )
+        )
+    ]
+    revocations = frozenset(
+        r[0]
+        for r in conn.execute(
+            text("SELECT document_digest FROM fg_release_authority.revocations")
+        )
+    )
+    return policies, revocations
+
+
+def security_continuity(
+    conn: Any,
+    register: Any,
+    database_id: str,
+    *,
+    allow_register_ahead_by: str | None = None,
+) -> SecurityState:
+    """Refuse unless the database security state equals the register's.
+
+    * register has documents the database lacks (a database restore, or a
+      register-first transition whose database step did not complete):
+      ``revocation_rollback_detected`` / ``trust_policy_rollback_detected`` —
+      repaired only by ``--reconcile``, which re-records the register's signed
+      documents; recovery cannot accept the older state.
+    * the database has documents the register lacks, or no register security
+      state exists for a governed database: ``security_authority_conflict`` /
+      ``security_authority_missing`` — the external authority was reset,
+      rolled back or bypassed; no automatic repair exists.
+
+    ``allow_register_ahead_by`` admits exactly one register-recorded trust
+    policy the database does not hold yet (the trust update being applied).
+    """
+    try:
+        sec = register.security_state(database_id)
+    except ReleaseAuthorityError:
+        raise
+    except Exception:
+        raise ReleaseAuthorityError("replay_authority_unavailable") from None
+    db_policies, db_revocations = database_security_state(conn)
+    reg_policies = sec.policy_digests
+    reg_revocations = sec.revocation_digests
+    if not reg_policies:
+        raise ReleaseAuthorityError("security_authority_missing")
+    if db_revocations - reg_revocations or (
+        reg_policies[: len(db_policies)] != db_policies
+    ):
+        raise ReleaseAuthorityError("security_authority_conflict")
+    if reg_revocations - db_revocations:
+        raise ReleaseAuthorityError("revocation_rollback_detected")
+    ahead = reg_policies[len(db_policies) :]
+    if ahead and ahead != [allow_register_ahead_by]:
+        raise ReleaseAuthorityError("trust_policy_rollback_detected")
+    return sec
+
+
+def register_revoked(sec: SecurityState) -> tuple[frozenset[str], frozenset[str]]:
+    """(revoked signer key ids, revoked release ids) the register holds."""
+    signers: set[str] = set()
+    releases: set[str] = set()
+    for d in sec.revocations:
+        (signers if d["payload"]["kind"] == "signer" else releases).add(
+            d["payload"]["subject"]
+        )
+    return frozenset(signers), frozenset(releases)
+
+
+# ---------------------------------------------------------------------------
+# Ungoverned (pre-bootstrap) schema change: who may construct a database
+# ---------------------------------------------------------------------------
+
+# FG_ENV values that declare a non-production process. Anything else,
+# including an unset FG_ENV, is production-capable.
+NON_PRODUCTION_ENVIRONMENTS = frozenset(
+    {"dev", "development", "local", "test", "testing", "ci"}
+)
+# A disposable database is declared by whoever created it, on the database
+# itself (COMMENT ON DATABASE <db> IS '<marker>'; owner or superuser only).
+# Application code never writes it. A production database never carries it.
+DISPOSABLE_DATABASE_MARKER = "frostgate:disposable-database/v1"
+
+
+def disposable_database(conn: Any) -> bool:
+    return (
+        conn.execute(
+            text(
+                "SELECT shobj_description(d.oid, 'pg_database') FROM pg_database d"
+                " WHERE d.datname = current_database()"
+            )
+        ).scalar()
+        == DISPOSABLE_DATABASE_MARKER
+    )
+
+
+def ungoverned_change_refusal(conn: Any, env: Any) -> str | None:
+    """Why an ungoverned schema change of this database is refused, or None.
+
+    Governed (or unreadable) authority: always refused. Never-bootstrapped:
+    permitted only for a declared non-production process (FG_ENV) or a
+    database declared disposable by its creator; every other target is
+    production-capable and needs the governed migrator even before
+    bootstrap. FG_ENV alone never makes a production-capable process
+    permitted: an unset or unknown value is production-capable."""
+    if authority_state(conn) in (GOVERNED, UNKNOWN):
+        return "governed_authority_required"
+    if (env.get("FG_ENV") or "").strip().lower() in NON_PRODUCTION_ENVIRONMENTS:
+        return None
+    if disposable_database(conn):
+        return None
+    return "production_target_requires_governance"
+
+
+# ---------------------------------------------------------------------------
+# Authority schema conformance (bootstrap adoption of an existing schema)
+# ---------------------------------------------------------------------------
+
+_REFERENCE_SCHEMA = "fgra_conformance_ref"
+
+_CONFORMANCE_SQL = text(
+    r"""
+WITH s AS (SELECT oid, nspname FROM pg_namespace WHERE nspname = :schema)
+SELECT 'nsp|' || pg_get_userbyid(n.nspowner) || '|' || coalesce(n.nspacl::text, '')
+  FROM pg_namespace n JOIN s ON s.oid = n.oid
+UNION ALL
+SELECT 'rel|' || c.relname || '|' || c.relkind::text || '|' || pg_get_userbyid(c.relowner)
+       || '|' || c.relrowsecurity || '|' || c.relforcerowsecurity || '|' || coalesce(c.relacl::text, '')
+  FROM pg_class c JOIN s ON s.oid = c.relnamespace
+UNION ALL
+SELECT 'col|' || c.relname || '|' || a.attname || '|' || format_type(a.atttypid, a.atttypmod)
+       || '|' || a.attnotnull || '|' || coalesce(pg_get_expr(d.adbin, d.adrelid), '')
+       || '|' || coalesce(a.attacl::text, '')
+  FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN s ON s.oid = c.relnamespace
+  LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+ WHERE a.attnum > 0 AND NOT a.attisdropped
+UNION ALL
+SELECT 'idx|' || pg_get_indexdef(i.indexrelid) || '|' || i.indisvalid
+  FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN s ON s.oid = c.relnamespace
+UNION ALL
+SELECT 'con|' || coalesce(c.relname, '') || '|' || k.conname || '|' || pg_get_constraintdef(k.oid)
+       || '|' || k.convalidated
+  FROM pg_constraint k JOIN s ON s.oid = k.connamespace LEFT JOIN pg_class c ON c.oid = k.conrelid
+UNION ALL
+SELECT 'trg|' || c.relname || '|' || t.tgname || '|' || pg_get_triggerdef(t.oid) || '|' || t.tgenabled::text
+  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN s ON s.oid = c.relnamespace
+ WHERE NOT t.tgisinternal
+UNION ALL
+SELECT 'fn|' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')|'
+       || encode(sha256(convert_to(coalesce(p.prosrc, ''), 'UTF8')), 'hex')
+       || '|' || p.prosecdef || '|' || pg_get_userbyid(p.proowner) || '|' || coalesce(p.proacl::text, '')
+       || '|' || coalesce(array_to_string(p.proconfig, ','), '')
+  FROM pg_proc p JOIN s ON s.oid = p.pronamespace
+UNION ALL
+SELECT 'typ|' || t.typname || '|' || t.typtype::text
+  FROM pg_type t JOIN s ON s.oid = t.typnamespace
+ WHERE t.typrelid = 0 AND t.typelem = 0
+UNION ALL
+SELECT 'dacl|' || pg_get_userbyid(d.defaclrole) || '|' || d.defaclobjtype::text || '|'
+       || coalesce(d.defaclacl::text, '')
+  FROM pg_default_acl d JOIN s ON s.oid = d.defaclnamespace
+"""
+)
+
+
+def _conformance_rows(conn: Any, schema: str, owner: str) -> list[str]:
+    import re
+
+    own = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(owner)}(?![A-Za-z0-9_])")
+    sch = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(schema)}(?![A-Za-z0-9_])")
+    return sorted(
+        own.sub("<owner>", sch.sub("<schema>", r[0]))
+        for r in conn.execute(_CONFORMANCE_SQL, {"schema": schema})
+    )
+
+
+def authority_conformance(conn: Any, migration_sql: str) -> list[str]:
+    """Compare an existing (empty) authority schema with a reference built
+    from the verified 0214 bytes on the same server, in a savepoint that is
+    rolled back. Objects, columns, defaults, constraints, indexes, triggers
+    (and their enabled state), function bodies and settings, ownership (must
+    be the migration identity), grants and default privileges must be
+    identical. Returns the sanitized kinds of the differences (empty: OK)."""
+    from api.db_migrations import _apply_sql
+
+    authority_sql = migration_sql.split(
+        "CREATE TABLE IF NOT EXISTS public.schema_compatibility", 1
+    )[0]
+    owner = str(conn.execute(text("SELECT current_user")).scalar())
+    with conn.begin_nested() as sp:
+        _apply_sql(conn, authority_sql.replace(AUTHORITY_SCHEMA, _REFERENCE_SCHEMA))
+        reference = _conformance_rows(conn, _REFERENCE_SCHEMA, owner)
+        sp.rollback()
+    actual = _conformance_rows(conn, AUTHORITY_SCHEMA, owner)
+    diff = set(reference) ^ set(actual)
+    return sorted({d.split("|", 1)[0] for d in diff})
 
 
 @dataclass(frozen=True)
@@ -391,10 +663,13 @@ def is_governed(token: object) -> bool:
     return isinstance(token, GovernedExecution) and token in _LIVE
 
 
-def require_governance_for_change(conn: Any, token: object) -> None:
-    """Refuse an ungoverned schema change of a governed database. A role that
-    cannot read the authority schema is treated as governed (fail closed)."""
+def require_governance_for_change(conn: Any, token: object, env: Any) -> None:
+    """Refuse an ungoverned schema change unless ``ungoverned_change_refusal``
+    permits it. A role that cannot read the authority schema is treated as
+    governed (fail closed); a production-capable target is governed even
+    before bootstrap (001B.1)."""
     if is_governed(token):
         return
-    if authority_state(conn) in (GOVERNED, UNKNOWN):
-        raise ReleaseAuthorityError("governed_authority_required")
+    code = ungoverned_change_refusal(conn, env)
+    if code is not None:
+        raise ReleaseAuthorityError(code)

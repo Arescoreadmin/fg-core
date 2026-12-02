@@ -48,6 +48,20 @@ unavailable artifact verifier: production has neither yet (Stage C), so a
 governed mutation fails closed. Tests inject synthetic implementations
 through ``run(..., authorities=...)``; no environment variable selects them.
 
+FG-PRODUCTION-RELEASE-AUTHORITY-001B.1 (trust continuity): the external
+register is the security-effective authority for the trust-policy chain and
+every revocation. Revocations, trust updates and the bootstrap policy are
+recorded there first (compare-and-set on a monotonic security epoch); the
+database is a replica that must equal it before anything is admitted,
+executed or recovered. A restored database that lost a revocation or a
+policy is refused (``*_rollback_detected``) until ``--reconcile`` re-records
+the register's signed documents; a signed recovery can accept a restored
+LEDGER state but never an older SECURITY state. Reservations bind the
+admitted security epoch and an execution re-reads it before commit, so a
+revocation made effective mid-execution aborts it. Before bootstrap, a
+production-capable target is never changed without authorization
+(``api.release_state.ungoverned_change_refusal``).
+
 It starts no server, imports no ASGI application and starts no worker.
 
 Exit codes: 0 ok, 2 configuration, 3 lock timeout, 4 ledger refused,
@@ -112,6 +126,10 @@ class Authorities:
     register: Any = None
     artifact: Any = None
     host_clock: Callable[[], datetime] = field(default=_host_now)
+    # 001B.1: signs an execution_attestation for each committed receipt with
+    # a dedicated execution key (Stage C). None: receipts stay unsigned and
+    # the evidence says so; never reported as authenticated.
+    attestor: Any = None
 
     def __post_init__(self) -> None:
         from api.release_state import (
@@ -448,11 +466,13 @@ def _receipt(
     outcome,
     outcome_code,
     recovery_of,
+    security,
 ) -> dict[str, Any]:
     from api.release_protocol import utc
 
     return {
-        "receipt_version": 1,
+        "receipt_version": 2,
+        "security": dict(security),
         "sequence": head.sequence + 1,
         "previous_receipt_digest": head.receipt_digest,
         "release_id": release_id,
@@ -544,7 +564,8 @@ def _verify_artifact(
         now=now,
         environment=identity.environment,
         service=identity.service,
-        revoked_keys=revoked,
+        revoked_keys=getattr(revoked, "revoked_ids", frozenset()),
+        revoked_fingerprints=getattr(revoked, "revoked_fps", frozenset()),
     )
     a = att.payload
     _require(
@@ -703,9 +724,12 @@ def _cmd_export(ctx: Ctx) -> int:
 
 
 def _cmd_apply_ungoverned(ctx: Ctx, manifest, role: str) -> int:
-    """Development only: non-production FG_ENV and a never-bootstrapped
-    database. Same single-transaction execution, no authorization."""
+    """Development only: a never-bootstrapped database that is a declared
+    non-production process's (FG_ENV) or declared disposable by its creator
+    (api.release_state.ungoverned_change_refusal). Same single-transaction
+    execution, no authorization."""
     from api.db import construct_schema
+    from api.release_state import ungoverned_change_refusal
     from api.schema_authority import check_schema_compatibility
 
     ctx.evidence["release_authorization"] = "ungoverned_development"
@@ -716,8 +740,11 @@ def _cmd_apply_ungoverned(ctx: Ctx, manifest, role: str) -> int:
             _acquire_xact_lock(conn, lock_timeout)
             ctx.evidence["lock_wait_ms"] = round((time.monotonic() - t0) * 1000)
             m = _measure(conn, manifest, None)
-            if m.authority in ("governed", "unknown"):
-                _refuse("governed_authority_required")
+            # re-decided under the lock: governed, or a production-capable
+            # target, is never constructed without authorization
+            code = ungoverned_change_refusal(conn, ctx.env)
+            if code is not None:
+                _refuse(code)
             ctx.evidence.update(
                 database_head_before=m.ledger_head,
                 ledger_before=m.ledger_code,
@@ -756,17 +783,28 @@ def _db_head(ctx: Ctx):
     return h
 
 
-def _admission_state(conn, database_id: str, release_id: str, digest: str, reg) -> None:
-    """Replay, busy and restore checks (inside the locked transaction)."""
+def _admission_state(
+    conn,
+    database_id: str,
+    release_id: str,
+    digest: str,
+    reg,
+    allow: str | None = None,
+):
+    """Replay, busy, restore and trust-continuity checks (inside the locked
+    transaction). Returns the register security state admitted against."""
     from api.release_state import (
         database_chain_head,
         executing_release,
+        register_revoked,
         release_known,
         release_revoked,
     )
 
     _require(not release_known(conn, release_id, digest), "release_replayed")
     _require(not release_revoked(conn, release_id), "release_revoked")
+    sec = _continuity(conn, reg, database_id, allow)
+    _require(release_id not in register_revoked(sec)[1], "release_revoked")
     if executing_release(conn, database_id):
         # another release holds the durable fence: running now, or interrupted
         # (then only a signed recovery_approval clears it)
@@ -784,6 +822,7 @@ def _admission_state(conn, database_id: str, release_id: str, digest: str, reg) 
         _refuse("restore_detected", "", EXIT_RECOVERY)
     if rh.sequence < head.sequence or rh.receipt_digest != head.receipt_digest:
         _refuse("register_behind", "run --reconcile", EXIT_RECOVERY)
+    return sec
 
 
 def _abandon(ctx: Ctx, release_id: str, attempt_id: str, code: str) -> None:
@@ -811,7 +850,7 @@ def _record_failure(
     """The execution transaction rolled back. Record 'failed' with its own
     receipt and finalize the register; if that is impossible the release stays
     executing (recovery required) — never reset to unused."""
-    from api.release_state import database_chain_head
+    from api.release_state import database_chain_head, database_security_state
 
     ctx.evidence["code"] = refusal.code
     if plan.bootstrap:
@@ -824,7 +863,15 @@ def _record_failure(
                 _fence(conn, plan.release_id, attempt_id)
                 head = database_chain_head(conn)
                 now = conn.execute(text("SELECT clock_timestamp()")).scalar()
+                # recording a failure exercises no authority: the security
+                # state is reported as the register holds it, even while the
+                # database replica lags (e.g. a revocation awaiting reconcile)
+                sec = _register_security(ctx.authorities.register, plan.m.database_id)
                 receipt = _receipt(
+                    security={
+                        "epoch": sec.epoch,
+                        "trust_policy_digest": database_security_state(conn)[0][-1],
+                    },
                     head=head,
                     release_id=plan.release_id,
                     kind=plan.kind,
@@ -884,6 +931,10 @@ class Plan:
     expected_revision: str | None
     body: Callable[[Any, Any], tuple[list[str], str]]
     bootstrap: bool = False
+    policy: Any = None
+    # a trust update runs while the register already holds its policy
+    allow_register_ahead_by: str | None = None
+    security_epoch: int = 0
 
     def predecessor(self) -> dict[str, Any]:
         return {
@@ -898,6 +949,7 @@ def _execute(ctx: Ctx, plan: Plan) -> int:
     inside the execution transaction and returns (applied, outcome_code)."""
     from api.release_state import (
         ChainHead,
+        applied_versions,
         database_chain_head,
         governed_scope,
         release_revoked,
@@ -916,9 +968,15 @@ def _execute(ctx: Ctx, plan: Plan) -> int:
         with ctx.engine.connect() as conn:
             with conn.begin():
                 _acquire_xact_lock(conn, lock_timeout)
-                _admission_state(
-                    conn, plan.m.database_id, plan.release_id, plan.digest, reg
+                sec = _admission_state(
+                    conn,
+                    plan.m.database_id,
+                    plan.release_id,
+                    plan.digest,
+                    reg,
+                    plan.allow_register_ahead_by,
                 )
+                plan.security_epoch = sec.epoch
                 now = conn.execute(text("SELECT clock_timestamp()")).scalar()
                 _insert_release(
                     conn,
@@ -935,14 +993,21 @@ def _execute(ctx: Ctx, plan: Plan) -> int:
         db_head = _db_head(ctx)
     else:
         db_head = ChainHead(0, None)
+        try:
+            plan.security_epoch = reg.security_state(plan.m.database_id).epoch
+        except Exception as exc:
+            raise MigratorRefusal(
+                EXIT_REFUSED, getattr(exc, "code", "replay_authority_unavailable")
+            ) from None
 
-    # 3. external single-use reservation
+    # 3. external single-use reservation, bound to the admitted security epoch
     try:
         reg.reserve(
             database_id=plan.m.database_id,
             release_id=plan.release_id,
             authorization_digest=plan.digest,
             expected_sequence=db_head.sequence,
+            expected_security_epoch=plan.security_epoch,
         )
     except Exception as exc:
         code = getattr(exc, "code", "replay_authority_unavailable")
@@ -961,6 +1026,20 @@ def _execute(ctx: Ctx, plan: Plan) -> int:
                     _fence(conn, plan.release_id, attempt_id)
                     _require(
                         not release_revoked(conn, plan.release_id), "release_revoked"
+                    )
+                    # a security transition (revocation, trust update) made
+                    # effective after admission stops this execution: the
+                    # register is re-read under the lock (one bounded call)
+                    _require(
+                        _register_security(reg, plan.m.database_id).epoch
+                        == plan.security_epoch,
+                        "security_state_changed",
+                    )
+                    _continuity(
+                        conn,
+                        reg,
+                        plan.m.database_id,
+                        plan.allow_register_ahead_by,
                     )
                 again = _measure(conn, plan.manifest, plan.role)
                 _require(
@@ -985,6 +1064,16 @@ def _execute(ctx: Ctx, plan: Plan) -> int:
                     raise MigratorRefusal(
                         EXIT_FAILED, "postflight_incompatible", "applied set"
                     )
+                if plan.expected_apply is not None:
+                    # 001B.1: independent of the executor's return value, the
+                    # MEASURED ledger must be exactly predecessor + approved
+                    measured = sorted(applied_versions(conn))
+                    if measured != sorted(
+                        set(plan.m.versions) | set(plan.expected_apply)
+                    ):
+                        raise MigratorRefusal(
+                            EXIT_FAILED, "postflight_incompatible", "measured ledger"
+                        )
                 post = check_schema_compatibility(conn)
                 if not post.runtime_compatible or (
                     plan.expected_revision
@@ -1004,6 +1093,19 @@ def _execute(ctx: Ctx, plan: Plan) -> int:
                         recovery_of=None,
                         now=started,
                     )
+                # after the change the database security state must equal the
+                # register's exactly (a bootstrap or trust update has just
+                # written the policy the register already holds)
+                # a security transition made effective at the register while
+                # this transaction ran (e.g. a revocation) aborts it before
+                # commit: the epoch is re-read immediately before the commit
+                current = _register_security(reg, plan.m.database_id)
+                _require(current.epoch == plan.security_epoch, "security_state_changed")
+                final_sec = _continuity(conn, reg, plan.m.database_id)
+                security = {
+                    "epoch": final_sec.epoch,
+                    "trust_policy_digest": final_sec.policy_digests[-1],
+                }
                 head = database_chain_head(conn)
                 result = _result(conn, plan.role)
                 finished = conn.execute(text("SELECT clock_timestamp()")).scalar()
@@ -1025,6 +1127,7 @@ def _execute(ctx: Ctx, plan: Plan) -> int:
                     outcome="succeeded",
                     outcome_code=outcome_code,
                     recovery_of=None,
+                    security=security,
                 )
                 try:
                     receipt_d = _insert_receipt(conn, receipt)
@@ -1071,13 +1174,136 @@ def _execute(ctx: Ctx, plan: Plan) -> int:
         raise MigratorRefusal(
             EXIT_RECOVERY, "register_finalize_failed", getattr(exc, "code", "")
         ) from None
+    _attest(ctx, plan, receipt, receipt_d)
     ctx.evidence["result"] = "ok"
     return EXIT_OK
 
 
-def _governed_context(ctx: Ctx, manifest, role: str, conn):
+def _attest(ctx: Ctx, plan: Plan, receipt: dict[str, Any], receipt_d: str) -> None:
+    """Post-commit execution attestation (001B.1). Signing happens outside
+    every database transaction and lock. A receipt is reported authenticated
+    only when a dedicated execution key's attestation verifies against the
+    receipt's own trust policy; any failure is reported, never hidden."""
+    from api.release_protocol import (
+        EXECUTION_ATTESTATION,
+        execution_attestation_payload,
+        parse_envelope,
+        verify_signed,
+    )
+
+    attestor = ctx.authorities.attestor
+    if attestor is None:
+        ctx.evidence["execution_authentication"] = "unsigned"
+        return
+    try:
+        payload = execution_attestation_payload(
+            receipt,
+            receipt_d,
+            executor=attestor.identity(),
+            issued_at=ctx.authorities.host_clock(),
+        )
+        doc = attestor.attest(payload)
+        env = parse_envelope(doc, EXECUTION_ATTESTATION)
+        if env.payload != payload:
+            raise MigratorRefusal(EXIT_RECOVERY, "execution_attestation_mismatch")
+        verify_signed(
+            env,
+            plan.policy,
+            now=ctx.authorities.host_clock(),
+            environment=plan.identity.environment,
+            service=plan.identity.service,
+        )
+    except MigratorRefusal as refusal:
+        ctx.evidence.update(result="committed", execution_authentication="failed")
+        raise refusal from None
+    except Exception as exc:
+        ctx.evidence.update(result="committed", execution_authentication="failed")
+        raise MigratorRefusal(
+            EXIT_RECOVERY, "execution_attestation_failed", getattr(exc, "code", "")
+        ) from None
+    ctx.evidence["execution_authentication"] = "attested"
+    ctx.evidence["execution_attestation"] = doc
+
+
+_CONTINUITY_RECOVERY = frozenset(
+    {
+        "revocation_rollback_detected",
+        "trust_policy_rollback_detected",
+        "security_authority_conflict",
+        "security_authority_missing",
+    }
+)
+
+
+def _register_security(reg, database_id: str):
+    try:
+        return reg.security_state(database_id)
+    except Exception as exc:
+        raise MigratorRefusal(
+            EXIT_REFUSED, getattr(exc, "code", "replay_authority_unavailable")
+        ) from None
+
+
+def _continuity(conn, reg, database_id: str, allow: str | None = None):
+    """Database security state == register security state (001B.1)."""
     from api.release_protocol import ReleaseAuthorityError
+    from api.release_state import security_continuity
+
+    try:
+        return security_continuity(
+            conn, reg, database_id, allow_register_ahead_by=allow
+        )
+    except ReleaseAuthorityError as exc:
+        code = exc.code
+        raise MigratorRefusal(
+            EXIT_RECOVERY if code in _CONTINUITY_RECOVERY else EXIT_REFUSED,
+            code,
+            "run --reconcile" if code.endswith("rollback_detected") else exc.detail,
+        ) from None
+
+
+def _db_policy_docs(conn) -> list[dict[str, Any]]:
+    return [
+        dict(r[0])
+        for r in conn.execute(
+            text(
+                "SELECT document FROM fg_release_authority.trust_policies"
+                " ORDER BY policy_version"
+            )
+        )
+    ]
+
+
+def _revoked(conn, sec, now, policy_docs) -> tuple[frozenset[str], frozenset[str]]:
+    """Revoked signer key ids (database and register, effective now) and the
+    key material ever listed under them (any id, any policy of the chain)."""
+    from api.release_protocol import _ts, chain_policies, revoked_key_material
     from api.release_state import revoked_signers
+
+    ids = set(revoked_signers(conn, now))
+    for d in sec.revocations:
+        p = d["payload"]
+        if p["kind"] == "signer" and _ts(p["effective_at"], "effective_at") <= now:
+            ids.add(p["subject"])
+    frozen = frozenset(ids)
+    return frozen, revoked_key_material(chain_policies(policy_docs), frozen)
+
+
+@dataclass
+class Governed:
+    identity: Identity
+    policy: Any
+    m: Measured
+    now: datetime
+    revoked_ids: frozenset[str]
+    revoked_fps: frozenset[str]
+    sec: Any
+
+
+def _governed_context(
+    ctx: Ctx, manifest, role: str, conn, allow: str | None = None
+) -> Governed:
+    from api.release_protocol import ReleaseAuthorityError
 
     identity = _identity(ctx.env)
     m = _measure(conn, manifest, role)
@@ -1088,12 +1314,14 @@ def _governed_context(ctx: Ctx, manifest, role: str, conn):
             if m.authority in ("absent", "empty")
             else "authority_unreadable"
         )
+    sec = _continuity(conn, ctx.authorities.register, m.database_id, allow)
     try:
         policy = _policy_from_db(conn, identity)
     except ReleaseAuthorityError as exc:
         raise MigratorRefusal(EXIT_REFUSED, exc.code) from None
     now = _now(conn, policy, ctx.authorities)
-    return identity, policy, m, now, revoked_signers(conn, now)
+    ids, fps = _revoked(conn, sec, now, _db_policy_docs(conn))
+    return Governed(identity, policy, m, now, ids, fps, sec)
 
 
 def _cmd_apply(ctx: Ctx, manifest) -> int:
@@ -1105,8 +1333,7 @@ def _cmd_apply(ctx: Ctx, manifest) -> int:
         parse_envelope,
         verify_signed,
     )
-    from api.release_state import authority_state
-    from api.schema_authority import is_prod_like
+    from api.release_state import ungoverned_change_refusal
 
     url = _migration_url(ctx.env)  # Stage A order: the credential first
     role = _runtime_role(ctx.env)
@@ -1116,23 +1343,17 @@ def _cmd_apply(ctx: Ctx, manifest) -> int:
         ctx.evidence["migration_identity"] = {"superuser": superuser}
         if name == role:
             _refuse("migration_identity_is_runtime_role", exit_code=EXIT_CONFIG)
-        state = authority_state(conn)
+        ungoverned_refusal = ungoverned_change_refusal(conn, ctx.env)
         conn.rollback()
-    governed = (
-        state in ("governed", "unknown")
-        or is_prod_like(ctx.env)
-        or bool(ctx.args.authorization)
-    )
-    if not governed:
+    if ungoverned_refusal is None and not ctx.args.authorization:
         return _cmd_apply_ungoverned(ctx, manifest, role)
     ctx.evidence["release_authorization"] = "required"
     doc = _load(ctx.args.authorization)
     att_doc = _load(ctx.args.attestation)
     try:
         with ctx.engine.connect() as conn:
-            identity, policy, m, now, revoked = _governed_context(
-                ctx, manifest, role, conn
-            )
+            g = _governed_context(ctx, manifest, role, conn)
+            identity, policy, m, now = g.identity, g.policy, g.m, g.now
             ctx.evidence.update(
                 database_head_before=m.ledger_head,
                 ledger_before=m.ledger_code,
@@ -1145,7 +1366,8 @@ def _cmd_apply(ctx: Ctx, manifest) -> int:
                 now=now,
                 environment=identity.environment,
                 service=identity.service,
-                revoked_keys=revoked,
+                revoked_keys=g.revoked_ids,
+                revoked_fingerprints=g.revoked_fps,
             )
             check_validity(env.payload, policy, now)
             p = env.payload
@@ -1153,7 +1375,7 @@ def _cmd_apply(ctx: Ctx, manifest) -> int:
                 p["trust_policy_version"] == policy.version, "trust_policy_mismatch"
             )
             _verify_artifact(
-                p, att_doc, policy, manifest, identity, now, ctx.authorities, revoked
+                p, att_doc, policy, manifest, identity, now, ctx.authorities, g
             )
             _verify_binding(p, m, manifest, identity, role)
             conn.rollback()
@@ -1186,6 +1408,7 @@ def _cmd_apply(ctx: Ctx, manifest) -> int:
             expected_apply=p["migration_manifest"]["apply"],
             expected_revision=p["target"]["schema_revision"],
             body=body,
+            policy=policy,
         ),
     )
 
@@ -1200,7 +1423,7 @@ def _cmd_bootstrap(ctx: Ctx, manifest) -> int:
         parse_envelope,
         verify_root_signed,
     )
-    from api.release_state import authority_row_counts
+    from api.release_state import authority_conformance, authority_row_counts
 
     role = _runtime_role(ctx.env)
     identity = _identity(ctx.env)
@@ -1247,15 +1470,36 @@ def _cmd_bootstrap(ctx: Ctx, manifest) -> int:
                 identity,
                 now,
                 ctx.authorities,
-                frozenset(),
+                None,
             )
             _verify_binding(p, m, manifest, identity, role)
+            if m.authority == "empty":
+                # 001B.1: an empty authority schema is adopted only when it is
+                # structurally identical to the verified 0214 (owner, grants,
+                # constraints, indexes, triggers, functions, no extra objects)
+                diff = authority_conformance(conn, manifest.by_version()["0214"].sql)
+                if diff:
+                    _refuse("authority_schema_nonconformant", ",".join(diff))
             conn.rollback()
-        rh = ctx.authorities.register.head(m.database_id)
+        reg = ctx.authorities.register
+        rh = reg.head(m.database_id)
         if rh.pending_release_id is not None:
             _refuse("recovery_required", "bootstrap reservation pending", EXIT_RECOVERY)
         if rh.sequence != 0:
             _refuse("bootstrap_already_consumed")
+        # the register must hold no security history for this database other
+        # than this very policy (a retry after an incomplete bootstrap)
+        sec = reg.security_state(m.database_id)
+        if sec.revocations or sec.policy_digests not in ([], [policy.digest]):
+            _refuse("bootstrap_already_consumed", "security history")
+        if not sec.policy_digests:
+            # security-effective boundary: the register records the root policy
+            reg.advance_security(
+                database_id=m.database_id,
+                expected_epoch=sec.epoch,
+                kind="trust_policy",
+                document=dict(pol_doc),
+            )
     except ReleaseAuthorityError as exc:
         raise MigratorRefusal(EXIT_REFUSED, exc.code) from None
     ctx.evidence["release_authorization"] = "verified_bootstrap"
@@ -1299,11 +1543,18 @@ def _cmd_bootstrap(ctx: Ctx, manifest) -> int:
             expected_revision=p["target"]["schema_revision"],
             body=body,
             bootstrap=True,
+            policy=policy,
         ),
     )
 
 
 def _cmd_revoke(ctx: Ctx, manifest) -> int:
+    """Revocation (001B.1: register first). The security-effective boundary
+    is the register's compare-and-set append: from that moment every
+    admission, execution and recovery refuses the revoked signer or release,
+    whatever the database holds. The database row is the replica; when it
+    cannot be written the outcome is exit 7 ``revocation_recorded_externally``
+    and ``--reconcile`` re-records it. A database restore cannot undo it."""
     from api.release_protocol import (
         REVOCATION,
         ReleaseAuthorityError,
@@ -1314,77 +1565,114 @@ def _cmd_revoke(ctx: Ctx, manifest) -> int:
     role = _runtime_role(ctx.env)
     doc = _load(ctx.args.authorization)
     ctx.engine = _engine(_migration_url(ctx.env))
+    reg = ctx.authorities.register
     try:
         with ctx.engine.connect() as conn:
-            with conn.begin():
-                _acquire_xact_lock(conn, _lock_timeout(ctx.env))
-                identity, policy, m, now, revoked = _governed_context(
-                    ctx, manifest, role, conn
-                )
-                env = parse_envelope(doc, REVOCATION)
-                signers = verify_signed(
-                    env,
-                    policy,
-                    now=now,
-                    environment=identity.environment,
-                    service=identity.service,
-                    revoked_keys=revoked,
-                )
-                p = env.payload
-                _require(
-                    p["target"]["database_id"] == m.database_id,
-                    "target_mismatch",
-                    "database",
-                )
-                _require(
-                    p["target"]["environment"] == identity.environment,
-                    "target_mismatch",
-                    "environment",
-                )
-                _require(
-                    p["target"]["service"] == identity.service,
-                    "target_mismatch",
-                    "service",
-                )
-                exists = conn.execute(
-                    text(
-                        "SELECT EXISTS (SELECT 1 FROM fg_release_authority.revocations"
-                        " WHERE revocation_id = CAST(:i AS uuid) OR document_digest = :d)"
-                    ),
-                    {"i": p["revocation_id"], "d": env.digest},
-                ).scalar()
-                _require(not exists, "revocation_replayed")
-                conn.execute(
-                    text(
-                        "INSERT INTO fg_release_authority.revocations (revocation_id, kind,"
-                        " subject, document_digest, document, effective_at) VALUES"
-                        " (CAST(:i AS uuid), :k, :s, :d, CAST(:doc AS jsonb), :e)"
-                    ),
-                    {
-                        "i": p["revocation_id"],
-                        "k": p["kind"],
-                        "s": p["subject"],
-                        "d": env.digest,
-                        "doc": json.dumps(dict(doc), sort_keys=True),
-                        "e": p["effective_at"],
-                    },
-                )
+            g = _governed_context(ctx, manifest, role, conn)
+            identity, m = g.identity, g.m
+            env = parse_envelope(doc, REVOCATION)
+            signers = verify_signed(
+                env,
+                g.policy,
+                now=g.now,
+                environment=identity.environment,
+                service=identity.service,
+                revoked_keys=g.revoked_ids,
+                revoked_fingerprints=g.revoked_fps,
+            )
+            p = env.payload
+            _require(
+                p["target"]["database_id"] == m.database_id,
+                "target_mismatch",
+                "database",
+            )
+            _require(
+                p["target"]["environment"] == identity.environment,
+                "target_mismatch",
+                "environment",
+            )
+            _require(
+                p["target"]["service"] == identity.service,
+                "target_mismatch",
+                "service",
+            )
+            _require(env.digest not in g.sec.revocation_digests, "revocation_replayed")
+            exists = conn.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM fg_release_authority.revocations"
+                    " WHERE revocation_id = CAST(:i AS uuid) OR document_digest = :d)"
+                ),
+                {"i": p["revocation_id"], "d": env.digest},
+            ).scalar()
+            _require(not exists, "revocation_replayed")
+            conn.rollback()
+        # security-effective boundary (compare-and-set on the security epoch)
+        reg.advance_security(
+            database_id=m.database_id,
+            expected_epoch=g.sec.epoch,
+            kind="revocation",
+            document=dict(doc),
+        )
     except ReleaseAuthorityError as exc:
         raise MigratorRefusal(EXIT_REFUSED, exc.code) from None
     ctx.evidence.update(
         revocation_id=p["revocation_id"],
         revoked_kind=p["kind"],
         signer_key_ids=list(signers),
+        revocation_effective="register",
     )
-    if p["kind"] == "release":
-        try:
-            ctx.authorities.register.revoke(release_id=p["subject"])
-        except Exception as exc:
-            ctx.evidence["register_revocation"] = getattr(exc, "code", "failed")
-            ctx.evidence["result"] = "recorded_in_database"
-            return EXIT_RECOVERY
+    try:
+        if p["kind"] == "release":
+            reg.revoke(release_id=p["subject"])
+        with ctx.engine.connect() as conn:
+            with conn.begin():
+                _acquire_xact_lock(conn, _lock_timeout(ctx.env))
+                _insert_revocation(conn, p, env.digest, doc)
+    except Exception as exc:
+        ctx.evidence["database_replica"] = getattr(exc, "code", "failed")
+        ctx.evidence["result"] = "recorded_externally"
+        raise MigratorRefusal(
+            EXIT_RECOVERY, "revocation_recorded_externally", "run --reconcile"
+        ) from None
     ctx.evidence["result"] = "ok"
     return EXIT_OK
+
+
+def _insert_revocation(conn, p: Mapping[str, Any], digest: str, doc) -> None:
+    conn.execute(
+        text(
+            "INSERT INTO fg_release_authority.revocations (revocation_id, kind,"
+            " subject, document_digest, document, effective_at) VALUES"
+            " (CAST(:i AS uuid), :k, :s, :d, CAST(:doc AS jsonb), :e)"
+        ),
+        {
+            "i": p["revocation_id"],
+            "k": p["kind"],
+            "s": p["subject"],
+            "d": digest,
+            "doc": json.dumps(dict(doc), sort_keys=True),
+            "e": p["effective_at"],
+        },
+    )
+
+
+def _insert_policy(conn, policy, doc, activated_by: str, previous: str | None) -> None:
+    conn.execute(
+        text(
+            "INSERT INTO fg_release_authority.trust_policies (policy_version,"
+            " policy_digest, previous_policy_digest, root_fingerprints, document,"
+            " activated_by) VALUES (:v, :d, :p, :f, CAST(:doc AS jsonb),"
+            " CAST(:r AS uuid))"
+        ),
+        {
+            "v": policy.version,
+            "d": policy.digest,
+            "p": previous,
+            "f": sorted(policy.root_fingerprints),
+            "doc": json.dumps(dict(doc), sort_keys=True),
+            "r": activated_by,
+        },
+    )
 
 
 def _cmd_recover(ctx: Ctx, manifest) -> int:
@@ -1400,7 +1688,6 @@ def _cmd_recover(ctx: Ctx, manifest) -> int:
         ChainHead,
         database_chain_head,
         release_known,
-        revoked_signers,
     )
 
     role = _runtime_role(ctx.env)
@@ -1413,9 +1700,15 @@ def _cmd_recover(ctx: Ctx, manifest) -> int:
             m = _measure(conn, manifest, role)
             governed = m.authority == "governed"
             if governed:
+                # 001B.1: recovery never accepts an older SECURITY state: the
+                # database must already hold every policy and revocation the
+                # register holds (``--reconcile`` re-records them first)
+                sec = _continuity(conn, reg, m.database_id)
                 policy = _policy_from_db(conn, identity)
                 now = _now(conn, policy, ctx.authorities)
-                revoked = revoked_signers(conn, now)
+                revoked_ids, revoked_fps = _revoked(
+                    conn, sec, now, _db_policy_docs(conn)
+                )
                 db_head = database_chain_head(conn)
             else:
                 policy = load_trust_policy(
@@ -1423,7 +1716,13 @@ def _cmd_recover(ctx: Ctx, manifest) -> int:
                     pinned_root_fingerprints=identity.pinned_roots,
                 )
                 now = _now(conn, policy, ctx.authorities)
-                revoked = frozenset()
+                sec = reg.security_state(m.database_id)
+                _require(
+                    not sec.revocations and sec.policy_digests in ([], [policy.digest]),
+                    "recovery_target_mismatch",
+                    "security history",
+                )
+                revoked_ids, revoked_fps = frozenset(), frozenset()
                 db_head = ChainHead(0, None)
             conn.rollback()
         env = parse_envelope(doc, RECOVERY_APPROVAL)
@@ -1433,7 +1732,8 @@ def _cmd_recover(ctx: Ctx, manifest) -> int:
             now=now,
             environment=identity.environment,
             service=identity.service,
-            revoked_keys=revoked,
+            revoked_keys=revoked_ids,
+            revoked_fingerprints=revoked_fps,
         )
         check_validity(env.payload, policy, now)
         p = env.payload
@@ -1497,6 +1797,9 @@ def _cmd_recover(ctx: Ctx, manifest) -> int:
             _require(
                 not release_known(conn, p["release_id"], env.digest), "release_replayed"
             )
+            # the security state admitted against is still the current one
+            sec_now = _continuity(conn, reg, m.database_id)
+            _require(sec_now.epoch == sec.epoch, "security_state_changed")
             again = _measure(conn, manifest, role)
             _require(
                 again.schema_fingerprint == m.schema_fingerprint,
@@ -1560,6 +1863,10 @@ def _cmd_recover(ctx: Ctx, manifest) -> int:
                 outcome="succeeded",
                 outcome_code=p["action"],
                 recovery_of=orig,
+                security={
+                    "epoch": sec_now.epoch,
+                    "trust_policy_digest": sec_now.policy_digests[-1],
+                },
             )
             d = _insert_receipt(conn, receipt)
             _transition(
@@ -1583,19 +1890,128 @@ def _cmd_recover(ctx: Ctx, manifest) -> int:
     return EXIT_OK
 
 
+def _reconcile_security(ctx: Ctx, m: Measured, identity: Identity) -> dict[str, int]:
+    """Re-record in the database the signed trust policies and revocations the
+    register holds and the database lacks (a restore, or a register-first
+    transition whose database step did not complete). Every document is
+    re-verified: policies as a chain from the database's latest policy to the
+    pinned roots, with no revoked key reintroduced; revocations as signed for
+    this database by a key the chain authorized for ``revoke``. Nothing is
+    ever removed. A database holding documents the register lacks is a
+    conflict (external authority reset or rollback) and is never repaired
+    automatically."""
+    from api.release_protocol import (
+        REVOCATION,
+        TRUST_POLICY,
+        ReleaseAuthorityError,
+        _verify_historical,
+        apply_trust_update,
+        chain_policies,
+        digest,
+        parse_envelope,
+        refuse_revoked_reintroduction,
+        revoked_key_material,
+        verify_policy_chain,
+    )
+    from api.release_state import database_security_state, register_revoked
+
+    reg = ctx.authorities.register
+    added = {"policies": 0, "revocations": 0}
+    try:
+        sec = reg.security_state(m.database_id)
+        with ctx.engine.connect() as conn:
+            with conn.begin():
+                _acquire_xact_lock(conn, _lock_timeout(ctx.env))
+                db_policies, db_revocations = database_security_state(conn)
+                if not sec.policy_digests:
+                    _refuse("security_authority_missing", "", EXIT_RECOVERY)
+                if (
+                    sec.policy_digests[: len(db_policies)] != db_policies
+                    or db_revocations - sec.revocation_digests
+                ):
+                    _refuse("security_authority_conflict", "", EXIT_RECOVERY)
+                docs = _db_policy_docs(conn)
+                for doc in sec.policies[len(db_policies) :]:
+                    current = verify_policy_chain(
+                        docs, pinned_root_fingerprints=_chain_roots(docs)
+                    )
+                    successor = apply_trust_update(current, doc)
+                    ids, _ = register_revoked(sec)
+                    refuse_revoked_reintroduction(
+                        successor,
+                        ids,
+                        revoked_key_material(chain_policies(docs), ids),
+                    )
+                    _insert_policy(
+                        conn,
+                        successor,
+                        doc,
+                        str(
+                            uuid.uuid5(
+                                uuid.NAMESPACE_URL,
+                                "fg-trust-update:" + successor.digest,
+                            )
+                        ),
+                        current.digest,
+                    )
+                    docs.append(dict(doc))
+                    added["policies"] += 1
+                # the completed chain must end at the pinned roots
+                verify_policy_chain(
+                    docs, pinned_root_fingerprints=identity.pinned_roots
+                )
+                chain = chain_policies(docs)
+                for doc in sec.revocations:
+                    env = parse_envelope(doc, REVOCATION)
+                    if env.digest in db_revocations:
+                        continue
+                    p = env.payload
+                    _require(
+                        p["target"]["database_id"] == m.database_id,
+                        "target_mismatch",
+                        "revocation",
+                    )
+                    _verify_historical(env, chain, p["target"])
+                    _insert_revocation(conn, p, env.digest, doc)
+                    added["revocations"] += 1
+                _require(
+                    [digest(TRUST_POLICY, d["payload"]) for d in docs]
+                    == sec.policy_digests,
+                    "security_authority_conflict",
+                    "chain",
+                )
+    except ReleaseAuthorityError as exc:
+        raise MigratorRefusal(EXIT_REFUSED, exc.code) from None
+    return added
+
+
+def _chain_roots(docs: list[dict[str, Any]]) -> frozenset[str]:
+    """Roots of the latest policy of an already-recorded chain (re-verified;
+    the final completed chain is checked against the pins)."""
+    from api.release_protocol import chain_policies
+
+    return chain_policies(docs)[-1].root_fingerprints
+
+
 def _cmd_reconcile(ctx: Ctx, manifest) -> int:
-    """Finalize register reservations whose outcome the database already
-    recorded with a receipt. Needs no authorization: it only copies evidence
-    the database committed atomically with the outcome."""
+    """1. Re-record the register's security state in the database (001B.1).
+    2. Finalize register reservations whose outcome the database already
+    recorded with a receipt. Needs no new authorization: it only copies signed
+    documents the register holds and evidence the database committed
+    atomically with the outcome."""
     from api.release_state import executing_release
 
     role = _runtime_role(ctx.env)
+    identity = _identity(ctx.env)
     ctx.engine = _engine(_migration_url(ctx.env))
     reg = ctx.authorities.register
     with ctx.engine.connect() as conn:
         m = _measure(conn, manifest, role)
-        if m.authority != "governed":
-            _refuse("bootstrap_required")
+        conn.rollback()
+    if m.authority != "governed":
+        _refuse("bootstrap_required")
+    ctx.evidence["security_reconciled"] = _reconcile_security(ctx, m, identity)
+    with ctx.engine.connect() as conn:
         busy = executing_release(conn, m.database_id)
         rows = conn.execute(
             text(
@@ -1630,38 +2046,49 @@ def _cmd_reconcile(ctx: Ctx, manifest) -> int:
 
 
 def _cmd_trust_update(ctx: Ctx, manifest) -> int:
-    from api.release_protocol import ReleaseAuthorityError, apply_trust_update
+    """Trust-policy rotation (001B.1: register first). The register's
+    compare-and-set append of the successor is the security-effective
+    boundary; the governed execution then records it in the database with a
+    receipt. A successor listing revoked key material is refused."""
+    from api.release_protocol import (
+        TRUST_POLICY,
+        ReleaseAuthorityError,
+        apply_trust_update,
+        digest,
+        refuse_revoked_reintroduction,
+    )
 
     role = _runtime_role(ctx.env)
     doc = _load(ctx.args.authorization)
     ctx.engine = _engine(_migration_url(ctx.env))
+    reg = ctx.authorities.register
+    try:
+        candidate = digest(TRUST_POLICY, doc["payload"])
+    except (KeyError, TypeError, ReleaseAuthorityError):
+        raise MigratorRefusal(EXIT_REFUSED, "authorization_invalid") from None
     try:
         with ctx.engine.connect() as conn:
-            identity, policy, m, now, _ = _governed_context(ctx, manifest, role, conn)
-            successor = apply_trust_update(policy, doc)
+            g = _governed_context(ctx, manifest, role, conn, allow=candidate)
+            successor = apply_trust_update(g.policy, doc)
+            refuse_revoked_reintroduction(successor, g.revoked_ids, g.revoked_fps)
             conn.rollback()
+        if successor.digest not in g.sec.policy_digests:
+            reg.advance_security(
+                database_id=g.m.database_id,
+                expected_epoch=g.sec.epoch,
+                kind="trust_policy",
+                document=dict(doc),
+            )
     except ReleaseAuthorityError as exc:
         raise MigratorRefusal(EXIT_REFUSED, exc.code) from None
+    identity, m, policy = g.identity, g.m, g.policy
     release_id = str(
         uuid.uuid5(uuid.NAMESPACE_URL, "fg-trust-update:" + successor.digest)
     )
 
     def body(conn, token):
-        conn.execute(
-            text(
-                "INSERT INTO fg_release_authority.trust_policies (policy_version,"
-                " policy_digest, previous_policy_digest, root_fingerprints, document,"
-                " activated_by) VALUES (:v, :d, :p, :f, CAST(:doc AS jsonb),"
-                " CAST(:r AS uuid))"
-            ),
-            {
-                "v": successor.version,
-                "d": successor.digest,
-                "p": successor.previous_policy_digest,
-                "f": sorted(successor.root_fingerprints),
-                "doc": json.dumps(dict(doc), sort_keys=True),
-                "r": release_id,
-            },
+        _insert_policy(
+            conn, successor, doc, release_id, successor.previous_policy_digest
         )
         return [], "trust_policy_activated"
 
@@ -1681,6 +2108,8 @@ def _cmd_trust_update(ctx: Ctx, manifest) -> int:
             expected_apply=[],
             expected_revision=None,
             body=body,
+            policy=successor,
+            allow_register_ahead_by=successor.digest,
         ),
     )
     ctx.evidence["trust_policy_version"] = successor.version

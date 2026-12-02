@@ -9,16 +9,23 @@ security/:
   - "INV-RLS-001"
 api/db.py:
   - "INV-SCHEMA-AUTHORITY-001"
+  - "INV-RELEASE-TRUST-CONTINUITY-001"
 api/schema_authority.py:
   - "INV-SCHEMA-AUTHORITY-001"
 api/schema_migrator.py:
+  - "INV-RELEASE-TRUST-CONTINUITY-001"
   - "INV-SCHEMA-AUTHORITY-001"
   - "INV-RELEASE-AUTHORITY-001"
 api/release_protocol.py:
+  - "INV-RELEASE-TRUST-CONTINUITY-001"
   - "INV-RELEASE-AUTHORITY-001"
 api/release_state.py:
+  - "INV-RELEASE-TRUST-CONTINUITY-001"
   - "INV-RELEASE-AUTHORITY-001"
 api/db_migrations.py:
+  - "INV-RELEASE-TRUST-CONTINUITY-001"
   - "INV-RELEASE-AUTHORITY-001"
 migrations/postgres/0214_release_authority.sql:
   - "INV-RELEASE-AUTHORITY-001"
+tools/ci/check_pg_proof_junit.py:
+  - "INV-RELEASE-TRUST-CONTINUITY-001"
