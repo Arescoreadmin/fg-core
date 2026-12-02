@@ -446,12 +446,10 @@ def test_migrator_never_reads_the_runtime_or_legacy_credential_as_authority() ->
     url_fn = ast.unparse(_func("api/schema_migrator.py", "_migration_url"))
     assert "FG_DB_MIGRATION_URL" in url_fn
     assert "FG_DB_URL" not in url_fn and "DATABASE_URL" not in url_fn
-    assert "release_authorization" in _src("api/schema_migrator.py")
-    gate = _func("api/schema_migrator.py", "release_authorization")
-    body = gate.body[1:] if isinstance(gate.body[0], ast.Expr) else gate.body
-    code = "\n".join(ast.unparse(b) for b in body)
-    # Stage A: nothing — in particular no environment flag — constitutes approval
-    assert code == "return 'not_enforced'"
+    # FG-PRODUCTION-RELEASE-AUTHORITY-001B replaced the Stage A placeholder
+    # (release_authorization -> "not_enforced") with real enforcement; the
+    # Stage B guards live in tests/security/test_release_authority.py.
+    assert "def release_authorization" not in _src("api/schema_migrator.py")
 
 
 def test_public_readiness_detail_never_interpolates_exception_text() -> None:

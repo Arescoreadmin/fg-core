@@ -329,8 +329,9 @@ def test_before_0213_every_table_is_unprotected(built: dict[str, Built]) -> None
 
 
 def test_0213_is_applied_on_every_path(built: dict[str, Built]) -> None:
-    assert built["A"].applied == [VERSION]
-    assert built["B"].applied == [VERSION]
+    # 0214+ may follow (FG-PRODUCTION-RELEASE-AUTHORITY-001B), as 0213 did for 0212
+    assert built["A"].applied[0] == VERSION
+    assert built["B"].applied[0] == VERSION
     assert VERSION in built["C"].applied
     for b in built.values():
         assert _state(b.engine) == PROTECTED, b.path
@@ -434,7 +435,7 @@ def test_tolerated_extra_nullable_column_applies(
     try:
         with e.begin() as conn:
             conn.execute(text("ALTER TABLE risk_reviews ADD COLUMN syn_note text"))
-        assert apply_migrations(e) == [VERSION]
+        assert apply_migrations(e)[0] == VERSION  # 0214+ may follow
         assert _state(e) == PROTECTED
     finally:
         _drop_database(su_engine, e, name)
@@ -968,7 +969,7 @@ def test_0213_under_lock_fails_bounded_atomic_and_retries_cleanly(
     assert _state(db_at_0212) == before_state  # nothing partial
     assert VERSION not in _applied(db_at_0212)  # no ledger entry
     start = time.monotonic()
-    assert apply_migrations(db_at_0212) == [VERSION]
+    assert apply_migrations(db_at_0212)[0] == VERSION  # 0214+ may follow
     print(f"0213 applied in {time.monotonic() - start:.2f}s on {len(TABLES)} tables")
     assert _state(db_at_0212) == PROTECTED
     assert _fingerprint(db_at_0212) == before_data  # rows, indexes, constraints kept
@@ -979,7 +980,7 @@ def test_0213_under_lock_fails_bounded_atomic_and_retries_cleanly(
 def test_existing_records_stay_readable_and_writable_by_their_tenant(
     db_at_0212: Engine,
 ) -> None:
-    assert apply_migrations(db_at_0212) == [VERSION]
+    assert apply_migrations(db_at_0212)[0] == VERSION  # 0214+ may follow
     role, password = _make_role(db_at_0212)
     url = make_url(_url(db_at_0212)).set(username=role, password=password)
     e = create_engine(url, future=True, poolclass=NullPool)
@@ -1013,7 +1014,7 @@ def test_historical_orphan_rows_stay_readable_but_cannot_be_rewritten(
     )
     with db_at_0212.begin() as conn:
         _insert(conn, "risk_reviews", orphan)
-    assert apply_migrations(db_at_0212) == [VERSION]
+    assert apply_migrations(db_at_0212)[0] == VERSION  # 0214+ may follow
     role, password = _make_role(db_at_0212)
     url = make_url(_url(db_at_0212)).set(username=role, password=password)
     e = create_engine(url, future=True, poolclass=NullPool)
@@ -1074,7 +1075,7 @@ def test_0213_failure_midway_rolls_back_everything(db_at_0212: Engine) -> None:
                 conn.execute(text(f"REASSIGN OWNED BY {role} TO CURRENT_USER"))
                 conn.execute(text(f"DROP OWNED BY {role}"))
                 conn.execute(text(f"DROP ROLE {role}"))
-    assert apply_migrations(db_at_0212) == [VERSION]
+    assert apply_migrations(db_at_0212)[0] == VERSION  # 0214+ may follow
     assert _state(db_at_0212) == PROTECTED
 
 
@@ -1124,7 +1125,7 @@ def test_injected_failure_leaves_no_partial_state(
         assert _state(e) == before  # no partial adoption, RLS or policy
         assert VERSION not in _applied(e)
         monkeypatch.undo()
-        assert apply_migrations(e) == [VERSION]  # the real 0213 retries cleanly
+        assert apply_migrations(e)[0] == VERSION  # 0214+ may follow
         assert _state(e) == PROTECTED
     finally:
         _drop_database(su_engine, e, name)

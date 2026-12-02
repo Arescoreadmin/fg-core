@@ -9396,3 +9396,39 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - FG-IDENTITY-PROJECTION-AUTHORITY-001;
 - admin-gateway Alembic governance and provenance;
 - the `api/db_migrations.py` CLI fallback (non-canonical).
+
+## 2026-12-02 - fix(security): signed release authorization and replay-resistant schema execution (FG-PRODUCTION-RELEASE-AUTHORITY-001B, migration 0214)
+
+**Scope:**
+- `migrations/postgres/0214_release_authority.sql` (**new migration**):
+  - schema `fg_release_authority` with `trust_policies`, `releases`, `receipts` and `revocations`, all append-only or single-transition by trigger, no PUBLIC access, and no runtime grant (it sits outside `public`);
+  - `public.schema_compatibility`, the explicit compatibility declarations for newer schemas.
+- `api/release_protocol.py` (new): the Ed25519 domain-separated protocol, strict parser, trust chain, manifest snapshot and offline receipt verifier.
+- `api/release_state.py` (new): database identity, ledger and schema fingerprints, authority state, the replay-register and artifact-verifier contracts, and the governed-execution capability.
+- `api/schema_migrator.py`:
+  - governed apply, bootstrap, revoke, recover, reconcile, trust update and receipt export;
+  - a transaction-scoped advisory lock on the execution connection;
+  - a read-only status.
+- `api/db.py`, `api/db_migrations.py`:
+  - snapshot execution;
+  - refusal of ungoverned changes to a governed database;
+  - the runtime role made read-only on `schema_migrations` and `schema_compatibility`.
+- `api/schema_authority.py`: a newer schema is accepted only when declared compatible.
+- `tools/release/verify_release_receipts.py` (new).
+- `.github/workflows/ci.yml`: the new proof module on PG16 and PG18 (**CI workflow change**).
+- The invariant `INV-RELEASE-AUTHORITY-001`; tests and documentation.
+
+**Unchanged:** authentication, tenant RLS policies, existing migrations, deployment and Railway/Vercel configuration.
+
+**Security analysis:**
+1. **No unauthorized schema change through the governed path:** forged, untrusted, revoked, expired, mis-bound, replayed or tampered authorizations are refused with no effect.
+2. **Replay:** prevented by database uniqueness plus an external register, and restores are detected.
+3. **Concurrency:** serialized, and execution is atomic with its receipt.
+4. **Interrupted outcomes:** stay consumed until a signed recovery.
+5. **Runtime role:** cannot read or write the authority or the ledger.
+
+**Limits:**
+- Production signing keys, the replay register and the artifact verifier do not exist (Stage C), so the command line refuses every governed mutation.
+- A database superuser can still execute DDL directly; that is detected, not prevented.
+
+**Production:** not changed. **Merge is BLOCKED:** the auto-deployed legacy boot would apply 0214 ungoverned.

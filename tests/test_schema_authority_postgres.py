@@ -274,7 +274,9 @@ def test_fresh_construction_by_the_dedicated_migrator(
 
     assert ev["result"] == "ok" and ev["ledger_before"] == "schema_missing"
     assert ev["applied"] == artifact_versions() and ev["ledger_after"] == "compatible"
-    assert ev["release_authorization"] == "not_enforced"
+    # FG-PRODUCTION-RELEASE-AUTHORITY-001B: a never-bootstrapped,
+    # non-production database is the only ungoverned path (labelled as such)
+    assert ev["release_authorization"] == "ungoverned_development"
     assert ev["migration_identity"] == {"superuser": True}
     blob = json.dumps(ev)
     for secret in ("fg_password", cluster.password, cluster.role, "127.0.0.1", "@"):
@@ -306,7 +308,7 @@ def test_historical_0212_schema_upgrades_and_converges(
     code, ev = cluster.migrate(db)
     assert (code, ev["applied"], ev["ledger_before"]) == (
         0,
-        ["0213"],
+        ["0213", "0214"],
         "required_migration_missing",
     )
     assert cluster.fingerprint(db) == cluster.fingerprint(current[0])
@@ -338,13 +340,20 @@ def test_failed_migration_rolls_back_and_a_retry_succeeds(
 
     db = cluster.create_db(template=at_0212)
     before = cluster.fingerprint(db)
-    bogus = tmp_path / "9998_injected_failure.sql"
-    bogus.write_text("CREATE TABLE zz_injected (id int);\nSELECT 1 / 0;\n")
-    real = dbm._load_migrations
+    # Stage B snapshots migrations only from the migrations directory (a file
+    # elsewhere is refused as manifest_invalid), so the injected failure lives
+    # in a private copy of that directory.
+    import shutil
+
+    mig = tmp_path / "migrations"
+    mig.mkdir()
+    for f in dbm._migrations_dir().glob("*.sql"):
+        shutil.copy(f, mig / f.name)
+    (mig / "9998_injected_failure.sql").write_text(
+        "CREATE TABLE zz_injected (id int);\nSELECT 1 / 0;\n"
+    )
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(
-            dbm, "_load_migrations", lambda: [*real(), dbm.Migration("9998", bogus)]
-        )
+        mp.setattr(dbm, "_migrations_dir", lambda: mig)
         code, ev = cluster.migrate(db)
     assert (code, ev["code"], ev.get("sqlstate")) == (5, "migration_failed", "22012"), (
         ev
@@ -352,7 +361,7 @@ def test_failed_migration_rolls_back_and_a_retry_succeeds(
     assert "division" not in json.dumps(ev)
     assert cluster.fingerprint(db) == before  # 0213 and the injected DDL rolled back
     code, ev = cluster.migrate(db)
-    assert (code, ev["applied"]) == (0, ["0213"])
+    assert (code, ev["applied"]) == (0, ["0213", "0214"])
 
 
 def test_concurrent_migrators_apply_each_migration_once(
@@ -372,7 +381,7 @@ def test_concurrent_migrators_apply_each_migration_once(
     for t in threads:
         t.join(120)
     assert [c for c, _ in results] == [0, 0], results
-    assert sorted(v for _, ev in results for v in ev["applied"]) == ["0213"]
+    assert sorted(v for _, ev in results for v in ev["applied"]) == ["0213", "0214"]
     assert cluster.sql(
         db, "SELECT count(*) FROM schema_migrations WHERE version = '0213'"
     ) == [(1,)]
@@ -463,7 +472,7 @@ def test_restricted_runtime_refuses_incompatible_schemas_without_touching_them(
 ) -> None:
     cases = {
         "schema_missing": None,
-        "required_migration_missing": "DELETE FROM schema_migrations WHERE version = '0213'",
+        "required_migration_missing": "DELETE FROM schema_migrations WHERE version = '0214'",
         "ledger_gap": "DELETE FROM schema_migrations WHERE version = '0100'",
         "ledger_inconsistent": "INSERT INTO schema_migrations (version) VALUES ('0100a')",
         "required_object_missing": "DROP TABLE tenant_credentials CASCADE",
@@ -485,6 +494,16 @@ def test_restricted_runtime_refuses_incompatible_schemas_without_touching_them(
     # newer schema than the artifact (application rollback window) is accepted
     db = cluster.create_db(template=current[0])
     cluster.sql(db, "INSERT INTO schema_migrations (version) VALUES ('9999')")
+    # FG-PRODUCTION-RELEASE-AUTHORITY-001B: undeclared newer versions are refused
+    code, detail = _refusal(cluster, db)
+    assert (code, detail.split(" ")[0]) == (
+        "schema_incompatible",
+        "schema_ahead_undeclared",
+    )
+    cluster.sql(
+        db,
+        "INSERT INTO schema_compatibility (version, min_artifact_head) VALUES ('9999', '0214')",
+    )
     assert _verify(cluster, db).analysis.code == "schema_ahead"
 
 

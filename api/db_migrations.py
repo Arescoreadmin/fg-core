@@ -4,11 +4,11 @@ import argparse
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable, Sequence
 
 import sqlparse
 from sqlalchemy import bindparam, create_engine, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 
 @dataclass(frozen=True)
@@ -67,21 +67,54 @@ def _apply_sql(conn, sql: str) -> None:
         conn.exec_driver_sql(statement)
 
 
-def apply_migrations(engine: Engine) -> list[str]:
-    applied: list[str] = []
-    migrations = _load_migrations()
+def apply_migrations(
+    engine: Engine | Connection,
+    *,
+    snapshot: Sequence[Any] | None = None,
+    governed: object = None,
+) -> list[str]:
+    """Apply every pending migration in one transaction.
+
+    ``engine`` may be a Connection already inside the caller's transaction
+    (the governed migrator runs the whole release on one connection). With
+    ``snapshot`` (api.release_protocol.MigrationSnapshot entries) the executed
+    SQL is exactly the verified bytes; otherwise files are read as before.
+
+    FG-PRODUCTION-RELEASE-AUTHORITY-001B: once a database is governed (a
+    signed bootstrap recorded a trust policy), pending migrations are applied
+    only inside an admitted governed execution; any other caller (legacy boot,
+    the historical CLI, scripts) is refused before any statement runs.
+    """
+    if isinstance(engine, Connection):
+        return _apply_on(engine, snapshot, governed)
     with engine.begin() as conn:
-        applied_versions = _applied_versions(conn)
-        for migration in migrations:
-            if migration.version in applied_versions:
-                continue
-            sql = migration.path.read_text(encoding="utf-8")
-            _apply_sql(conn, sql)
-            conn.execute(
-                text("INSERT INTO schema_migrations (version) VALUES (:version)"),
-                {"version": migration.version},
-            )
-            applied.append(migration.version)
+        return _apply_on(conn, snapshot, governed)
+
+
+def _apply_on(conn, snapshot: Sequence[Any] | None, governed: object) -> list[str]:
+    applied: list[str] = []
+    applied_versions = _applied_versions(conn)
+    if snapshot is not None:
+        sources = [(m.version, m.sql) for m in snapshot]
+    else:
+        sources = [(m.version, None) for m in _load_migrations()]
+    pending = [(v, sql) for v, sql in sources if v not in applied_versions]
+    if pending:
+        from api.release_state import require_governance_for_change
+
+        require_governance_for_change(conn, governed)
+    by_path = (
+        {m.version: m.path for m in _load_migrations()} if snapshot is None else {}
+    )
+    for version, sql in pending:
+        if sql is None:
+            sql = by_path[version].read_text(encoding="utf-8")
+        _apply_sql(conn, sql)
+        conn.execute(
+            text("INSERT INTO schema_migrations (version) VALUES (:version)"),
+            {"version": version},
+        )
+        applied.append(version)
     return applied
 
 
@@ -336,4 +369,9 @@ def main(argv: Iterable[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # Invoked by path (``python api/db_migrations.py``, as CI does), sys.path[0]
+    # is ``api/`` and the governance guard's ``api.*`` import would not resolve.
+    import sys
+
+    sys.path.insert(0, str(_repo_root()))
     raise SystemExit(main())

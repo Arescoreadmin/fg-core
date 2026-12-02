@@ -1,3 +1,50 @@
+## fix(security): FG-PRODUCTION-RELEASE-AUTHORITY-001B — enforce signed release authorization and replay-resistant schema execution
+
+- **Authorization:**
+  - `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED.
+  - No repository rule requires separate founder approval for a migration under REPAIR, so 0214 was developed and tested on disposable PostgreSQL only.
+  - **Merge BLOCKED** pending founder deployment containment; production release NOT authorized.
+  - Base `main` `c28a7a678` (#953).
+- **Gap:**
+  - The Stage A migrator enforced nothing (`release_authorization` → `not_enforced`).
+  - Its advisory lock was held on a different connection from the construction, so losing it released the lock mid-migration.
+  - Stage A accepted any newer schema.
+  - The runtime role could write the migration ledger.
+- **Fix:**
+  - **Migration 0214:** `fg_release_authority` (trust_policies, releases, receipts, revocations; append-only or single-transition triggers; no runtime access) and `schema_compatibility`.
+  - **`api/release_protocol.py`:** Ed25519 over domain-separated canonical JSON; strict parser; a trust chain anchored to pinned root fingerprints; manifest snapshot; offline receipt verifier.
+  - **`api/release_state.py`:** database identity; ledger and structural fingerprints; the replay-register and artifact-verifier contracts; the governed capability.
+  - **`api/schema_migrator.py`:** governed apply, bootstrap, revoke, recover, reconcile, trust update and export; a transaction-scoped lock on the execution connection; one-transaction execution with its receipt.
+  - **`apply_migrations` / `construct_schema`:** refuse ungoverned changes to a governed database.
+  - **Grants:** the runtime is read-only on the ledger.
+- **Proof:**
+  - `tests/test_release_authority_postgres.py`: 31 per major.
+  - `tests/security/test_release_authority.py`: 12.
+  - PG16 1,671 / PG18 1,623, plus the new tests per major; JUnit check OK.
+  - Mutations: 44/46 detected, 1 contained, 1 not applicable; all restored.
+  - A pre-existing tenant re-binding coverage gap was found and tested.
+  - fg-security 1,794.
+  - 110 coupled test files: 2,905 passed.
+- **CI change:** the new module was added to both PostgreSQL proof steps in `.github/workflows/ci.yml`.
+- **Existing tests updated, with authority moved:**
+  - `test_db_init_ordering`: the module is inspected.
+  - Stage A tests: 0214 applied sets, gap semantics, declared compatibility, failure injected inside the migrations directory.
+  - `test_risk_acceptance_rls_postgres`: 0213 first, 0214+ may follow, per the #952 precedent.
+- **Not done (Stage C):**
+  - production keys;
+  - the replay register (Vault KV v2 with CAS candidate);
+  - the artifact verifier;
+  - CI build attestation;
+  - the migrator service;
+  - bootstrap;
+  - restricted runtime;
+  - credential removal.
+- **Record:** `docs/security/FG_PRODUCTION_RELEASE_AUTHORITY_001B.md`.
+- **CI fix (DB Postgres Verify):**
+  - **Cause:** CI runs `python api/db_migrations.py` by path, so `sys.path[0]` is `api/`, and the governance guard's lazy `api.release_state` import raised `ModuleNotFoundError` once migrations were pending.
+  - **Fix:** the `__main__` block puts the repo root on `sys.path`. The CI command is unchanged.
+  - **Test:** `test_legacy_cli_invoked_by_path_reaches_the_governance_guard` runs the exact CI command on a fresh database and fails without the fix. Registered under INV-RELEASE-AUTHORITY-001.
+
 ## fix(security): FG-PRODUCTION-RELEASE-AUTHORITY-001A — separate runtime and schema execution authority
 
 - **Authorization:**
