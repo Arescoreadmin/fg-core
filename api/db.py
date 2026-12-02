@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import importlib
 import logging
 import os
@@ -8,7 +9,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import create_engine, event as sa_event, inspect, text
 from sqlalchemy.engine import Engine
@@ -100,29 +101,52 @@ def _grant_runtime_role_access(mig_engine: "Engine", runtime_engine: "Engine") -
     _grant_runtime_role_access_to(mig_engine, runtime_role)
 
 
-def _grant_runtime_role_access_to(mig_engine: "Engine", runtime_role: str) -> None:
+# Tables the runtime may read but never write, whatever the blanket grant
+# below says (FG-PRODUCTION-RELEASE-AUTHORITY-001B): the migration ledger and
+# the schema-compatibility declarations are written only by the migrator.
+_RUNTIME_READ_ONLY_TABLES = ("schema_migrations", "schema_compatibility")
+
+
+def _grant_runtime_role_access_to(mig_engine: Any, runtime_role: str) -> None:
     """The grants of _grant_runtime_role_access for a role named directly, so the
-    dedicated migrator needs the runtime role's name but never its credential."""
-    qr = _pg_quote_ident(runtime_role)
+    dedicated migrator needs the runtime role's name but never its credential.
+    ``mig_engine`` may be a Connection inside the caller's transaction."""
+    from sqlalchemy.engine import Connection as _Connection
+
+    if isinstance(mig_engine, _Connection):
+        _grant_on(mig_engine, runtime_role)
+        return
     with mig_engine.begin() as conn:
-        mig_role = conn.exec_driver_sql("SELECT current_user").scalar()
-        assert mig_role is not None, "current_user returned NULL"
-        qm = _pg_quote_ident(mig_role)
-        for stmt in (
-            # Schema USAGE must come first — without it, all object-level grants
-            # are unreachable and produce "permission denied for schema public".
-            f"GRANT USAGE ON SCHEMA public TO {qr}",
-            f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {qr}",
-            f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO {qr}",
-            f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO {qr}",
-            f"ALTER DEFAULT PRIVILEGES FOR ROLE {qm} IN SCHEMA public"
-            f" GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {qr}",
-            f"ALTER DEFAULT PRIVILEGES FOR ROLE {qm} IN SCHEMA public"
-            f" GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO {qr}",
-            f"ALTER DEFAULT PRIVILEGES FOR ROLE {qm} IN SCHEMA public"
-            f" GRANT EXECUTE ON FUNCTIONS TO {qr}",
-        ):
-            conn.exec_driver_sql(stmt)
+        _grant_on(conn, runtime_role)
+
+
+def _grant_on(conn: Any, runtime_role: str) -> None:
+    qr = _pg_quote_ident(runtime_role)
+    mig_role = conn.exec_driver_sql("SELECT current_user").scalar()
+    assert mig_role is not None, "current_user returned NULL"
+    qm = _pg_quote_ident(mig_role)
+    for stmt in (
+        # Schema USAGE must come first — without it, all object-level grants
+        # are unreachable and produce "permission denied for schema public".
+        f"GRANT USAGE ON SCHEMA public TO {qr}",
+        f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {qr}",
+        f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO {qr}",
+        f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO {qr}",
+        f"ALTER DEFAULT PRIVILEGES FOR ROLE {qm} IN SCHEMA public"
+        f" GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {qr}",
+        f"ALTER DEFAULT PRIVILEGES FOR ROLE {qm} IN SCHEMA public"
+        f" GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO {qr}",
+        f"ALTER DEFAULT PRIVILEGES FOR ROLE {qm} IN SCHEMA public"
+        f" GRANT EXECUTE ON FUNCTIONS TO {qr}",
+    ):
+        conn.exec_driver_sql(stmt)
+    for table in _RUNTIME_READ_ONLY_TABLES:
+        if conn.execute(
+            text("SELECT to_regclass(:t)"), {"t": f"public.{table}"}
+        ).scalar():
+            conn.exec_driver_sql(
+                f"REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.{table} FROM {qr}"
+            )
 
 
 def _db_url(*, sqlite_path: Optional[str] = None) -> str:
@@ -1977,7 +2001,13 @@ def ensure_tenant_canonical_row(sqlite_path: str, tenant_id: str) -> None:
         con.close()
 
 
-def construct_schema(mig_engine: Engine, *, runtime_role: str | None) -> list[str]:
+def construct_schema(
+    mig_engine: Any,
+    *,
+    runtime_role: str | None,
+    snapshot: Any = None,
+    governed: object = None,
+) -> list[str]:
     """The canonical schema construction sequence, owned by one function so the
     legacy boot path and the dedicated migrator (api.schema_migrator) cannot
     diverge: ORM create_all (checkfirst), then every pending SQL migration in
@@ -1987,6 +2017,7 @@ def construct_schema(mig_engine: Engine, *, runtime_role: str | None) -> list[st
 
     _ensure_models_imported()
     Base = _get_base()
+    _require_governance_for_orm(mig_engine, Base, governed)
     # Create ORM-managed tables BEFORE running numbered migrations.
     # Migrations 0073+ use ALTER TABLE on FA substrate tables that have no
     # earlier CREATE TABLE migration — they rely on ORM create_all() to
@@ -1994,10 +2025,35 @@ def construct_schema(mig_engine: Engine, *, runtime_role: str | None) -> list[st
     # on existing databases where the tables are already present.
     Base.metadata.create_all(bind=mig_engine, checkfirst=True)
 
-    applied = apply_migrations(mig_engine)
+    applied = apply_migrations(mig_engine, snapshot=snapshot, governed=governed)
     if runtime_role:
         _grant_runtime_role_access_to(mig_engine, runtime_role)
     return applied
+
+
+def _require_governance_for_orm(bind: Any, base: Any, governed: object) -> None:
+    """FG-PRODUCTION-RELEASE-AUTHORITY-001B: ORM create_all would create any
+    model table the database lacks; on a governed database that is a schema
+    change and needs an admitted governed execution."""
+    from sqlalchemy.engine import Connection as _Connection
+
+    from api.release_state import is_governed, require_governance_for_change
+
+    if is_governed(governed):
+        return
+    if isinstance(bind, _Connection):
+        conn_cm: Any = contextlib.nullcontext(bind)
+    else:
+        conn_cm = bind.connect()
+    with conn_cm as conn:
+        existing = set(inspect(conn).get_table_names(schema="public"))
+        missing = [
+            t
+            for t in base.metadata.tables.values()
+            if (t.schema or "public") == "public" and t.name not in existing
+        ]
+        if missing:
+            require_governance_for_change(conn, governed)
 
 
 def _init_db_restricted(*, sqlite_path: Optional[str] = None) -> None:

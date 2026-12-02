@@ -337,4 +337,9 @@ class TestInitDbOrdering:
         assert "apply_migrations(" not in init_src, (
             "init_db must not run migrations outside construct_schema"
         )
-        assert "construct_schema(" in inspect.getsource(schema_migrator.run)
+        # FG-PRODUCTION-RELEASE-AUTHORITY-001B: the migrator's command
+        # handlers (not run() itself) construct, always through
+        # construct_schema and never through their own create_all/migrations.
+        mig_src = inspect.getsource(schema_migrator)
+        assert "construct_schema(" in mig_src
+        assert "apply_migrations(" not in mig_src and "create_all(" not in mig_src

@@ -391,6 +391,7 @@ jobs:
           tests/test_risk_acceptance_runtime_postgres.py
           tests/test_risk_acceptance_rls_postgres.py
           tests/test_schema_authority_postgres.py
+          tests/test_release_authority_postgres.py
           --junitxml artifacts/ci/junit/migrations-replay-pg16.xml
 
       - name: Fail-closed RLS proof on PostgreSQL 18
@@ -411,6 +412,7 @@ jobs:
           tests/test_risk_acceptance_runtime_postgres.py
           tests/test_risk_acceptance_rls_postgres.py
           tests/test_schema_authority_postgres.py
+          tests/test_release_authority_postgres.py
           --junitxml artifacts/ci/junit/rls-fail-closed-pg18.xml
 
       - name: PostgreSQL proof tests executed on both majors

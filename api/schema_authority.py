@@ -133,6 +133,7 @@ REQUIRED_MIGRATION_MISSING = "required_migration_missing"
 LEDGER_GAP = "ledger_gap"
 LEDGER_INCONSISTENT = "ledger_inconsistent"
 REQUIRED_OBJECT_MISSING = "required_object_missing"
+SCHEMA_AHEAD_UNDECLARED = "schema_ahead_undeclared"
 
 
 @dataclass(frozen=True)
@@ -203,9 +204,41 @@ def read_ledger(conn) -> set[str] | None:
     return {r[0] for r in conn.execute(text("SELECT version FROM schema_migrations"))}
 
 
+def _ahead_declared_compatible(conn, analysis: LedgerAnalysis) -> bool:
+    """FG-PRODUCTION-RELEASE-AUTHORITY-001B: a newer schema is accepted only
+    when every version this artifact does not know is declared (by its own
+    governed migration, in public.schema_compatibility) compatible with an
+    artifact at this head. A numerically newer schema is not automatically
+    safe."""
+    if (
+        conn.execute(text("SELECT to_regclass('public.schema_compatibility')")).scalar()
+        is None
+    ):
+        return False
+    rows = dict(
+        conn.execute(
+            text(
+                "SELECT version, min_artifact_head FROM schema_compatibility WHERE version = ANY(:v)"
+            ),
+            {"v": list(analysis.unknown)},
+        ).all()
+    )
+    return all(
+        v in rows and rows[v] <= analysis.artifact_head for v in analysis.unknown
+    )
+
+
 def check_schema_compatibility(conn) -> LedgerAnalysis:
     applied = read_ledger(conn)
     analysis = analyze_ledger(artifact_versions(), applied or set())
+    if analysis.code == SCHEMA_AHEAD and not _ahead_declared_compatible(conn, analysis):
+        return LedgerAnalysis(
+            SCHEMA_AHEAD_UNDECLARED,
+            analysis.artifact_head,
+            analysis.database_head,
+            analysis.missing,
+            analysis.unknown,
+        )
     if analysis.runtime_compatible:
         for obj in REQUIRED_OBJECTS:
             if (
