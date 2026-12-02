@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from api import release_protocol as rp
-from api.release_state import RegisterHead, VerifiedArtifact
+from api.release_state import RegisterHead, SecurityState, VerifiedArtifact
 
 REPO = "Arescoreadmin/fg-core"
 COMMIT = "c28a7a6788369f1b348efc98580a49e0daf8bea9"
@@ -93,6 +93,7 @@ class Trust:
     builder: Key = field(default_factory=lambda: Key("builder-1"))
     revoker: Key = field(default_factory=lambda: Key("revoker-1"))
     recoverer: Key = field(default_factory=lambda: Key("recoverer-1"))
+    executor: Key = field(default_factory=lambda: Key("executor-1"))
     version: int = 1
 
     def signer(self, key: Key, purpose: str, **over: Any) -> dict[str, Any]:
@@ -129,6 +130,7 @@ class Trust:
                 self.signer(self.builder, "build_attest"),
                 self.signer(self.revoker, "revoke"),
                 self.signer(self.recoverer, "recovery_approve"),
+                self.signer(self.executor, "execution_attest"),
             ]
             + (extra_signers or []),
             "thresholds": {},
@@ -325,6 +327,17 @@ class SyntheticArtifactVerifier:
 class FileReplayRegister:
     """Cross-process synthetic register: one JSON file, exclusive flock."""
 
+    _EMPTY: dict[str, Any] = {
+        "sequence": 0,
+        "receipt_digest": None,
+        "pending": None,
+        "pending_digest": None,
+        "epoch": 0,
+        "security_epoch": 0,
+        "policies": [],
+        "revocations": [],
+    }
+
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         self.lock = self.path.with_suffix(".lock")
@@ -346,7 +359,11 @@ class FileReplayRegister:
                 tmp.write_text(json.dumps(state))
                 tmp.replace(self.path)
 
-    def _db(self, state: dict[str, Any], database_id: str) -> dict[str, Any]:
+    def _db(
+        self, state: dict[str, Any], database_id: str, create: bool = True
+    ) -> dict[str, Any]:
+        if not create and database_id not in state["databases"]:
+            return copy.deepcopy(self._EMPTY)  # a read never creates state
         return state["databases"].setdefault(
             database_id,
             {
@@ -355,6 +372,9 @@ class FileReplayRegister:
                 "pending": None,
                 "pending_digest": None,
                 "epoch": 0,
+                "security_epoch": 0,
+                "policies": [],
+                "revocations": [],
             },
         )
 
@@ -365,14 +385,50 @@ class FileReplayRegister:
     def head(self, database_id: str) -> RegisterHead:
         self._maybe_fail("head")
         with self._state() as s:
-            d = self._db(s, database_id)
+            d = self._db(s, database_id, create=False)
             return RegisterHead(
                 d["sequence"],
                 d["receipt_digest"],
                 d["pending"],
                 d["epoch"],
                 d["pending_digest"],
+                d["security_epoch"],
             )
+
+    def security_state(self, database_id: str) -> SecurityState:
+        self._maybe_fail("security_state")
+        with self._state() as s:
+            d = self._db(s, database_id, create=False)
+            return SecurityState(
+                d["security_epoch"],
+                tuple(copy.deepcopy(d["policies"])),
+                tuple(copy.deepcopy(d["revocations"])),
+            )
+
+    def advance_security(
+        self,
+        *,
+        database_id: str,
+        expected_epoch: int,
+        kind: str,
+        document: dict[str, Any],
+    ) -> int:
+        self._maybe_fail("advance_security")
+        with self._state() as s:
+            d = self._db(s, database_id)
+            bucket = d["policies"] if kind == "trust_policy" else d["revocations"]
+            if kind not in ("trust_policy", "revocation"):
+                raise rp.ReleaseAuthorityError("authorization_invalid")
+            if document in bucket:  # idempotent retry after a lost response
+                return int(d["security_epoch"])
+            if d["security_epoch"] != expected_epoch:
+                raise rp.ReleaseAuthorityError("security_state_conflict")
+            bucket.append(copy.deepcopy(document))
+            d["security_epoch"] += 1
+            epoch = int(d["security_epoch"])
+        if "advance_security_lost_response" in self.fail_on:
+            raise rp.ReleaseAuthorityError("replay_authority_unavailable")
+        return epoch
 
     def reserve(
         self,
@@ -381,10 +437,13 @@ class FileReplayRegister:
         release_id: str,
         authorization_digest: str,
         expected_sequence: int,
+        expected_security_epoch: int,
     ) -> None:
         self._maybe_fail("reserve")
         with self._state() as s:
             d = self._db(s, database_id)
+            if d["security_epoch"] != expected_security_epoch:
+                raise rp.ReleaseAuthorityError("security_state_changed")
             if release_id in s["revoked"]:
                 raise rp.ReleaseAuthorityError("release_revoked")
             if release_id in s["releases"]:
@@ -454,3 +513,28 @@ class FileReplayRegister:
 
     def snapshot(self) -> dict[str, Any]:
         return json.loads(self.path.read_text())
+
+    def overwrite(self, state: dict[str, Any]) -> None:
+        """Test-only: simulate an external rollback or reset of the register
+        (what a production adapter must make impossible or detectable)."""
+        with self._state() as s:
+            s.clear()
+            s.update(copy.deepcopy(state))
+
+
+class SyntheticExecutionAttestor:
+    """Stands in for a dedicated execution-signing service (Stage C)."""
+
+    def __init__(self, key: Key, *, fail: bool = False, tamper: bool = False) -> None:
+        self.key, self.fail, self.tamper = key, fail, tamper
+
+    def identity(self) -> dict[str, str]:
+        return {"identity": "synthetic-migrator", "run_id": "run-1"}
+
+    def attest(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if self.fail:
+            raise rp.ReleaseAuthorityError("execution_signer_unavailable")
+        p = dict(payload)
+        if self.tamper:
+            p["outcome"] = "failed"
+        return sign(rp.EXECUTION_ATTESTATION, p, self.key)

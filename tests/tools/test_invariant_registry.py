@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from uuid import uuid4
 
 from tools.testing.security.check_invariant_coverage import (
     validate_critical_coverage,
@@ -266,14 +267,8 @@ def _junit(path, cases):
     return path
 
 
-def test_pg_proof_junit_requires_every_enforcing_test_to_run_on_every_major(
-    tmp_path,
-):
-    """FG-RISK-ACCEPTANCE-RLS-001: a -k/-m filter, conftest hook or skip that
-    drops a mandatory PostgreSQL proof test at run time fails, per major."""
+def _inv(tmp_path):
     import yaml
-
-    from tools.ci.check_pg_proof_junit import failures
 
     inv = tmp_path / "inv.yaml"
     inv.write_text(
@@ -300,27 +295,158 @@ def test_pg_proof_junit_requires_every_enforcing_test_to_run_on_every_major(
         ),
         encoding="utf-8",
     )
-    ok = [
-        ("tests.test_a", "test_one", "passed"),
-        ("tests.test_b", "test_two[p1]", "passed"),
-    ]
-    j16 = _junit(tmp_path / "16.xml", ok)
-    assert failures(inv, {"16": j16, "18": _junit(tmp_path / "18.xml", ok)}) == []
+    return inv
+
+
+# the independent, unfiltered collection: test_two has two parametrized cases
+_COLLECTED = [
+    "tests/test_a.py::test_one",
+    "tests/test_b.py::test_two[p1]",
+    "tests/test_b.py::test_two[p2]",
+]
+_OK = [
+    ("tests.test_a", "test_one", "passed"),
+    ("tests.test_b", "test_two[p1]", "passed"),
+    ("tests.test_b", "test_two[p2]", "passed"),
+]
+
+
+def test_pg_proof_junit_requires_every_enforcing_test_to_run_on_every_major(
+    tmp_path,
+):
+    """FG-RISK-ACCEPTANCE-RLS-001 / 001B.1: a -k/-m filter, conftest hook or
+    skip that drops a mandatory PostgreSQL proof case at run time fails, per
+    major and per parametrized case."""
+    from tools.ci.check_pg_proof_junit import failures
+
+    inv = _inv(tmp_path)
+    j16 = _junit(tmp_path / "16.xml", _OK)
+
+    def check(pg18, **kw):
+        return failures(
+            inv,
+            {"16": j16, "18": _junit(tmp_path / f"{uuid4()}.xml", pg18)},
+            collected=kw.pop("collected", _COLLECTED),
+            **kw,
+        )
+
+    assert check(_OK) == []
     cases = {
-        "dropped-on-18": ok[:1],
-        "skipped": [ok[0], ("tests.test_b", "test_two", "skipped")],
-        "one-param-failed": [
-            *ok,
-            ("tests.test_b", "test_two[p2]", "failure"),
-        ],
+        "dropped-on-18": (_OK[:1], {"test_two[p1]", "test_two[p2]"}),
+        "filtered-one-param": (_OK[:2], {"test_two[p2]"}),
+        "skipped-param": (
+            [*_OK[:2], ("tests.test_b", "test_two[p2]", "skipped")],
+            {"test_two[p2] skipped"},
+        ),
+        "failed-param": (
+            [*_OK[:2], ("tests.test_b", "test_two[p2]", "failure")],
+            {"test_two[p2] failed"},
+        ),
+        "error-param": (
+            [*_OK[:2], ("tests.test_b", "test_two[p2]", "error")],
+            {"test_two[p2] failed"},
+        ),
+        "contradictory-duplicate": (
+            [*_OK, ("tests.test_b", "test_two[p1]", "failure")],
+            {"test_two[p1] failed"},
+        ),
+        "parameters-not-collapsed": (
+            [*_OK[:1], ("tests.test_b", "test_two", "passed")],
+            {"test_two[p1]", "test_two[p2]"},
+        ),
+        "similar-name": (
+            [
+                *_OK[:1],
+                *[
+                    ("tests.test_b", n, "passed")
+                    for n in ("test_two_x[p1]", "test_two_x[p2]")
+                ],
+            ],
+            {"test_two[p1]", "test_two[p2]"},
+        ),
+        "other-module": (
+            [
+                *_OK[:1],
+                *[
+                    ("tests.test_bb", n, "passed")
+                    for n in ("test_two[p1]", "test_two[p2]")
+                ],
+            ],
+            {"test_two[p1]", "test_two[p2]"},
+        ),
     }
-    for label, pg18 in cases.items():
-        got = failures(inv, {"16": j16, "18": _junit(tmp_path / f"{label}.xml", pg18)})
-        assert len(got) == 1 and got[0].startswith("PostgreSQL 18: INV-X"), (label, got)
-        assert "tests/test_b.py::test_two" in got[0], (label, got)
-    assert failures(inv, {"16": j16, "18": tmp_path / "absent.xml"}) == [
+    for label, (pg18, expected) in cases.items():
+        got = check(pg18)
+        assert got and all(g.startswith("PostgreSQL 18: INV-X") for g in got), (
+            label,
+            got,
+        )
+        assert all(any(e in g for g in got) for e in expected), (label, got)
+    assert check(_OK, collected=_COLLECTED + ["tests/test_b.py::test_two[p3]"]) != []
+    # a registered test the independent collection does not contain
+    got = check(_OK, collected=_COLLECTED[1:])
+    assert any("tests/test_a.py::test_one is not collected" in g for g in got), got
+
+
+def test_pg_proof_junit_refuses_missing_duplicate_unexpected_majors_and_bad_reports(
+    tmp_path,
+):
+    from tools.ci.check_pg_proof_junit import failures, main
+
+    inv = _inv(tmp_path)
+    j = _junit(tmp_path / "ok.xml", _OK)
+    run = lambda junits: failures(inv, junits, collected=_COLLECTED)  # noqa: E731
+    assert run({"16": j}) == ["PostgreSQL 18: required major has no JUnit report"]
+    assert "PostgreSQL 17: unexpected major" in run({"16": j, "17": j, "18": j})
+    assert run({"16": j, "18": tmp_path / "absent.xml"}) == [
         f"PostgreSQL 18: no JUnit report at {tmp_path / 'absent.xml'}"
     ]
+    (tmp_path / "bad.xml").write_text("<testsuites><testsuite>", encoding="utf-8")
+    assert "malformed JUnit report" in run({"16": j, "18": tmp_path / "bad.xml"})[0]
+    empty = _junit(tmp_path / "empty.xml", [])
+    assert "empty JUnit report" in run({"16": j, "18": empty})[0]
+    coll = tmp_path / "collection.txt"
+    coll.write_text("\n".join(_COLLECTED) + "\n\n3 tests collected\n", encoding="utf-8")
+    base = ["--invariants", str(inv), "--collection", str(coll)]
+    assert main([*base, f"16={j}", f"18={j}"]) == 0
+    with pytest.raises(SystemExit):
+        main([*base, f"16={j}", f"16={j}", f"18={j}"])  # duplicate major
+    assert main([*base, f"16={j}"]) == 1  # missing major
+    assert main([*base, "--require-majors", "16", f"16={j}"]) == 0
+
+
+def test_pg_proof_junit_resolves_class_based_node_ids_exactly(tmp_path):
+    from tools.ci.check_pg_proof_junit import _nodeid
+
+    assert (
+        _nodeid("tests.tools.test_invariant_registry", "test_x[a]")
+        == "tests/tools/test_invariant_registry.py::test_x[a]"
+    )
+    assert (
+        _nodeid("tests.tools.test_invariant_registry.TestK", "test_x")
+        == "tests/tools/test_invariant_registry.py::TestK::test_x"
+    )
+
+
+def test_pg_proof_junit_independent_collection_expands_the_real_registry():
+    """The real registry: every migrations-replay entry is collected by an
+    unfiltered collection of its module, including every parametrized case."""
+    from pathlib import Path
+
+    from tools.ci.check_pg_proof_junit import collect, expand, required_tests
+
+    registered = required_tests(Path("tools/testing/policy/invariants.yaml"))
+    modules = sorted({n.split("::")[0] for ids in registered.values() for n in ids})
+    required, missing = expand(registered, collect(modules))
+    assert missing == []
+    cases = required["INV-RELEASE-TRUST-CONTINUITY-001"]
+    assert any(
+        c.startswith(
+            "tests/test_release_trust_continuity_postgres.py::"
+            "test_tampered_empty_authority_is_never_adopted["
+        )
+        for c in cases
+    )
 
 
 def test_pg_proof_junit_reads_the_real_registry():

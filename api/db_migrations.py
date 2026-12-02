@@ -102,7 +102,7 @@ def _apply_on(conn, snapshot: Sequence[Any] | None, governed: object) -> list[st
     if pending:
         from api.release_state import require_governance_for_change
 
-        require_governance_for_change(conn, governed)
+        require_governance_for_change(conn, governed, os.environ)
     by_path = (
         {m.version: m.path for m in _load_migrations()} if snapshot is None else {}
     )

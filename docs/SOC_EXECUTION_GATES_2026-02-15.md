@@ -9432,3 +9432,25 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - A database superuser can still execute DDL directly; that is detected, not prevented.
 
 **Production:** not changed. **Merge is BLOCKED:** the auto-deployed legacy boot would apply 0214 ungoverned.
+
+## 2026-12-02 - fix(security): restore-resistant trust continuity and legacy schema authority containment (FG-PRODUCTION-RELEASE-AUTHORITY-001B.1)
+
+**Scope:**
+- `api/release_state.py`: the external register contract gains the security state (trust-policy chain, revocations, monotonic security epoch, compare-and-set append) and `security_continuity` (database replica must equal the register); `ungoverned_change_refusal` (pre-bootstrap production-capable targets are governed); `authority_conformance` (bootstrap adoption).
+- `api/release_protocol.py`: revocation by key material; refusal of reintroduced revoked keys; dedicated `execution_attest` purpose and `execution_attestation` documents; receipts v2 bind the security state; the offline verifier reports separate, evidence-bounded claims.
+- `api/schema_migrator.py`: register-first revocation, trust update and bootstrap policy; continuity on admission, execution (start and pre-commit), recovery and reconcile; reconcile re-records the register's signed documents; measured-ledger postflight; post-commit execution attestation.
+- `api/db.py`, `api/db_migrations.py`: every legacy path applies the same ungoverned-change rule; a production-capable boot with nothing to change issues no DDL and no grants.
+- `tools/ci/check_pg_proof_junit.py`: exact-case PostgreSQL execution proof from an independent unfiltered collection; PG16 and PG18 required exactly once.
+- `tools/release/check_deployment_containment.py` (new): containment evidence contract; never reports PASS.
+- `tools/release/verify_release_receipts.py`: revocation history, execution attestations, environment assertion.
+- `.github/workflows/ci.yml`: the new proof module on PG16 and PG18 (**CI workflow change**).
+- `.github/workflows/docker-ci.yml`: the compose CI job declares its own freshly created database disposable before the production-profile stack constructs it (**CI workflow change**).
+- The invariant `INV-RELEASE-TRUST-CONTINUITY-001`; tests; record `docs/security/FG_PRODUCTION_RELEASE_AUTHORITY_001B_1.md`.
+
+**No migration.** 0214 and every historical migration are byte-identical.
+
+**Limits:**
+- No production register, independent anchor, signing keys, execution attestor or artifact verifier exist (Stage C): the command line still refuses every governed mutation.
+- A pre-bootstrap production API boot with a pending migration or a missing model table now refuses to start (`production_target_requires_governance`).
+
+**Production:** not changed. **Merge is BLOCKED** until deployment containment is independently verified and the founder authorizes merge.

@@ -1,3 +1,26 @@
+## fix(security): FG-PRODUCTION-RELEASE-AUTHORITY-001B.1 — enforce restore-resistant trust continuity and contain legacy schema authority
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED. Base `main` `0bacd81f8` (#954). No migration. **Merge BLOCKED** until production deployment containment is independently verified and the founder authorizes merge.
+- **Defects (reproduced against `0bacd81f` on PG16 and PG18 in a disposable worktree):**
+  - D1 (P0): a restore before a signer revocation restored the revoked signer; a fresh release id signed by it executed.
+  - D3 (P0): `accept_restored_state` recovery accepted a rolled-back trust policy.
+  - D4 (P0, deployment gap): legacy boot/CLI changed a never-bootstrapped production-capable database (`FG_ENV=prod` and unset).
+  - D2: revoked key material re-listed under a new id signed again.
+  - D5: bootstrap adopted a tampered empty authority schema.
+  - D6: postflight trusted the executor's own applied set; D7: offline verifier used the latest policy for historical approvals; D8: PG proof checker stripped parameters and accepted any majors.
+- **Fix:**
+  - Register-first trust continuity (`api/release_state.py` `SecurityState`, `security_continuity`; `api/schema_migrator.py`): revocations, trust updates and the bootstrap policy appended at the register by compare-and-set on a security epoch; the database replica must equal it everywhere; `--reconcile` re-records signed documents; recovery never accepts an older security state; reservations bind the epoch, executions re-read it before commit.
+  - Revocation by key material; `refuse_revoked_reintroduction` (`api/release_protocol.py`).
+  - `ungoverned_change_refusal` for every legacy path; production-capable compatible boot issues no DDL/grants (`api/db.py`, `api/db_migrations.py`).
+  - `authority_conformance` for bootstrap adoption; prior external history blocks re-bootstrap.
+  - Receipts v2 bind the security state; dedicated `execution_attest` purpose and post-commit `execution_attestation` (contract, synthetic signer in tests); claim-separated offline verifier.
+  - Measured-ledger postflight.
+  - `tools/ci/check_pg_proof_junit.py` exact-case proof from an independent collection; `tools/release/check_deployment_containment.py`.
+- **CI change:** new module in both PG proof steps (`ci.yml`); the compose CI job declares its own fresh database disposable (`docker-ci.yml`).
+- **Tests changed with authority moved:** Stage A helper declares `FG_ENV=test`; Stage B clone/interleave/out-of-band-policy expectations strengthened (continuity refuses first; an in-flight execution now aborts on revocation); synthetic register reads no longer create state.
+- **Proof:** see `docs/security/FG_PRODUCTION_RELEASE_AUTHORITY_001B_1.md` §13 (PG16/PG18, mutation campaign 48 executed / 0 surviving, performance, gates, affected shards).
+- **Not done (Stage C):** production register + independent anchor, signing keys, execution attestor, artifact verifier, CI attestation, migrator service, bootstrap, restricted runtime, credential removal; production reconciliation of the #954 auto-deploy.
+
 ## fix(security): FG-PRODUCTION-RELEASE-AUTHORITY-001B — enforce signed release authorization and replay-resistant schema execution
 
 - **Authorization:**
