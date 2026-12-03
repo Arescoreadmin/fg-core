@@ -937,6 +937,64 @@ def test_release_gate_verification_database_is_declared_only_when_pristine(
         assert comment(db) == before
 
 
+def test_release_lane_postgres_tests_require_the_database_of_their_run(
+    world: dict[str, Any],
+) -> None:
+    """FG-RELEASE-GATE-REPAIR-001 (RG-07/RG-08): the release lane runs
+    tests/postgres against the database it verified and bound to its run
+    (ALTER DATABASE ... SET fg.dbverify_project). A database answering on the
+    published port that is not bound to that run fails the lane (never a skip);
+    the bound database passes it."""
+    cl = world["cluster"]
+    db = cl.create_db(template=world["t0213"])
+
+    def lane(expect: str) -> subprocess.CompletedProcess[str]:
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("FG_DB", "DATABASE_URL", "PYTHONPATH", "FG_POSTGRES"))
+        }
+        env.update(
+            FG_POSTGRES_TESTS="1",
+            FG_POSTGRES_DSN=cl.su(db),
+            FG_POSTGRES_EXPECT_PROJECT=expect,
+            FG_ENV="test",
+        )
+        return subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                "tests/postgres",
+            ],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+
+    out = lane("fg-dbverify-run-a")
+    assert out.returncode != 0 and "not bound to verification run" in out.stdout
+    assert " skipped" not in out.stdout.splitlines()[-1]
+    cl.sql(db, f"ALTER DATABASE {db} SET fg.dbverify_project = 'fg-dbverify-run-b'")
+    out = lane("fg-dbverify-run-a")
+    assert out.returncode != 0 and "not bound to verification run" in out.stdout
+    cl.sql(db, f"ALTER DATABASE {db} SET fg.dbverify_project = 'fg-dbverify-run-a'")
+    out = lane("fg-dbverify-run-a")
+    # bound: the binding check passes and the lane's tests execute (never
+    # skip). Their full pass needs the lane's restricted runtime role (this
+    # cluster helper connects as a superuser, which
+    # test_tenant_isolation_postgres correctly rejects); the real lane runs
+    # them all to PASS (record §7.5).
+    assert "not bound to verification run" not in out.stdout
+    summary = out.stdout.splitlines()[-1]
+    assert " skipped" not in summary and " passed" in summary, summary
+
+
 def test_compatible_production_boot_issues_no_ddl_and_missing_tables_refuse(
     world: dict[str, Any],
 ) -> None:

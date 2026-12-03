@@ -4,9 +4,18 @@
 - **What:**
   - Program FG-CUSTOMER-ONE-001 registered at Level 2 (`customer_one/customer_one_program.yaml`), with the UNAUDITED gap register (`customer_one/customer_one_gap_register.json`).
   - `roadmap_authority.yaml` gains the program pointer, the precedence sources and one `next_sequence` item: the read-only master audit FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001.
-  - Validator `tools/ci/check_customer_one_program.py` with 36 tests; 10/10 validator mutations detected.
+  - Validator `tools/ci/check_customer_one_program.py` with 37 tests; 10/10 validator mutations detected.
   - Docs: the program plan and the audit specification.
 - **Not done:** no audit was performed and no findings were recorded. No existing authority item changed. EXECUTION_STATE.json (Level 5, stale since 2026-07-15) is not used as program state.
+
+## fix(ci): FG-RELEASE-GATE-REPAIR-001A — execute the release lane's PostgreSQL tests, bind readiness to the verified target, isolate concurrent verification
+
+- **Authorization:** REPAIR (FG-RELEASE-GATE-REPAIR-001 final acceptance addendum). Base `main` `d85a36888` (#956 merged 2026-12-03T17:03Z; first post-merge `frostgate-release-images` run 47157923054 succeeded). No migration. **Merge BLOCKED** until production deployment containment is independently verified and the founder authorizes merge.
+- **RG-07:** `db-postgres-test` had never executed its PostgreSQL tests on `main` (all 169 `Makefile` versions checked): `FG_POSTGRES_TESTS` was unset, and an unreachable database was a skip, so 11/11 skipped with rc 0 (this includes #956's successful post-merge run). The lane now runs `tests/postgres` against the verified database over an ephemeral loopback port (`docker-compose.dbverify.yml`) with an exact-membership proof (`tools/ci/check_pg_lane_junit.py`). The conftest fails, never skips, when enabled and unreachable or unbound. Migrate and assert use `--build`: an injected failing migration was hidden by a stale image.
+- **RG-08:** `scripts/postgres/verification_target.sh` binds readiness to the exact container (labels, creation time, in-container `pg_isready`, database name, cluster system identifier, loopback port from the container id). It re-verifies before and after migrate, assert and tests, and stamps the database with the run (`fg.dbverify_project`), which the TCP test client verifies.
+- **RG-09:** per-run compose project; a project with existing resources is refused; owner-marked cleanup removes only this invocation's resources, including after failure.
+- **Own defect caught:** a unit test used `make -n`, which under `.ONESHELL` executed the lane and created 14 local projects. They were removed via owner-checked cleanup, and the test now uses `--eval`.
+- **Proof:** `docs/security/FG_RELEASE_GATE_REPAIR_001.md` §7.
 
 ## fix(ci): FG-RELEASE-GATE-REPAIR-001 — restore release gate execution and secure failure evidence
 

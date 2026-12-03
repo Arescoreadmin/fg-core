@@ -208,7 +208,7 @@ next_sequence:
       to the revenue repository (A07 evidence comes through the founder or the
       Codex handoff), or any change to FG_RESULT_TRUTH_GATE gates, the release
       authority program or any security requirement.
-    parallel_with: ["FG-RELEASE-GATE-REPAIR-001A", "production containment and Stage C"]
+    parallel_with: ["production deployment containment", "production schema reconciliation", "Stage C"]
     acceptance:
       - "Every audit stream A01-A09 produces verified findings, existing capabilities, missing capabilities, dependencies, risk classifications, acceptance criteria and recommended actions"
       - "Every gap in the register carries source evidence and validates under tools/ci/check_customer_one_program.py"

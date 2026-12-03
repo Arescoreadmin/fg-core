@@ -9472,6 +9472,21 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 
 **Production:** not changed. **Merge is BLOCKED** until deployment containment is independently verified and the founder authorizes merge.
 
+## 2026-12-03 - fix(ci): release lane PostgreSQL execution, readiness identity and concurrent isolation (FG-RELEASE-GATE-REPAIR-001A)
+
+**Scope:**
+- `Makefile`: `db-postgres-*` lane per-run project; refusal of existing projects; owner-marked cleanup (also after failure); bound-target checks before and after migrate, assert and tests; `--build` for migrate and assert; `db-postgres-test` runs `tests/postgres` enabled against the verified target with exact-membership proof.
+- `docker-compose.dbverify.yml` (new): the lane's PostgreSQL is published on an ephemeral loopback port (lane-only bridge network).
+- `scripts/postgres/verification_target.sh` (new): readiness and identity bound to the exact container and database.
+- `tools/ci/check_pg_lane_junit.py` (new): fails on zero passed, missing, skipped or failed cases.
+- `tests/postgres/conftest.py`: enabled tests fail, never skip, on an unreachable or unbound database.
+
+**No migration. No release-authority control changed. No workflow change.**
+
+**Limits:** concurrent runs from different source trees share the `frostgate-core:latest` image tag. The disposable marker is mutable metadata.
+
+**Production:** not changed. **Merge is BLOCKED** until deployment containment is independently verified and the founder authorizes merge.
+
 ## 2026-12-03 - chore(roadmap): register the first-client commercial readiness program (FG-CUSTOMER-ONE-ROADMAP-001)
 
 **Scope:**

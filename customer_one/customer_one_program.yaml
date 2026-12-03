@@ -94,8 +94,8 @@ phases:
       - "FG-PRODUCTION-RELEASE-AUTHORITY-001B merged #954 (0bacd81f8)"
       - "FG-PRODUCTION-RELEASE-AUTHORITY-001B.1 merged #955 (4436b1572)"
       - "FG-RELEASE-GATE-REPAIR-001 merged #956 (d85a36888); post-merge frostgate-release-images run 47157923054 succeeded"
-      - "FG-RELEASE-GATE-REPAIR-001A open as draft #957 (release lane PostgreSQL execution, readiness identity, concurrent isolation)"
-    open_items: ["FG-RELEASE-GATE-REPAIR-001A (#957)"]
+      - "FG-RELEASE-GATE-REPAIR-001A merged #957 (fead993e9) (release lane PostgreSQL execution, readiness identity, concurrent isolation)"
+    open_items: ["Post-merge frostgate-release-images run 47184553201 for fead993e9 (first CI run executing the release lane's PostgreSQL tests): in progress at registration"]
   - id: C1-01
     name: "Production security containment and applicable activation"
     depends_on: [C1-00]
@@ -357,10 +357,9 @@ selection:
     - "Estimated effort (smaller first)"
     - "Independent acceptance requirements"
   tie_break: "Gap ID ascending"
-  active_emergency_repairs:
-    - id: "FG-RELEASE-GATE-REPAIR-001A"
-      pr: "#957"
-      note: "Draft; REPAIR class; merge blocked until production deployment containment is verified and the founder authorizes merge."
+  # In-flight REPAIR-class work proposed ahead of everything else. Empty at
+  # registration: FG-RELEASE-GATE-REPAIR-001A (#957) merged as fead993e9.
+  active_emergency_repairs: []
 
 integrity_rules:
   - "Unique gap IDs"

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timedelta
@@ -978,14 +979,14 @@ exit 9
         env = {
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "FAKE_LOG": str(log),
-            "COMPOSE_PROJECT_NAME": "fg-dbverify",
+            "COMPOSE_PROJECT_NAME": "fg-dbverify-t1",
             "POSTGRES_USER": "fg_user",
             "POSTGRES_DB": "frostgate",
             "FAKE_PS_IDS": "c0ffee",
-            "FAKE_LABEL": "fg-dbverify",
+            "FAKE_LABEL": "fg-dbverify-t1",
             "FAKE_CREATED": after,
-            "FAKE_VOLS": "fg-dbverify_fg_pgdata",
-            "FAKE_VLABEL": "fg-dbverify",
+            "FAKE_VOLS": "fg-dbverify-t1_fg_pgdata",
+            "FAKE_VLABEL": "fg-dbverify-t1",
             "FAKE_VCREATED": "2027-01-15T08:00:04Z",
         }
         env.update(over)
@@ -1009,11 +1010,15 @@ exit 9
         [
             (
                 {"COMPOSE_PROJECT_NAME": "fg-core"},
-                "not a dedicated fg-dbverify project",
+                "not a per-run fg-dbverify-<run> project",
             ),
             (
                 {"COMPOSE_PROJECT_NAME": "fg-dbverifyx"},
-                "not a dedicated fg-dbverify project",
+                "not a per-run fg-dbverify-<run> project",
+            ),
+            (
+                {"COMPOSE_PROJECT_NAME": "fg-dbverify"},
+                "not a per-run fg-dbverify-<run> project",
             ),
             ({"FAKE_PS_IDS": ""}, "exactly one postgres container"),
             ({"FAKE_PS_IDS": "a\nb"}, "exactly one postgres container"),
@@ -1026,6 +1031,7 @@ exit 9
         ids=[
             "foreign-project",
             "lookalike-project",
+            "shared-unsuffixed-project",
             "no-container",
             "two-containers",
             "foreign-container",
@@ -1050,7 +1056,7 @@ exit 9
             ["bash", str(self.SCRIPT), "yesterday"],
             env={
                 **os.environ,
-                "COMPOSE_PROJECT_NAME": "fg-dbverify",
+                "COMPOSE_PROJECT_NAME": "fg-dbverify-t1",
                 "POSTGRES_USER": "u",
                 "POSTGRES_DB": "d",
             },
@@ -1061,72 +1067,623 @@ exit 9
         assert out.returncode == 3 and "not an epoch" in out.stderr
 
 
-class TestVerificationLaneIsolation:
-    """The real Makefile db-postgres-up recipe, run against a stub `docker`:
-    a non-dedicated compose project is refused before `down -v`, and every
-    compose call is scoped to the dedicated verification project."""
+# ---------------------------------------------------------------------------
+# FG-RELEASE-GATE-REPAIR-001 addendum (RG-07, RG-08, RG-09)
+# ---------------------------------------------------------------------------
 
-    REPO = Path(__file__).parent.parent
+REPO_ROOT = Path(__file__).parent.parent
 
-    def _make(self, tmp_path: Path, *args: str) -> tuple[int, list[str]]:
-        import shutil
+
+def _stub(path: Path, body: str) -> None:
+    path.write_text(body)
+    path.chmod(0o755)
+
+
+class TestPostgresLaneProof:
+    """RG-07: tools/ci/check_pg_lane_junit.py — required membership comes from
+    an independent collection; the report must show every case passed."""
+
+    COLLECTED = [
+        "tests/postgres/test_a.py::test_one",
+        "tests/postgres/test_a.py::test_two[x]",
+    ]
+
+    def _junit(self, tmp_path: Path, cases: dict[str, str]) -> Path:
+        rows = []
+        for nodeid, outcome in cases.items():
+            mod, name = nodeid.split("::")
+            cls = mod.removesuffix(".py").replace("/", ".")
+            child = {
+                "passed": "",
+                "skipped": '<skipped message="s"/>',
+                "failed": '<failure message="f"/>',
+                "error": '<error message="e"/>',
+            }[outcome]
+            rows.append(f'<testcase classname="{cls}" name="{name}">{child}</testcase>')
+        p = tmp_path / "lane.xml"
+        p.write_text(
+            "<testsuites><testsuite>" + "".join(rows) + "</testsuite></testsuites>"
+        )
+        return p
+
+    def _fail(self, tmp_path: Path, cases: dict[str, str]) -> list[str]:
+        from tools.ci.check_pg_lane_junit import lane_failures
+
+        return lane_failures(self.COLLECTED, self._junit(tmp_path, cases))
+
+    def test_all_required_cases_passed(self, tmp_path: Path) -> None:
+        assert self._fail(tmp_path, dict.fromkeys(self.COLLECTED, "passed")) == []
+
+    def test_zero_executed_fails(self, tmp_path: Path) -> None:
+        from tools.ci.check_pg_lane_junit import lane_failures
+
+        p = tmp_path / "empty.xml"
+        p.write_text("<testsuites><testsuite/></testsuites>")
+        assert lane_failures(self.COLLECTED, p)
+        assert lane_failures([], self._junit(tmp_path, {}))
+
+    def test_all_skipped_fails(self, tmp_path: Path) -> None:
+        f = self._fail(tmp_path, dict.fromkeys(self.COLLECTED, "skipped"))
+        assert any("skipped" in x for x in f)
+        assert any("zero PostgreSQL lane cases passed" in x for x in f)
+
+    @pytest.mark.parametrize("outcome", ["skipped", "failed", "error"])
+    def test_one_bad_case_fails(self, tmp_path: Path, outcome: str) -> None:
+        cases = dict.fromkeys(self.COLLECTED, "passed")
+        cases[self.COLLECTED[1]] = outcome
+        assert self._fail(tmp_path, cases)
+
+    def test_missing_case_fails(self, tmp_path: Path) -> None:
+        f = self._fail(tmp_path, {self.COLLECTED[0]: "passed"})
+        assert any("did not execute" in x for x in f)
+
+    def test_unexpected_case_fails(self, tmp_path: Path) -> None:
+        cases = dict.fromkeys(self.COLLECTED, "passed")
+        cases["tests/postgres/test_a.py::test_extra"] = "passed"
+        assert any(
+            "not in the independent collection" in x
+            for x in self._fail(tmp_path, cases)
+        )
+
+    def test_malformed_report_fails(self, tmp_path: Path) -> None:
+        from tools.ci.check_pg_lane_junit import lane_failures
+
+        p = tmp_path / "bad.xml"
+        p.write_text("<testsuites><testsuite>")
+        assert lane_failures(self.COLLECTED, p)
+
+    def test_real_lane_membership_is_collected_independently(self) -> None:
+        from tools.ci.check_pg_proof_junit import collect
+
+        ids = collect(["tests/postgres"])
+        assert len(ids) >= 11 and all(i.startswith("tests/postgres/") for i in ids)
+
+    def test_enabled_but_unreachable_database_fails_not_skips(
+        self, tmp_path: Path
+    ) -> None:
+        """The pre-repair false success: enabled tests against an unreachable
+        database were skipped (rc 0). Now they error, and the proof fails."""
         import subprocess
 
-        work = tmp_path / "w"
-        (work / "scripts/postgres").mkdir(parents=True)
-        shutil.copy(self.REPO / "Makefile", work / "Makefile")
-        (work / ".env").write_text("# placeholder: the recipe must not write one\n")
-        log = tmp_path / "docker.log"
-        log.write_text("")
-        bin_dir = tmp_path / "bin"
-        bin_dir.mkdir()
-        stub = (
-            "#!/usr/bin/env bash\n"
-            'echo "project=${COMPOSE_PROJECT_NAME:-<default>} $*" >> "$FAKE_LOG"\n'
-            '[ "$1 $2" = "compose exec" ] && cat >/dev/null\n'
-            "exit 0\n"
-        )
-        for path, body in (
-            (bin_dir / "docker", stub),
-            (work / "scripts/wait_for_postgres.sh", "#!/usr/bin/env bash\nexit 0\n"),
-            (
-                work / "scripts/postgres/declare_verification_database.sh",
-                '#!/usr/bin/env bash\necho "project=${COMPOSE_PROJECT_NAME:-<default>}'
-                ' declare $1" >> "$FAKE_LOG"\n',
-            ),
-        ):
-            path.write_text(body)
-            path.chmod(0o755)
+        from tools.ci.check_pg_lane_junit import lane_failures
+
+        junit = tmp_path / "unreachable.xml"
         env = {
-            "PATH": f"{bin_dir}:{os.environ['PATH']}",
-            "HOME": str(tmp_path),
-            "FAKE_LOG": str(log),
+            **{
+                k: v
+                for k, v in os.environ.items()
+                if not k.startswith(("FG_", "DATABASE_URL"))
+            },
+            "FG_POSTGRES_TESTS": "1",
+            "FG_POSTGRES_DSN": "postgresql+psycopg://u:p@127.0.0.1:1/none",
+            "FG_ENV": "test",
         }
         out = subprocess.run(
-            ["make", "-s", "-C", str(work), "db-postgres-up", *args],
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                "tests/postgres/test_append_only_postgres.py",
+                "--junitxml",
+                str(junit),
+            ],
+            cwd=REPO_ROOT,
             env=env,
             capture_output=True,
             text=True,
             timeout=120,
         )
-        return out.returncode, log.read_text().splitlines()
+        assert out.returncode != 0, out.stdout[-500:]
+        assert "skipped" not in out.stdout.splitlines()[-1]
+        assert lane_failures(
+            [
+                "tests/postgres/test_append_only_postgres.py::test_append_only_blocks_update_delete"
+            ],
+            junit,
+        )
 
-    def test_non_dedicated_project_is_refused_before_down(self, tmp_path: Path) -> None:
-        for name in ("fg-core", "frostgate", "fg-dbverifyx"):
-            rc, calls = self._make(tmp_path / name, f"FG_DBVERIFY_PROJECT={name}")
-            assert rc != 0, name
-            assert not any(" down" in c for c in calls), calls
 
-    def test_every_compose_call_is_scoped_to_the_dedicated_project(
+class TestVerificationTargetIdentity:
+    """RG-08: scripts/postgres/verification_target.sh against a stub `docker`.
+    Readiness and identity come only from the project's own container."""
+
+    SCRIPT = REPO_ROOT / "scripts/postgres/verification_target.sh"
+    START = 1_800_000_000
+    STUB = r"""#!/usr/bin/env bash
+echo "$*" >> "$FAKE_LOG"
+case "$1 $2" in
+  "compose ps") printf '%s' "$FAKE_PS_IDS"; exit 0 ;;
+  "compose exec")
+    shift 2
+    case "$*" in
+      *pg_isready*) exit "${FAKE_READY_RC:-0}" ;;
+      *system_identifier*) echo "$FAKE_IDENTITY"; exit 0 ;;
+      *current_setting*) echo "$FAKE_BOUND"; exit 0 ;;
+      *proj=*) cat >/dev/null; echo BOUND >> "$FAKE_LOG"; exit 0 ;;
+    esac
+    exit 7 ;;
+esac
+case "$1" in
+  inspect)
+    case "$3" in
+      *com.docker.compose.project*) echo "$FAKE_LABEL" ;;
+      *com.docker.compose.service*) echo "$FAKE_SERVICE" ;;
+      *.Created*) echo "$FAKE_CREATED" ;;
+      *.State.Running*) echo "$FAKE_RUNNING" ;;
+    esac
+    exit 0 ;;
+  port) [ -n "$FAKE_PORT" ] && echo "$FAKE_PORT"; exit 0 ;;
+esac
+exit 9
+"""
+
+    def _env(self, tmp_path: Path, **over: str) -> dict[str, str]:
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        _stub(bin_dir / "docker", self.STUB)
+        (tmp_path / "docker.log").write_text("")
+        env = {
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "FAKE_LOG": str(tmp_path / "docker.log"),
+            "COMPOSE_PROJECT_NAME": "fg-dbverify-t1",
+            "POSTGRES_USER": "fg_user",
+            "POSTGRES_DB": "frostgate",
+            "FG_DBVERIFY_READY_TIMEOUT": "3",
+            "FAKE_PS_IDS": "c0ffee",
+            "FAKE_LABEL": "fg-dbverify-t1",
+            "FAKE_SERVICE": "postgres",
+            "FAKE_CREATED": "2027-01-15T08:00:05.1Z",
+            "FAKE_RUNNING": "true",
+            "FAKE_READY_RC": "0",
+            "FAKE_IDENTITY": "frostgate|7300000000000000001",
+            "FAKE_BOUND": "fg-dbverify-t1",
+            "FAKE_PORT": "127.0.0.1:41234",
+        }
+        env.update(over)
+        return env
+
+    def _run(self, env: dict[str, str], *args: str) -> tuple[int, str, str]:
+        import subprocess
+
+        out = subprocess.run(
+            ["bash", str(self.SCRIPT), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        return out.returncode, out.stdout, out.stderr
+
+    def _ready(self, tmp_path: Path, **over: str) -> tuple[int, str, Path]:
+        state = tmp_path / "t.target"
+        rc, out, err = self._run(
+            self._env(tmp_path, **over), "ready", str(self.START), str(state)
+        )
+        return rc, out + err, state
+
+    def test_correct_container_ready_records_its_identity(self, tmp_path: Path) -> None:
+        rc, out, state = self._ready(tmp_path)
+        assert rc == 0, out
+        rec = dict(ln.split("=", 1) for ln in state.read_text().split())
+        assert rec == {
+            "PROJECT": "fg-dbverify-t1",
+            "CID": "c0ffee",
+            "SYSID": "7300000000000000001",
+            "PORT": "41234",
+            "DB": "frostgate",
+        }
+
+    @pytest.mark.parametrize(
+        "over, code, why",
+        [
+            (
+                {"FAKE_PS_IDS": ""},
+                4,
+                "no postgres container",
+            ),  # unrelated :5432 irrelevant
+            ({"FAKE_RUNNING": "false"}, 4, "is not running"),
+            ({"FAKE_READY_RC": "2"}, 4, "not accepting connections"),
+            ({"FAKE_PS_IDS": "a\nb"}, 3, "exactly one postgres container"),
+            ({"FAKE_LABEL": "fg-core"}, 3, "does not belong"),
+            ({"FAKE_SERVICE": "redis"}, 3, "not the postgres service"),
+            ({"FAKE_CREATED": "2026-01-01T00:00:00Z"}, 3, "predates"),
+            (
+                {"FAKE_IDENTITY": "postgres|7300000000000000001"},
+                3,
+                "unexpected database identity",
+            ),
+            ({"FAKE_IDENTITY": "frostgate|"}, 3, "no cluster system identifier"),
+            ({"FAKE_PORT": ""}, 3, "expected one published port"),
+            ({"FAKE_PORT": "0.0.0.0:41234"}, 3, "not loopback-only"),
+            ({"COMPOSE_PROJECT_NAME": "fg-dbverify"}, 3, "not a per-run"),
+        ],
+        ids=[
+            "intended-missing",
+            "not-running",
+            "not-ready",
+            "two-containers",
+            "wrong-project",
+            "wrong-service",
+            "stale",
+            "wrong-database",
+            "no-sysid",
+            "no-port",
+            "public-port",
+            "unsuffixed-project",
+        ],
+    )
+    def test_ready_refuses_anything_but_the_exact_target(
+        self, tmp_path: Path, over: dict[str, str], code: int, why: str
+    ) -> None:
+        rc, out, state = self._ready(tmp_path, **over)
+        assert rc == code and why in out, (rc, out)
+        assert not state.exists()
+
+    @pytest.mark.parametrize(
+        "over, why",
+        [
+            ({"FAKE_PS_IDS": "d00d"}, "replaced or missing"),
+            ({"FAKE_PS_IDS": ""}, "replaced or missing"),
+            ({"FAKE_RUNNING": "false"}, "not running"),
+            ({"FAKE_IDENTITY": "frostgate|7300000000000000002"}, "identity changed"),
+            ({"FAKE_PORT": "127.0.0.1:50000"}, "published port changed"),
+            ({"FAKE_BOUND": "fg-dbverify-other"}, "not bound to this verification run"),
+            ({"COMPOSE_PROJECT_NAME": "fg-dbverify-t2"}, "belongs to 'fg-dbverify-t1'"),
+        ],
+        ids=[
+            "replaced",
+            "missing",
+            "stopped",
+            "identity",
+            "port",
+            "other-run",
+            "other-project",
+        ],
+    )
+    def test_check_refuses_any_change_of_the_bound_target(
+        self, tmp_path: Path, over: dict[str, str], why: str
+    ) -> None:
+        rc, out, state = self._ready(tmp_path)
+        assert rc == 0, out
+        rc, o, e = self._run(
+            self._env(tmp_path, **over), "check", str(state), "--bound"
+        )
+        assert rc == 3 and why in o + e, (rc, o + e)
+
+    def test_dsn_is_built_only_from_the_verified_target(self, tmp_path: Path) -> None:
+        rc, out, state = self._ready(tmp_path)
+        env = self._env(
+            tmp_path,
+            FG_DB_URL="postgresql+psycopg://x:y@203.0.113.9/prod",
+            FG_POSTGRES_DSN="postgresql+psycopg://x:y@203.0.113.9/prod",
+        )
+        rc, o, e = self._run(env, "dsn", str(state), "fg_app", "pw")
+        assert (
+            rc == 0
+            and o.strip() == "postgresql+psycopg://fg_app:pw@127.0.0.1:41234/frostgate"
+        )
+        rc, o, e = self._run(
+            self._env(tmp_path, FAKE_BOUND=""), "dsn", str(state), "fg_app", "pw"
+        )
+        assert rc == 3 and "postgresql" not in o
+
+    def test_bind_stamps_the_run_after_verifying_the_target(
         self, tmp_path: Path
     ) -> None:
-        rc, calls = self._make(tmp_path)
+        rc, out, state = self._ready(tmp_path)
+        rc, o, e = self._run(self._env(tmp_path), "bind", str(state))
+        assert rc == 0 and "BOUND" in (tmp_path / "docker.log").read_text()
+        rc, o, e = self._run(
+            self._env(tmp_path, FAKE_PS_IDS="d00d"), "bind", str(state)
+        )
+        assert rc == 3
+
+
+class TestVerificationLaneLifecycle:
+    """RG-09 + lane wiring: the real Makefile recipes against stub `docker`
+    and stub lane scripts."""
+
+    def _work(
+        self, tmp_path: Path, existing: str = ""
+    ) -> tuple[Path, Path, dict[str, str]]:
+        import shutil
+
+        work = tmp_path / "w"
+        (work / "scripts/postgres").mkdir(parents=True)
+        shutil.copy(REPO_ROOT / "Makefile", work / "Makefile")
+        (work / ".env").write_text("# placeholder: the recipe must not write one\n")
+        log = tmp_path / "calls.log"
+        log.write_text("")
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        _stub(
+            bin_dir / "docker",
+            "#!/usr/bin/env bash\n"
+            'echo "docker project=${COMPOSE_PROJECT_NAME:-<default>} files=${COMPOSE_FILE:-<default>} $*" >> "$FAKE_LOG"\n'
+            'case "$*" in *"label=com.docker.compose.project="*) printf "%s" "$FAKE_EXISTING" ;; esac\n'
+            '[ "$1 $2" = "compose exec" ] && cat >/dev/null\n'
+            "exit 0\n",
+        )
+        for name in ("declare_verification_database.sh", "verification_target.sh"):
+            _stub(
+                work / "scripts/postgres" / name,
+                "#!/usr/bin/env bash\n"
+                f'echo "{name} project=$COMPOSE_PROJECT_NAME $*" >> "$FAKE_LOG"\n'
+                '[ "$1" = dsn ] && echo "postgresql+psycopg://stub@127.0.0.1:1/x"\n'
+                "exit 0\n",
+            )
+        env = {
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "FAKE_LOG": str(log),
+            "FAKE_EXISTING": existing,
+        }
+        return work, log, env
+
+    def _make(self, work: Path, env: dict[str, str], *args: str) -> int:
+        import subprocess
+
+        return subprocess.run(
+            ["make", "-s", "-C", str(work), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        ).returncode
+
+    def test_up_binds_every_step_to_one_per_run_project(self, tmp_path: Path) -> None:
+        work, log, env = self._work(tmp_path)
+        assert (
+            self._make(
+                work,
+                env,
+                "db-postgres-up",
+                "DBV_RUN=r1",
+                "FG_DBVERIFY_PROJECT=fg-dbverify-r1",
+            )
+            == 0
+        )
+        calls = log.read_text().splitlines()
+        assert all("project=fg-dbverify-r1" in c for c in calls), calls
+        compose = [c for c in calls if " compose " in c]
+        assert compose and all(
+            "files=docker-compose.yml:docker-compose.dbverify.yml" in c for c in compose
+        )
+        assert not any(" down" in c for c in calls)  # never destroys at start
+        order = [
+            next(i for i, c in enumerate(calls) if k in c)
+            for k in (
+                "compose up -d postgres",
+                "verification_target.sh project=fg-dbverify-r1 ready",
+                "declare_verification_database.sh",
+                "verification_target.sh project=fg-dbverify-r1 bind",
+            )
+        ]
+        assert order == sorted(order)
+        assert (
+            work / "artifacts/release-gate/dbverify/fg-dbverify-r1.r1.owner"
+        ).exists()
+
+    @pytest.mark.parametrize(
+        "name", ["fg-core", "frostgate", "fg-dbverify", "fg-dbverifyx"]
+    )
+    def test_non_per_run_project_is_refused(self, tmp_path: Path, name: str) -> None:
+        work, log, env = self._work(tmp_path)
+        assert (
+            self._make(work, env, "db-postgres-up", f"FG_DBVERIFY_PROJECT={name}") != 0
+        )
+        assert not any(" compose " in c for c in log.read_text().splitlines())
+
+    def test_existing_project_is_refused_and_never_removed(
+        self, tmp_path: Path
+    ) -> None:
+        work, log, env = self._work(tmp_path, existing="abc123")
+        assert (
+            self._make(
+                work,
+                env,
+                "db-postgres-verify",
+                "FG_DBVERIFY_PROJECT=fg-dbverify-shared",
+            )
+            != 0
+        )
+        calls = log.read_text().splitlines()
+        assert not any(" compose " in c for c in calls), calls  # no up, no down
+        assert not list((work / "artifacts/release-gate/dbverify").glob("*.owner*"))
+
+    def test_cleanup_removes_only_what_this_run_created(self, tmp_path: Path) -> None:
+        work, log, env = self._work(tmp_path)
+        # another run's owner marker for the same project name is not ours
+        d = work / "artifacts/release-gate/dbverify"
+        d.mkdir(parents=True)
+        (d / "fg-dbverify-x.other.owner").write_text("fg-dbverify-x\n")
+        assert (
+            self._make(
+                work,
+                env,
+                "db-postgres-down",
+                "DBV_RUN=mine",
+                "FG_DBVERIFY_PROJECT=fg-dbverify-x",
+            )
+            == 0
+        )
+        assert not any(" down" in c for c in log.read_text().splitlines())
+        (d / "fg-dbverify-x.mine.owner").write_text("fg-dbverify-x\n")
+        assert (
+            self._make(
+                work,
+                env,
+                "db-postgres-down",
+                "DBV_RUN=mine",
+                "FG_DBVERIFY_PROJECT=fg-dbverify-x",
+            )
+            == 0
+        )
+        downs = [c for c in log.read_text().splitlines() if " down" in c]
+        assert len(downs) == 1 and "project=fg-dbverify-x" in downs[0]
+        assert "compose --profile core down -v" in downs[0]
+        assert (d / "fg-dbverify-x.other.owner").exists()
+
+    def test_verify_cleans_up_its_own_project_even_after_failure(
+        self, tmp_path: Path
+    ) -> None:
+        work, log, env = self._work(tmp_path)
+        _stub(
+            work / "scripts/postgres/declare_verification_database.sh",
+            '#!/usr/bin/env bash\necho "declare refused" >> "$FAKE_LOG"\nexit 3\n',
+        )
+        assert (
+            self._make(
+                work, env, "db-postgres-verify", "FG_DBVERIFY_PROJECT=fg-dbverify-f1"
+            )
+            != 0
+        )
+        calls = log.read_text().splitlines()
+        assert any(
+            "compose --profile core down -v" in c and "project=fg-dbverify-f1" in c
+            for c in calls
+        )
+        assert not any("compose run" in c for c in calls)
+
+    def test_each_invocation_gets_its_own_project(self, tmp_path: Path) -> None:
+        """Reads the parse-time project name through a print-only rule. Never
+        `make -n` here: with .ONESHELL, recipes that contain $(MAKE) still
+        execute under -n (this lane's recipes do), which would start real
+        containers."""
+        import subprocess
+
+        names = set()
+        for _ in range(3):
+            out = subprocess.run(
+                [
+                    "make",
+                    "-s",
+                    "--no-print-directory",
+                    "-C",
+                    str(REPO_ROOT),
+                    "--eval",
+                    "fg-print-dbverify-project: ; @echo $(FG_DBVERIFY_PROJECT)",
+                    "fg-print-dbverify-project",
+                ],
+                env={k: v for k, v in os.environ.items() if k != "FG_DBVERIFY_PROJECT"},
+                capture_output=True,
+                text=True,
+                timeout=60,
+            ).stdout.strip()
+            assert re.fullmatch(r"fg-dbverify-\d{14}-[0-9a-f]{8}", out), out
+            names.add(out)
+        assert len(names) == 3
+
+    def test_migrate_and_assert_run_the_source_under_test(self, tmp_path: Path) -> None:
+        """`docker compose run` reuses an existing image; --build makes the
+        migrate/assert steps execute the current source (an injected failing
+        migration was not seen without it)."""
+        work, log, env = self._work(tmp_path)
+        for target in ("db-postgres-migrate", "db-postgres-assert"):
+            assert (
+                self._make(
+                    work,
+                    env,
+                    target,
+                    "DBV_RUN=r1",
+                    "FG_DBVERIFY_PROJECT=fg-dbverify-r1",
+                )
+                == 0
+            )
+        runs = [c for c in log.read_text().splitlines() if "compose run" in c]
+        assert len(runs) == 2
+        assert all(
+            "compose run --rm --no-deps --build frostgate-migrate" in c for c in runs
+        )
+        checks = [
+            c
+            for c in log.read_text().splitlines()
+            if "verification_target.sh" in c and " check " in c
+        ]
+        assert len(checks) == 4  # before and after each run
+
+    def _test_recipe(
+        self, tmp_path: Path, pytest_rc: int, proof_rc: int
+    ) -> tuple[int, list[str]]:
+        """Run the real db-postgres-test recipe with a stub pytest and a stub
+        lane proof (the lane's .venv/bin/python handles only that script)."""
+        work, log, env = self._work(tmp_path)
+        venv = work / ".venv/bin"
+        venv.mkdir(parents=True)
+        _stub(
+            venv / "pytest",
+            "#!/usr/bin/env bash\n"
+            'echo "pytest tests=${FG_POSTGRES_TESTS:-unset} dsn=${FG_POSTGRES_DSN:-unset}'
+            ' url=${FG_DB_URL:-unset} expect=${FG_POSTGRES_EXPECT_PROJECT:-unset} $*" >> "$FAKE_LOG"\n'
+            f"exit {pytest_rc}\n",
+        )
+        _stub(
+            venv / "python",
+            "#!/usr/bin/env bash\n"
+            'if [ "$1" = tools/ci/check_pg_lane_junit.py ]; then\n'
+            '  echo "proof $*" >> "$FAKE_LOG"; exit ' + str(proof_rc) + "\nfi\n"
+            f'exec {sys.executable} "$@"\n',
+        )
+        env["FG_POSTGRES_DSN"] = "postgresql+psycopg://intruder:x@203.0.113.10/prod"
+        env["FG_DB_URL"] = "postgresql+psycopg://intruder:x@203.0.113.10/prod"
+        rc = self._make(
+            work,
+            env,
+            "-o",
+            "venv",
+            "db-postgres-test",
+            "DBV_RUN=r1",
+            "FG_DBVERIFY_PROJECT=fg-dbverify-r1",
+        )
+        return rc, log.read_text().splitlines()
+
+    def test_lane_tests_run_enabled_against_the_verified_target(
+        self, tmp_path: Path
+    ) -> None:
+        rc, calls = self._test_recipe(tmp_path, 0, 0)
         assert rc == 0, calls
-        compose = [c for c in calls if " compose " in f" {c.split(' ', 1)[1]} "]
-        assert compose and all(c.startswith("project=fg-dbverify ") for c in calls)
-        down = next(i for i, c in enumerate(calls) if " down " in f"{c} ")
-        assert "compose --profile core down -v" in calls[down]
-        up = next(i for i, c in enumerate(calls) if "compose up -d postgres" in c)
-        declare = next(i for i, c in enumerate(calls) if " declare " in c)
-        assert down < up < declare
-        assert calls[declare].split()[-1].isdigit()
+        pyt = [c for c in calls if c.startswith("pytest ")]
+        assert len(pyt) == 1
+        assert "tests=1 " in pyt[0]
+        stub_dsn = "postgresql+psycopg://stub@127.0.0.1:1/x"
+        assert f"dsn={stub_dsn} url={stub_dsn} " in pyt[0]  # inherited URLs overridden
+        assert "expect=fg-dbverify-r1 " in pyt[0] and "--junitxml" in pyt[0]
+        assert any(c.startswith("proof ") and "tests/postgres" in c for c in calls)
+        checks = [c for c in calls if "verification_target.sh" in c and " check " in c]
+        assert len(checks) == 2  # before and after the tests
+
+    @pytest.mark.parametrize("pytest_rc, proof_rc", [(1, 0), (0, 1), (1, 1), (5, 0)])
+    def test_lane_fails_when_tests_or_proof_fail(
+        self, tmp_path: Path, pytest_rc: int, proof_rc: int
+    ) -> None:
+        rc, calls = self._test_recipe(tmp_path, pytest_rc, proof_rc)
+        assert rc != 0, calls
+        # the proof and the post-test identity check still run after a failure
+        assert any(c.startswith("proof ") for c in calls)
+        assert (
+            len([c for c in calls if " check " in c and "verification_target.sh" in c])
+            == 2
+        )

@@ -47,7 +47,7 @@ C1-03 ─▶ C1-07 Ops/recovery ─────┘                C1-01 ──�
 - **C1-08 Internal Customer Zero** is a complete synthetic engagement. It reuses the existing CUSTOMER-ZERO-* trust-ceremony items as production prerequisites rather than replacing them.
 
 **Current state** (verified against GitHub, 2026-12-03):
-- **C1-00 IN_PROGRESS:** #953, #954, #955 and #956 are merged, and release-images run 47157923054 succeeded on `d85a36888`. #957 is a draft.
+- **C1-00 IN_PROGRESS:** #953, #954, #955, #956 and #957 are merged (#957 as `fead993e9`). Release-images run 47157923054 succeeded on `d85a36888`. The post-merge run for `fead993e9` (47184553201), the first to execute the release lane's PostgreSQL tests in CI, was in progress at registration.
 - **C1-01 BLOCKED:** deployment containment is unverified, the production schema and authority state is unverified, Stage C has not started, and the FG_RESULT_TRUTH_GATE production gates and CUSTOMER-ZERO-TRUST-003 / ACCEPT-001 are open.
 - **C1-02 REGISTERED.**
 - **All others NOT_STARTED.**

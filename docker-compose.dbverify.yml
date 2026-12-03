@@ -1,0 +1,18 @@
+# FG-RELEASE-GATE-REPAIR-001: overlay used only by the make db-postgres-*
+# release verification lane (COMPOSE_FILE=docker-compose.yml:docker-compose.dbverify.yml).
+# Publishes the lane's own PostgreSQL on an ephemeral loopback port so the
+# host-side PostgreSQL tests can reach it. Docker publishes no port for a
+# container attached only to the `internal: true` network, so the lane's
+# PostgreSQL also joins a lane-only bridge network. The port is resolved from
+# the verified container id (scripts/postgres/verification_target.sh), never
+# assumed.
+services:
+  postgres:
+    networks:
+      - internal
+      - dbverify
+    ports:
+      - "127.0.0.1::5432"
+
+networks:
+  dbverify: {}

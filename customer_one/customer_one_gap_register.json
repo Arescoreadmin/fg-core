@@ -115,7 +115,7 @@
     {
       "id": "EV-REG-0002",
       "kind": "engineering_state",
-      "ref": "PRs #953, #954, #955, #956 merged; #957 draft; frostgate-release-images run 47157923054 succeeded on d85a36888",
+      "ref": "PRs #953, #954, #955, #956, #957 merged (#957 as fead993e9); frostgate-release-images run 47157923054 succeeded on d85a36888; run 47184553201 for fead993e9 in progress",
       "note": "Verified against GitHub on 2026-12-03 for phase C1-00."
     }
   ]

@@ -359,10 +359,25 @@ def test_vocabularies_are_fixed() -> None:
 # -------------------------------------------------------- next-work selection
 
 
-def test_selection_emergency_repair_then_audit_on_canonical_state() -> None:
+def test_selection_on_canonical_state_proposes_the_master_audit() -> None:
     proposals = cp.select_next(*_load())
-    assert [p["kind"] for p in proposals[:2]] == ["EMERGENCY_REPAIR", "AUDIT"]
-    assert proposals[1]["id"] == "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001"
+    assert proposals[0]["kind"] == "AUDIT"
+    assert proposals[0]["id"] == "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001"
+
+
+def test_selection_puts_in_flight_emergency_repairs_first() -> None:
+    program, register, authority = _audited(
+        _gap(1, priority="P0", security_blocker=True)
+    )
+    program = copy.deepcopy(program)
+    program["selection"]["active_emergency_repairs"] = [
+        {"id": "FG-TEST-REPAIR", "pr": "#1"}
+    ]
+    kinds = [p["kind"] for p in cp.select_next(program, register, authority)]
+    assert kinds == ["EMERGENCY_REPAIR", "AUDIT", "GAP"]
+    authority = copy.deepcopy(authority)
+    authority["completed"].append({"id": "FG-TEST-REPAIR", "prs": ["#1"]})
+    assert cp.select_next(program, register, authority)[0]["kind"] == "AUDIT"
 
 
 def test_selection_is_deterministic_and_ordered_by_policy() -> None:

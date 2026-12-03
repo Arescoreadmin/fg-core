@@ -25,8 +25,8 @@ refuse() {
 case "$started" in
   '' | *[!0-9]*) refuse "lifecycle start is not an epoch" ;;
 esac
-[[ "$project" =~ ^fg-dbverify(-[a-z0-9][a-z0-9-]*)?$ ]] ||
-  refuse "compose project '$project' is not a dedicated fg-dbverify project"
+[[ "$project" =~ ^fg-dbverify-[a-z0-9][a-z0-9-]*$ ]] ||
+  refuse "compose project '$project' is not a per-run fg-dbverify-<run> project"
 
 epoch() { date -u -d "$1" +%s; }
 
