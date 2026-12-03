@@ -54,12 +54,25 @@ def pg_engine() -> Engine:
 
     engine = create_engine(_pg_dsn(), pool_pre_ping=True)
 
-    # Sanity ping so failures are obvious.
+    # Explicitly enabled: an unreachable database is a failure, never a skip
+    # (FG-RELEASE-GATE-REPAIR-001 — the release lane used to pass on skips).
     try:
         with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
+            bound = conn.execute(
+                text("SELECT current_setting('fg.dbverify_project', true)")
+            ).scalar()
     except Exception as e:
-        pytest.skip(f"Postgres not reachable for tests: {e}")
+        pytest.fail(
+            f"Postgres tests enabled but database not reachable: {type(e).__name__}"
+        )
+
+    # The release verification lane names the run whose database it verified;
+    # refuse any other database answering on the published port.
+    expected = os.environ.get("FG_POSTGRES_EXPECT_PROJECT", "").strip()
+    if expected and bound != expected:
+        pytest.fail(
+            f"Postgres test database is not bound to verification run {expected!r}"
+        )
 
     return engine
 
