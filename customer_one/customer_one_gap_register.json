@@ -1,9 +1,9 @@
 {
   "schema_version": "1.0",
   "program_id": "FG-CUSTOMER-ONE-001",
-  "audit_status": "UNAUDITED",
+  "audit_status": "AUDITED",
   "audit_directive": "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001",
-  "note": "Explicitly unaudited baseline. No gap, capability or finding is recorded before the master audit; the audit populates this register from verified repository evidence.",
+  "note": "Populated by FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001 on 2026-12-03 at main 803771b3d from repository inspection and executed synthetic validation. Gaps are TRIAGED by the audit; none is AUTHORIZED until the founder adds a directive to roadmap_authority.yaml next_sequence. Evidence paths prefixed AUDIT_EVIDENCE/ resolve under ~/Projects/frostgate-audits/FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001/20261203T205159Z/ (restricted).",
   "gap_schema": {
     "id_pattern": "^C1-GAP-[0-9]{4}$",
     "required_fields": [
@@ -97,13 +97,2244 @@
       "expected_roi"
     ]
   },
-  "gaps": [],
+  "gaps": [
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0001",
+      "audit_stream": "A03",
+      "secondary_streams": [
+        "A01",
+        "A05"
+      ],
+      "classification": "CONFIRMED_DEFECT",
+      "milestone": "C1-06",
+      "title": "Report domain scoring and compliance mappings are not derived from the assessed evidence",
+      "description": "Field Assessment report compilation assigns every finding whose framework mapping lacks a 'domain' key to 'data_governance' and computes domain health as 100 minus the finding confidence score (not severity). Production connector bridges emit framework_mappings as {framework, control} with no domain, so in a real engagement all findings collapse into one domain. The governance report engine then attaches CMMC, HIPAA, SOC 2 and NIST AI RMF references at confidence 0.95 for that domain. In the synthetic run, 14 identity, network, endpoint and email findings produced the grounded material claim 'Data Governance has a verified critical governance deficiency' and HIPAA/CMMC mappings for a manufacturing comprehensive assessment. Bridges also map infrastructure findings (e.g. endpoint protection) to NIST AI RMF controls. The PDF is driven by report_proof and does not show these values, but the JSON export, portal report summary and grounded-claims fingerprint bound by the result truth gate carry them.",
+      "source_evidence": [
+        "api/field_assessment.py:11870-11896 (domain default 'data_governance'; health = 100 - confidence_score)",
+        "services/field_assessment/connectors/endpoint_inventory_bridge.py:64-84 (framework_mappings without domain; NIST AI RMF MANAGE-2.2 default)",
+        "services/field_assessment/connectors/ai_tool_discovery_bridge.py:89-91",
+        "services/governance/report/engine.py:89-118,234 (domain scoring and get_framework_mappings)",
+        "AUDIT_EVIDENCE/evidence/cz_journey/report_export.json (report.findings[0] 'Data Governance domain scored 5.0/100'; framework_summary CMMC/HIPAA/SOC2/NIST-AI-RMF; material_claims verified_deficient data_governance)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P0",
+      "severity": "CRITICAL",
+      "security_impact": "LOW",
+      "security_blocker": false,
+      "customer_impact": "CRITICAL",
+      "commercial_blocker": true,
+      "applicable_scope": "All Field Assessment report types and exports (JSON, portal summary, grounded claims, truth-gate fingerprint)",
+      "dependencies": [],
+      "recommended_disposition": "CONFIRMED_DEFECT — integrity blocker. Introduce one canonical finding-to-domain and finding-to-control mapping authority (versioned, evidence-justified, no default domain); emit domain from every bridge; score domains from severity and coverage with a published methodology; never emit a compliance mapping without a mapping rationale; reconcile JSON, portal and PDF from one source. Proposed directive: FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001.",
+      "estimated_effort": "L",
+      "effort_range_days": "6-9",
+      "effort_confidence": "MEDIUM",
+      "expected_roi": "HIGH",
+      "acceptance_criteria": [
+        "No finding is assigned a domain or control mapping without an explicit mapping rule and rationale",
+        "Domain score derives from severity and assessed coverage; confidence never raises or lowers posture",
+        "Synthetic Northstar run produces domain results matching the assessed collectors (identity, network, endpoint, email) and no HIPAA/CMMC mapping for a non-HIPAA/CMMC engagement",
+        "JSON export, portal summary and PDF report identical domain posture and mappings"
+      ],
+      "required_tests": [
+        "Adversarial: finding with no mapping must not produce a domain claim",
+        "Adversarial: high-confidence low-severity finding cannot produce a critical domain",
+        "Regression over all 12 bridges asserting domain presence",
+        "Cross-artifact consistency test (JSON vs PDF vs portal)"
+      ],
+      "required_evidence": [
+        "Regenerated synthetic report JSON and PDF with reconciled domains",
+        "Mapping authority version and rule table"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": [
+        "Correct mapping content for every control requires assessor/compliance review (founder or qualified reviewer)"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0002",
+      "audit_stream": "A04",
+      "secondary_streams": [
+        "A02",
+        "A05"
+      ],
+      "classification": "CONFIRMED_DEFECT",
+      "milestone": "C1-05",
+      "title": "Customer portal sessions read unreleased findings and operator-internal engagement records",
+      "description": "A grant-bound customer portal session (X-Portal-Source: client-portal) can GET every Field Assessment engagement sub-resource the BFF allowlists (prefix field-assessment/engagements, GET/HEAD). Executed probe before any QA approval: findings 200 (14 unreleased findings, including findings with INVALID/tampered evidence), audit-events 200 (actor and reason codes), scan-jobs 200, governance-decisions 200, exceptions 200, risk-acceptances 200, portal-grants 200, engagement record exposes assessor_id. The browser run shows the same unreleased findings on the customer dashboard ('2 critical findings require immediate attention'). Only report content is gated by the release decision (REPORT_DRAFT_ACCESS_DENIED), so the draft-access policy is bypassed through the findings API. No test asserts a customer-visible allowlist. Tenant and engagement isolation hold (cross-tenant and cross-engagement 403).",
+      "source_evidence": [
+        "apps/portal/app/api/core/[...path]/route.ts:103-137 (PROXY_RULES GET on field-assessment/engagements/*)",
+        "api/middleware/portal_scope.py:74-183 (engagement binding only; no sub-resource authorization)",
+        "api/field_assessment.py:12712-12727 (_is_portal_origin used only by report handlers)",
+        "AUDIT_EVIDENCE/evidence/portal_surface_probe.json (executed probe)",
+        "AUDIT_EVIDENCE/evidence/browser/portal_dashboard.png, portal_findings.png, portal_engagement_detail.png",
+        "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-15 (findings listed=14 before QA), CZ-17 (draft PDF 403)"
+      ],
+      "capability_state": "INTEGRATED",
+      "priority": "P0",
+      "severity": "HIGH",
+      "security_impact": "MEDIUM",
+      "security_blocker": true,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Customer portal (grant and named-user sessions) for every engagement",
+      "dependencies": [],
+      "recommended_disposition": "CONFIRMED_DEFECT — authorization/release-boundary defect. Define a canonical customer read model in core: an explicit allowlist of customer-visible sub-resources, findings and evidence served only from the released (FINAL) snapshot unless the engagement opts into draft review, internal actor/assessor/reason fields removed; narrow the BFF allowlist to match. Proposed directive: FG-C1-PORTAL-RELEASE-BOUNDARY-001.",
+      "estimated_effort": "M",
+      "effort_range_days": "3-5",
+      "effort_confidence": "MEDIUM",
+      "expected_roi": "HIGH",
+      "acceptance_criteria": [
+        "Before FINAL, customer sessions receive 403/empty for findings, evidence, observations and scan results unless customer_draft_review is enabled",
+        "Audit events, scan jobs, governance decisions, exceptions, risk acceptances and grants are not customer-visible (or a reviewed customer projection exists)",
+        "Assessor identity and internal reason codes are never returned to portal origin",
+        "Portal UI shows only released content and labels draft review explicitly"
+      ],
+      "required_tests": [
+        "Parametrized core test over every GET route under /field-assessment/engagements/{id} for portal origin (allowlist enforced; new routes fail closed)",
+        "Grant and pnu1 named-user variants",
+        "Browser assertion that dashboard counts are zero/withheld pre-release"
+      ],
+      "required_evidence": [
+        "Route-by-route customer visibility matrix generated from the app",
+        "Probe re-run showing denials"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [
+        "Production BFF credential permissions are NOT_VERIFIED (see C1-GAP-0005)"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0003",
+      "audit_stream": "A09",
+      "secondary_streams": [
+        "A02",
+        "A03"
+      ],
+      "classification": "MISSING_CAPABILITY",
+      "milestone": "C1-06",
+      "title": "Governed delivery to the customer portal is not implemented (HTTP 501)",
+      "description": "Historical GOV-DELIVERY portal-recipient limitation re-verified at HEAD 803771b3d: delivery requests accept recipient_type 'portal_grant' (and validate the grant), but execution raises 501 TRANSPORT_NOT_IMPLEMENTED for any recipient_type other than operator_direct. Customer receipt evidence through the platform does not exist; first-client delivery depends on operator_direct custody plus an off-platform hand-off. Customers can read a FINAL report through the export route, but that path does not create a governed delivery record bound to the customer recipient.",
+      "source_evidence": [
+        "api/field_assessment.py:19387-19397 (501 TRANSPORT_NOT_IMPLEMENTED)",
+        "api/field_assessment.py:18046-18110 (recipient_type portal_grant accepted at authorization)",
+        "services/governance/report/governed_delivery_service.py:71-78",
+        "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-14"
+      ],
+      "capability_state": "DEFINED",
+      "priority": "P1",
+      "severity": "HIGH",
+      "security_impact": "LOW",
+      "security_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Report delivery and customer receipt for every engagement",
+      "dependencies": [
+        "C1-GAP-0002"
+      ],
+      "recommended_disposition": "MISSING_CAPABILITY — implement portal-recipient transport bound to the qualified version and fingerprint, with customer receipt evidence; reuse governed-delivery authority. Proposed directive: FG-C1-PORTAL-GOVERNED-DELIVERY-001.",
+      "estimated_effort": "M",
+      "effort_range_days": "4-6",
+      "effort_confidence": "MEDIUM",
+      "expected_roi": "HIGH",
+      "acceptance_criteria": [
+        "Delivery to a named-user portal recipient succeeds only for a QUALIFIED, fingerprint-matched FINAL version",
+        "Customer retrieval writes an append-only receipt bound to recipient, version and artifact hash",
+        "Replay and second-execution attempts rejected as today"
+      ],
+      "required_tests": [
+        "Positive delivery and receipt",
+        "Revoked recipient, wrong fingerprint, rejected version, cross-tenant recipient"
+      ],
+      "required_evidence": [
+        "Delivery and receipt records from a synthetic run"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0004",
+      "audit_stream": "A02",
+      "secondary_streams": [
+        "A01",
+        "A09"
+      ],
+      "classification": "MISSING_CAPABILITY",
+      "milestone": "C1-05",
+      "title": "Customer input workflows are absent: questionnaires, evidence requests, secure assessment evidence upload, scan consent approval",
+      "description": "The portal is read-only for assessment input. Probe: portal PATCH questionnaire response 403, POST artifacts 403, POST observations 403. The BFF allowlist permits no such writes and no portal page exists for questionnaire completion, evidence requests or upload. Customer scan authorization approval (scan.consent.approve) has no UI in portal or console. Remediation evidence submission exists only under /portal/remediation, which named-user sessions cannot reach (C1-GAP-0005).",
+      "source_evidence": [
+        "AUDIT_EVIDENCE/evidence/portal_surface_probe.json (writes block)",
+        "apps/portal/app/api/core/[...path]/route.ts:103-127 (PORTAL_WRITE_PATTERNS)",
+        "apps/portal/lib/portalApi.ts (questionnaires read only)",
+        "api/field_assessment.py:8596-8604 (consent approval route, API only)"
+      ],
+      "capability_state": "MISSING",
+      "priority": "P1",
+      "severity": "HIGH",
+      "security_impact": "MEDIUM",
+      "security_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Customer-facing assessment execution",
+      "dependencies": [
+        "C1-GAP-0002"
+      ],
+      "recommended_disposition": "MISSING_CAPABILITY — add customer questionnaire completion, evidence requests with malware-scanned upload, and scan-consent approval to the portal behind explicit customer permissions. Proposed directive: FG-C1-CUSTOMER-INPUT-WORKFLOWS-001 (may split into questionnaire/consent and evidence-upload PRs).",
+      "estimated_effort": "L",
+      "effort_range_days": "8-12",
+      "effort_confidence": "LOW",
+      "expected_roi": "HIGH",
+      "acceptance_criteria": [
+        "Customer completes an assigned questionnaire in the portal; responses persist with customer actor attribution and assessor review state",
+        "Assessor issues an evidence request; customer uploads through a validated, size-limited, content-typed path with custody record",
+        "Customer approves scan authorization through the portal with authenticated identity"
+      ],
+      "required_tests": [
+        "Upload abuse (type, size, path, archive), cross-engagement write denial, CSRF on BFF writes, consent replay"
+      ],
+      "required_evidence": [
+        "Browser walkthrough screenshots",
+        "Custody and audit records"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [
+        "Whether customer self-completion is required for the first offer is a founder scope decision (C1-GAP-0011)"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0005",
+      "audit_stream": "A02",
+      "secondary_streams": [
+        "A04",
+        "A09"
+      ],
+      "classification": "CONFIRMED_DEFECT",
+      "milestone": "C1-05",
+      "title": "Customer remediation tracking is non-functional in the portal",
+      "description": "The portal Remediation page submits finding status updates (PATCH findings/{id}); the BFF allows it, but core requires finding.close and the synthetic portal credential (read_only -> viewer) receives 403 PERMISSION_DENIED, so the customer sees 'Failed to update finding'. The /portal/remediation task workspace (comments, evidence, acknowledge) is denied to named-user (pnu1) sessions by portal_scope middleware, and named-user sessions are the only production path. If the production BFF credential held finding.close, any portal customer could close findings without assessor verification (NOT_VERIFIED).",
+      "source_evidence": [
+        "AUDIT_EVIDENCE/evidence/portal_finding_patch_probe.json (403 finding.close)",
+        "apps/portal/app/remediation/page.tsx:181-200",
+        "apps/portal/app/api/core/[...path]/route.ts:120-125",
+        "api/middleware/portal_scope.py:133-138 (named users denied /portal/remediation)",
+        "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-03 (portal_bff -> viewer), CZ-10 (no ownership field)"
+      ],
+      "capability_state": "DEFINED",
+      "priority": "P1",
+      "severity": "HIGH",
+      "security_impact": "MEDIUM",
+      "security_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Remediation tracking for all customers (OFFER A promises 'Remediation roadmap and tracking')",
+      "dependencies": [
+        "C1-GAP-0002"
+      ],
+      "recommended_disposition": "CONFIRMED_DEFECT — define customer remediation permissions (propose status, comment, submit evidence) with assessor verification for closure; expose task workspace to named users; remove the dead control. Proposed directive: FG-C1-CUSTOMER-REMEDIATION-LOOP-001.",
+      "estimated_effort": "M",
+      "effort_range_days": "4-6",
+      "effort_confidence": "MEDIUM",
+      "expected_roi": "HIGH",
+      "acceptance_criteria": [
+        "Named-user customer can propose remediation status and attach evidence; closure requires assessor verification",
+        "No portal credential can close a finding directly",
+        "Remediation task history visible to the customer"
+      ],
+      "required_tests": [
+        "Named-user remediation flow",
+        "Privilege test: portal cannot close",
+        "Production BFF credential permission check (operator, read-only)"
+      ],
+      "required_evidence": [
+        "Browser walkthrough",
+        "Audit trail of proposed vs verified closure"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [
+        "Production BFF credential role NOT_VERIFIED"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0006",
+      "audit_stream": "A03",
+      "secondary_streams": [
+        "A01"
+      ],
+      "classification": "PARTIAL_IMPLEMENTATION",
+      "milestone": "C1-06",
+      "title": "Report omits assessor-led field components and the compliance control matrix",
+      "description": "The canonical report proof and PDF contain scanner findings, evidence classification, coverage and remediation, but not: questionnaire results (NIST AI RMF 69 controls; 0 occurrences in the PDF), document analyses, interview evidence, risk acceptances, attestations, governance decisions, domain-level results or any framework/control matrix (framework_summary exists only in JSON). An assessor-led Field Assessment deliverable therefore reflects only automated collection.",
+      "source_evidence": [
+        "services/field_assessment/report_proof.py (no questionnaire/document/interview/risk-acceptance inputs)",
+        "AUDIT_EVIDENCE/evidence/cz_journey/northstar_report.txt (term counts: NIST 0, control 0, questionnaire 0, interview 0)",
+        "AUDIT_EVIDENCE/evidence/cz_journey/report_export.json (framework_summary present in JSON only)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P1",
+      "severity": "HIGH",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "CRITICAL",
+      "commercial_blocker": true,
+      "applicable_scope": "Comprehensive technical report and control matrix deliverables",
+      "dependencies": [
+        "C1-GAP-0001"
+      ],
+      "recommended_disposition": "PARTIAL_IMPLEMENTATION — extend report_proof inputs and the canonical PDF to include questionnaire, document, interview, risk acceptance and attestation evidence plus a control matrix from the mapping authority. Proposed directive: FG-C1-REPORT-FIELD-COMPLETENESS-001.",
+      "estimated_effort": "L",
+      "effort_range_days": "6-10",
+      "effort_confidence": "MEDIUM",
+      "expected_roi": "HIGH",
+      "acceptance_criteria": [
+        "Every collected assessor input class appears in the report proof with provenance and in the PDF",
+        "Control matrix rendered from the mapping authority with per-control outcome (EFFECTIVE..NOT_VERIFIED) and evidence",
+        "Missing evidence never rendered as effective"
+      ],
+      "required_tests": [
+        "Reconciliation tests per input class (persisted = rendered)",
+        "Layout tests for new sections"
+      ],
+      "required_evidence": [
+        "Regenerated synthetic PDF and proof"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0007",
+      "audit_stream": "A03",
+      "classification": "PARTIAL_IMPLEMENTATION",
+      "milestone": "C1-06",
+      "title": "Executive intelligence content does not answer the required executive questions",
+      "description": "The executive summary states purpose, scope, key findings, limitations, posture interpretation and remediation priorities. It does not state business impact, consequences of inaction, decisions that require leadership approval, or how improvement will be verified; limitations are listed with technical scan IDs. When adverse grounded claims exist the JSON executive narrative is replaced by a mechanical concatenation ('Canonical grounded determinations: ...'). When none exist, AI prose and posture are kept without a prohibited-language check.",
+      "source_evidence": [
+        "AUDIT_EVIDENCE/evidence/cz_journey/page-02.png, page-03.png",
+        "services/governance/report/grounded.py:194-240",
+        "services/field_assessment/executive_summary.py:179-228"
+      ],
+      "capability_state": "INTEGRATED",
+      "priority": "P1",
+      "severity": "MEDIUM",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Executive intelligence report and executive presentation",
+      "dependencies": [
+        "C1-GAP-0001"
+      ],
+      "recommended_disposition": "PARTIAL_IMPLEMENTATION — add deterministic, evidence-grounded executive sections (business impact categories without financial predictions, decisions required, consequences, verification plan, plain-language unknowns) and validate any AI narrative against grounded claims and prohibited terms. Proposed directive: FG-C1-EXECUTIVE-INTELLIGENCE-001.",
+      "estimated_effort": "M",
+      "effort_range_days": "4-6",
+      "effort_confidence": "MEDIUM",
+      "expected_roi": "HIGH",
+      "acceptance_criteria": [
+        "A non-technical reviewer answers the seven executive questions from page 1-2 alone (scripted review)",
+        "No unsupported financial prediction or certification language (automated check)"
+      ],
+      "required_tests": [
+        "Prohibited-content tests",
+        "Grounding tests for every executive statement"
+      ],
+      "required_evidence": [
+        "Regenerated report",
+        "Reviewer worksheet"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": [
+        "Executive readability acceptance needs a human reviewer outside engineering"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0008",
+      "audit_stream": "A03",
+      "classification": "PARTIAL_IMPLEMENTATION",
+      "milestone": "C1-06",
+      "title": "Technical findings lack severity rationale, owner, dependencies, effort and verification/closure criteria",
+      "description": "Against the 13 required technical finding fields, the PDF renders 6 fully (identifier, observation, evidence references, confidence, corrective action, limitations), 2 partially (affected asset is a single optional asset_id and is 'Not recorded' for some findings; severity rationale is a generic rule-set sentence) and omits 5 (business impact, control mappings, recommended owner, effort and dependencies, verification criteria). effort_level is computed by the API but not rendered; the finding model has no owner, dependency or closure-criteria fields.",
+      "source_evidence": [
+        "AUDIT_EVIDENCE/evidence/cz_journey/page-05.png",
+        "api/db_models_field_assessment.py FaNormalizedFinding columns (fa_data_model_inventory.json)",
+        "api/field_assessment.py:1099-1135 (_finding_to_response)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P1",
+      "severity": "MEDIUM",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Comprehensive technical assessment report",
+      "dependencies": [
+        "C1-GAP-0001"
+      ],
+      "recommended_disposition": "PARTIAL_IMPLEMENTATION — extend the finding model and renderer; owner and effort assessor-confirmed, never invented. Fold into FG-C1-REPORT-FIELD-COMPLETENESS-001.",
+      "estimated_effort": "M",
+      "effort_range_days": "3-5",
+      "effort_confidence": "MEDIUM",
+      "expected_roi": "HIGH",
+      "acceptance_criteria": [
+        "All 13 technical finding fields present or explicitly 'not determined' with reason"
+      ],
+      "required_tests": [
+        "Field-presence contract test over rendered findings"
+      ],
+      "required_evidence": [
+        "Regenerated report"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0009",
+      "audit_stream": "A03",
+      "classification": "MISSING_CAPABILITY",
+      "milestone": "C1-06",
+      "title": "Seven-deliverable package is not produced from one QA-approved snapshot",
+      "description": "Report types are full_assessment, executive_summary, findings_register and control_gap, exported as JSON or PDF; each POST /reports creates an independent record with its own QA, so deliverables are not bound to one canonical snapshot. No executive presentation exists; compliance control matrix, remediation roadmap, evidence verification package and portal snapshot are not produced as customer deliverables (the portal Export Center marks evidence-summary, remediation, attestation and portal-snapshot exports as unimplemented).",
+      "source_evidence": [
+        "api/field_assessment.py:11691-11693 (_VALID_REPORT_TYPES), 12865 (format json|pdf)",
+        "apps/portal/app/export/page.tsx:94-104"
+      ],
+      "capability_state": "DEFINED",
+      "priority": "P1",
+      "severity": "HIGH",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "FrostGate Verified Enterprise Assessment package",
+      "dependencies": [
+        "C1-GAP-0003",
+        "C1-GAP-0006",
+        "C1-GAP-0007",
+        "C1-GAP-0008"
+      ],
+      "recommended_disposition": "MISSING_CAPABILITY — one snapshot-bound deliverable bundle (manifest listing all seven artifacts, one QA decision, one qualification). Proposed directive: FG-C1-DELIVERABLE-PACKAGE-001 (likely two PRs: bundle authority, then presentation/matrix renderers).",
+      "estimated_effort": "XL",
+      "effort_range_days": "10-15",
+      "effort_confidence": "LOW",
+      "expected_roi": "HIGH",
+      "acceptance_criteria": [
+        "All seven deliverables generated from one snapshot fingerprint, listed in one signed manifest, approved by one QA decision"
+      ],
+      "required_tests": [
+        "Snapshot divergence test (any deliverable from a different snapshot is rejected)"
+      ],
+      "required_evidence": [
+        "Synthetic package with manifest"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": [
+        "Founder may reduce the first-client package (C1-GAP-0016)"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0010",
+      "audit_stream": "A03",
+      "classification": "CONFIRMED_DEFECT",
+      "milestone": "C1-06",
+      "title": "Report JSON carries misleading coverage metrics and diverges from the PDF",
+      "description": "report.confidence.control_coverage = 1.0 and evidence_completeness = 1.0 in the synthetic export while report_proof records coverage as not determinable with 11 limitations; 'control_coverage' measures the fraction of evidence that is not MISSING, not control coverage. The JSON executive summary (one data_governance domain finding) diverges from the PDF executive summary (MFA, RDP, EDR findings). The JSON export is customer-downloadable.",
+      "source_evidence": [
+        "services/governance/report/confidence.py:6-13,85-90",
+        "AUDIT_EVIDENCE/evidence/cz_journey/report_export.json (confidence block, executive_summary)",
+        "AUDIT_EVIDENCE/evidence/cz_journey/northstar_report.txt"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P1",
+      "severity": "MEDIUM",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "JSON export and any consumer of report.confidence",
+      "dependencies": [
+        "C1-GAP-0001"
+      ],
+      "recommended_disposition": "CONFIRMED_DEFECT — rename or remove misleading metrics, derive coverage only from report_proof, make PDF and JSON render from one model. Fold into FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001 or the field-completeness PR.",
+      "estimated_effort": "S",
+      "effort_range_days": "1-2",
+      "effort_confidence": "MEDIUM",
+      "expected_roi": "HIGH",
+      "acceptance_criteria": [
+        "No customer-visible metric claims coverage that report_proof marks not determinable"
+      ],
+      "required_tests": [
+        "Consistency test JSON vs proof vs PDF"
+      ],
+      "required_evidence": [
+        "Regenerated export"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Founder (scope) / Engineering",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0011",
+      "audit_stream": "A01",
+      "classification": "FOUNDER_DECISION_REQUIRED",
+      "milestone": "C1-04",
+      "title": "No canonical Field Assessment domain and control catalog for the 25 proposed domains",
+      "description": "Assessment content is distributed across 6 playbooks (15 observation domains, 28 document classes, 10 interview roles, 4 required scan sources, 41 blocking gates), one questionnaire framework (NIST AI RMF, 69 controls) and 12 connectors (Microsoft 365-centric plus public DNS, web headers and TCP scan). No control objectives, questions or collectors exist for cloud infrastructure (AWS/Azure/GCP), database security, backup and disaster recovery, physical security or autonomous system governance; several other domains have manual observation capability only. A separate Tier-1 self-assessment (6 domains, 34 seeded questions) is not connected to the Field Assessment.",
+      "source_evidence": [
+        "AUDIT_EVIDENCE/evidence/fa_playbook_inventory.json",
+        "services/field_assessment/questionnaire_framework.py (69 NIST AI RMF controls)",
+        "services/field_assessment/playbooks.py:798-828",
+        "migrations/postgres/0033_seed_assessment_data.sql (Tier-1 6 domains)",
+        "AUDIT_EVIDENCE/matrices/field_assessment_domain_matrix.json"
+      ],
+      "capability_state": "DEFINED",
+      "priority": "P1",
+      "severity": "HIGH",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "CRITICAL",
+      "commercial_blocker": true,
+      "applicable_scope": "Field Assessment scope for the first paid offer",
+      "dependencies": [],
+      "recommended_disposition": "FOUNDER_DECISION_REQUIRED then MISSING_CAPABILITY — founder fixes first-offer domain scope; engineering builds one versioned domain/control catalog (controls, questions, evidence expectations, applicability rules) consumed by playbooks, questionnaires, mapping authority and report. Proposed directive: FG-C1-FA-DOMAIN-CONTROL-CATALOG-001.",
+      "estimated_effort": "XL",
+      "effort_range_days": "10-20 (depends on domain scope)",
+      "effort_confidence": "LOW",
+      "expected_roi": "HIGH",
+      "acceptance_criteria": [
+        "Every in-scope domain has controls, questions, evidence expectations and applicability rules; every out-of-scope domain has a documented exclusion"
+      ],
+      "required_tests": [
+        "Catalog schema validation",
+        "Coverage disposition completeness test"
+      ],
+      "required_evidence": [
+        "Versioned catalog",
+        "Founder scope decision record"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": [
+        "Domain content authorship needs qualified assessor input"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0012",
+      "audit_stream": "A05",
+      "secondary_streams": [
+        "A09"
+      ],
+      "classification": "VERIFICATION_REQUIRED",
+      "milestone": "C1-08",
+      "title": "Positive release path never executed end to end through real interfaces",
+      "description": "The synthetic journey correctly refuses QA, qualification and delivery on synthetic/tampered evidence (CZ-12..CZ-14). Tests that reach FINAL inject the QUALIFIED decision (_inject_qualification); test_production_qualification finalizes conditionally and injects when the truth gate blocks. DELIV-001 (approved report downloadable by a named portal user) is skipped as NOT_PROVEN in simulation. No run proves: real attestation and finalize with truth gate PASS -> FINAL -> governed delivery -> named-user download -> receipt.",
+      "source_evidence": [
+        "tests/test_governed_delivery.py:177-200 (_inject_qualification)",
+        "tests/test_assessment_assurance/test_release_and_performance.py:22-47",
+        "tests/test_production_qualification.py:324,533-548",
+        "AUDIT_EVIDENCE/evidence/targeted_suites.junit.xml (DELIV-001 skipped)"
+      ],
+      "capability_state": "TESTED",
+      "priority": "P1",
+      "severity": "HIGH",
+      "security_impact": "LOW",
+      "security_blocker": false,
+      "customer_impact": "CRITICAL",
+      "commercial_blocker": true,
+      "applicable_scope": "Release and delivery path",
+      "dependencies": [
+        "C1-GAP-0003"
+      ],
+      "recommended_disposition": "VERIFICATION_REQUIRED — build a clean-evidence synthetic fixture that legitimately passes the truth gate (no injection) and drive it through qualification, delivery and named-user retrieval; becomes a C1-08 criterion. Proposed directive: FG-C1-POSITIVE-RELEASE-PATH-PROOF-001 (test-only).",
+      "estimated_effort": "S",
+      "effort_range_days": "2-3",
+      "effort_confidence": "MEDIUM",
+      "expected_roi": "HIGH",
+      "acceptance_criteria": [
+        "One automated run reaches FINAL and named-user receipt with zero injected decisions"
+      ],
+      "required_tests": [
+        "End-to-end positive path test in CI"
+      ],
+      "required_evidence": [
+        "Run artifacts with fingerprints"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [
+        "If the truth gate cannot pass on any synthetic fixture by design, record the founder decision and move this to C1-08 on staging"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Founder / operator",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0013",
+      "audit_stream": "A06",
+      "secondary_streams": [
+        "A04"
+      ],
+      "classification": "PRODUCTION_ACCEPTANCE_REQUIRED",
+      "milestone": "C1-01",
+      "title": "FG_RESULT_TRUTH_GATE production gates not proven (schema/RLS, canonical assessment proof, durable execution and recovery)",
+      "description": "Three of four mandatory production gates remain NOT_PROVEN per the Level-2 plan: PRODUCTION_SCHEMA_AND_RLS, CANONICAL_ASSESSMENT_PROOF and DURABLE_EXECUTION_AND_RECOVERY. The last restore drill is dated 2026-07-30, before current migrations (through 0214). PRODUCTION_DEPENDENCY_SECURITY is recorded attestable (#786). This audit did not access production and cannot change these statuses.",
+      "source_evidence": [
+        "customer_one/roadmap_authority.yaml active_objective FG_RESULT_TRUTH_GATE (operational_acceptance OPEN, required_gates)",
+        "docs/plans/customer_one_verified_governance_roadmap_20260910.md section 9 (gate status table)",
+        "docs/operators/RUNBOOK_INDEX.md (Backup and Restore last verified T1 2026-07-30)",
+        "migrations/postgres/0214_release_authority.sql (current schema head)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P0",
+      "severity": "CRITICAL",
+      "security_impact": "HIGH",
+      "security_blocker": true,
+      "customer_impact": "CRITICAL",
+      "commercial_blocker": true,
+      "applicable_scope": "Production environment; any customer data access, report issuance or L14 closure",
+      "dependencies": [],
+      "recommended_disposition": "PRODUCTION_ACCEPTANCE_REQUIRED — operator attestation under existing FG_RESULT_TRUTH_GATE authority; no new program. Restore drill at current schema; current-SHA canonical assessment proof; operator RLS audit.",
+      "estimated_effort": "UNKNOWN",
+      "effort_range_days": "founder/operator time; not engineering-estimable from repository",
+      "effort_confidence": "LOW",
+      "acceptance_criteria": [
+        "Each gate attested with current-SHA evidence and independent review per FG_RESULT_TRUTH_GATE"
+      ],
+      "required_tests": [
+        "Restore drill at current schema with row-count verification",
+        "Production RLS catalog audit (read-only, operator)"
+      ],
+      "required_evidence": [
+        "Signed operator attestations",
+        "Drill records"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [
+        "Production evidence was intentionally not collected by this audit"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Founder / operator",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0014",
+      "audit_stream": "A04",
+      "classification": "PRODUCTION_ACCEPTANCE_REQUIRED",
+      "milestone": "C1-01",
+      "title": "Production deployment containment, release authority Stage C and runtime credential separation unverified",
+      "description": "Existing open security programs: Railway auto-deploys main (containment not independently verified); production schema and release-authority state after #954/#955 not verified; Stage C (replay register, signing keys, execution attestor, artifact verifier, migrator service, governed bootstrap) not started; runtime credential separation (#953) not verified in production; SECURITY DEFINER remediation, actor attribution and billing/subscription RLS remain preserved requirements. Re-stated, not re-scoped.",
+      "source_evidence": [
+        "customer_one/customer_one_program.yaml phases C1-01 blockers and preserved_requirements",
+        "PRs #953 (c28a7a678), #954 (0bacd81f8), #955 (4436b1572) merged"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P0",
+      "severity": "CRITICAL",
+      "security_impact": "CRITICAL",
+      "security_blocker": true,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Production environment",
+      "dependencies": [],
+      "recommended_disposition": "PRODUCTION_ACCEPTANCE_REQUIRED — continue existing release-authority and containment programs; founder authorization required",
+      "estimated_effort": "UNKNOWN",
+      "effort_range_days": "Stage C scope not estimated by this audit",
+      "effort_confidence": "LOW",
+      "acceptance_criteria": [
+        "Containment independently verified",
+        "Stage C delivered and accepted",
+        "Production credential separation proven"
+      ],
+      "required_tests": [
+        "As defined by the release-authority program"
+      ],
+      "required_evidence": [
+        "Independent containment verification record",
+        "Stage C acceptance evidence"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [
+        "Not re-audited here; carried from canonical program state"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Founder",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0015",
+      "audit_stream": "A06",
+      "secondary_streams": [
+        "A05"
+      ],
+      "classification": "FOUNDER_DECISION_REQUIRED",
+      "milestone": "C1-01",
+      "title": "No Vault Transit instance in production; report generation, qualification and delivery cannot execute there",
+      "description": "TRUST-BINDING-001 requires Vault Transit for report generation (IDENTITY), qualification (APPROVAL) and delivery authorization (ACCEPTANCE); the legacy env-key path is rejected in production. The in-repo revenue roadmap records that no Vault instance is running in production. Until provisioned, no report can be issued in production for any offer.",
+      "source_evidence": [
+        "docs/plans/revenue_first_roadmap_20261103.md (OFFER A signing note; VAULT-PROVISION-001 OPEN)",
+        "docs/plans/customer_one_verified_governance_roadmap_20260910.md section 9 (Vault Transit required for all offers)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P0",
+      "severity": "CRITICAL",
+      "security_impact": "HIGH",
+      "security_blocker": false,
+      "customer_impact": "CRITICAL",
+      "commercial_blocker": true,
+      "applicable_scope": "Production report issuance for all offers",
+      "dependencies": [],
+      "recommended_disposition": "FOUNDER_DECISION_REQUIRED — choose Vault hosting (self-hosted OSS vs managed), approve cost, then operator provisioning under existing trust-binding design",
+      "estimated_effort": "UNKNOWN",
+      "effort_range_days": "operator provisioning; cost decision pending",
+      "effort_confidence": "LOW",
+      "acceptance_criteria": [
+        "Vault Transit keys IDENTITY/APPROVAL/ACCEPTANCE provisioned and verified by a signed synthetic report in a non-customer tenant"
+      ],
+      "required_tests": [
+        "Trust-binding verification against the provisioned instance"
+      ],
+      "required_evidence": [
+        "Provisioning record, key policies, verification output"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [
+        "Current production state NOT_VERIFIED by this audit"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Founder",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0016",
+      "audit_stream": "A07",
+      "classification": "FOUNDER_DECISION_REQUIRED",
+      "milestone": "C1-10",
+      "title": "First-client offer, scope and price are unreconciled with the expanded Field Assessment",
+      "description": "Authority conflict: FG_RESULT_TRUTH_GATE lists CUSTOMER-ZERO-ACCEPT-001 as its immediate prerequisite, while the OFFER A addendum states TRUST-003 and ACCEPT-001 are not prerequisites for OFFER A. The L14 $5,000 design-partner price was set for OFFER A; the Customer One north star is a full multi-domain Field Assessment with a seven-deliverable package. OFFER A promises named-user portal access, remediation tracking and governed delivery, which this audit found incomplete (C1-GAP-0003, C1-GAP-0005). The statement 'No new engineering is required' (revenue roadmap, 2026-11-03) is contradicted by this audit.",
+      "source_evidence": [
+        "customer_one/roadmap_authority.yaml active_objective.immediate_prerequisite",
+        "docs/plans/customer_one_verified_governance_roadmap_20260910.md section 9 (Reconciled L14 Sequencing)",
+        "docs/plans/revenue_first_roadmap_20261103.md (OFFER A promises; L14-PRICE $5,000 proposed)"
+      ],
+      "capability_state": "DEFINED",
+      "priority": "P1",
+      "severity": "HIGH",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Customer One commercial offer",
+      "dependencies": [],
+      "recommended_disposition": "FOUNDER_DECISION_REQUIRED — decide offer (A or B), first-client domain scope, deliverable set and price; reconcile the authority prerequisite conflict through the governing process.",
+      "estimated_effort": "UNKNOWN",
+      "effort_range_days": "founder decision",
+      "effort_confidence": "LOW",
+      "acceptance_criteria": [
+        "Recorded founder decision with offer, scope, deliverables, price and authority reconciliation"
+      ],
+      "required_tests": [],
+      "required_evidence": [
+        "Founder decision record"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": [
+        "Pricing changes are founder-only; no change proposed here"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Founder / Codex revenue track",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0017",
+      "audit_stream": "A07",
+      "classification": "VERIFICATION_REQUIRED",
+      "milestone": "C1-10",
+      "title": "Commercial operations evidence not available to the engineering audit",
+      "description": "Per directive, ~/Projects/fg-revenue-ops was not accessed and no founder or Codex hand-off was supplied. Delivery hours, direct delivery cost, contract/MSA/SOW, DPA and privacy terms, insurance, invoicing proof, support model and incident communication are NOT_VERIFIED. In-repo records (2026-11-03) show all six L14 commercial items OPEN. Billing/entitlements were not exercised (CZ-22 NOT_TESTED).",
+      "source_evidence": [
+        "docs/plans/revenue_first_roadmap_20261103.md P0 table",
+        "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-22"
+      ],
+      "capability_state": "DEFINED",
+      "priority": "P1",
+      "severity": "MEDIUM",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "L14 / C1-10",
+      "dependencies": [
+        "C1-GAP-0016"
+      ],
+      "recommended_disposition": "VERIFICATION_REQUIRED — founder or Codex revenue-track hand-off of commercial evidence into the A07 matrix; no engineering work proposed.",
+      "estimated_effort": "UNKNOWN",
+      "effort_range_days": "founder / revenue track",
+      "effort_confidence": "LOW",
+      "acceptance_criteria": [
+        "A07 matrix populated from a supplied hand-off with dated sources"
+      ],
+      "required_tests": [],
+      "required_evidence": [
+        "Hand-off package"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": [
+        "Engineering cannot verify commercial readiness"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0018",
+      "audit_stream": "A02",
+      "classification": "VERIFICATION_REQUIRED",
+      "milestone": "C1-05",
+      "title": "Named-user OIDC browser journey, mobile usability, accessibility and error recovery untested",
+      "description": "The browser harness logs in with the development grant secret (disabled in production-like environments). Invite -> enroll -> OIDC login -> report has API/mock coverage only (MODE-B scenarios A-C, H). No mobile viewport, WCAG or keyboard/screen-reader checks exist; the T10 Portal UX runbook is pending execution.",
+      "source_evidence": [
+        "AUDIT_EVIDENCE/evidence/browser/browser_acceptance_matrix.json (CZ-21 limitation)",
+        "tests/test_mode_b_e2e_acceptance_001.py:1-23",
+        "docs/operators/RUNBOOK_INDEX.md (T10 pending)"
+      ],
+      "capability_state": "INTEGRATED",
+      "priority": "P1",
+      "severity": "MEDIUM",
+      "security_impact": "MEDIUM",
+      "security_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Customer portal",
+      "dependencies": [
+        "C1-GAP-0002",
+        "C1-GAP-0003",
+        "C1-GAP-0004",
+        "C1-GAP-0005"
+      ],
+      "recommended_disposition": "VERIFICATION_REQUIRED — local OIDC (repo keycloak/docker-compose.oidc.yml) browser journey, mobile viewports and automated WCAG 2.2 AA checks. Proposed directive: FG-C1-PORTAL-ACCEPTANCE-HARNESS-001 (test-only).",
+      "estimated_effort": "M",
+      "effort_range_days": "4-6",
+      "effort_confidence": "MEDIUM",
+      "expected_roi": "MEDIUM",
+      "acceptance_criteria": [
+        "Named-user journey passes in browser with a local IdP",
+        "No WCAG 2.2 AA critical violations on customer pages",
+        "Mobile viewport screenshots reviewed"
+      ],
+      "required_tests": [
+        "Browser OIDC journey",
+        "axe-core scan",
+        "Viewport matrix"
+      ],
+      "required_evidence": [
+        "Screenshots and accessibility report"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [
+        "Production Auth0 behaviour remains PRODAUTH-RUN-001"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0019",
+      "audit_stream": "A08",
+      "classification": "MISSING_CAPABILITY",
+      "milestone": "C1-11",
+      "title": "Continuous monitoring has a schedule registry but no runner",
+      "description": "services/connectors/drift/scheduler.py records when runs should happen ('not the runner itself'); no worker invokes it. The registry accepts source types without connectors (okta, aws, google_workspace). Recurring governance conversion and the 'continuous monitoring history' moat asset are not operational.",
+      "source_evidence": [
+        "services/connectors/drift/scheduler.py:1-40"
+      ],
+      "capability_state": "DEFINED",
+      "priority": "P2",
+      "severity": "MEDIUM",
+      "security_impact": "LOW",
+      "security_blocker": false,
+      "customer_impact": "MEDIUM",
+      "commercial_blocker": false,
+      "applicable_scope": "Recurring governance (C1-11)",
+      "dependencies": [],
+      "recommended_disposition": "MISSING_CAPABILITY — durable scheduled runner reusing durable_job_service; restrict registry to implemented connectors. [MOAT-WIDENING]",
+      "estimated_effort": "L",
+      "effort_range_days": "6-10",
+      "effort_confidence": "LOW",
+      "expected_roi": "HIGH",
+      "acceptance_criteria": [
+        "Scheduled connector run executes, persists evidence and drift, survives restart"
+      ],
+      "required_tests": [
+        "Durable scheduling and RLS tests"
+      ],
+      "required_evidence": [
+        "Run records"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0020",
+      "audit_stream": "A02",
+      "classification": "PARTIAL_IMPLEMENTATION",
+      "milestone": "C1-05",
+      "title": "Portal executive presentation and controls need polish",
+      "description": "Dashboard shows raw counts with internal labels ('Finding Authority', 'Scan Authority') rather than an executive posture; no domain-level results page; Export PDF/JSON and Verify buttons are offered on draft reports that the backend refuses.",
+      "source_evidence": [
+        "AUDIT_EVIDENCE/evidence/browser/portal_dashboard.png",
+        "AUDIT_EVIDENCE/evidence/browser/portal_reports.png"
+      ],
+      "capability_state": "INTEGRATED",
+      "priority": "P2",
+      "severity": "LOW",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "MEDIUM",
+      "commercial_blocker": false,
+      "applicable_scope": "Customer portal",
+      "dependencies": [
+        "C1-GAP-0001",
+        "C1-GAP-0002"
+      ],
+      "recommended_disposition": "OPTIONAL_ENHANCEMENT for first client; mandatory before broad launch — executive posture view and domain results after mapping authority lands.",
+      "estimated_effort": "M",
+      "effort_range_days": "3-5",
+      "effort_confidence": "MEDIUM",
+      "expected_roi": "MEDIUM",
+      "acceptance_criteria": [
+        "No internal authority labels; actions offered only when allowed"
+      ],
+      "required_tests": [
+        "Browser assertions"
+      ],
+      "required_evidence": [
+        "Screenshots"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0021",
+      "audit_stream": "A06",
+      "classification": "VERIFICATION_REQUIRED",
+      "milestone": "C1-07",
+      "title": "Operational readiness runbooks unexecuted or stale",
+      "description": "T8 incident drill, T10 portal UX validation and T13 DPA deletion runbooks are 'pending execution'; the credential delivery runbook is marked stale (predates named-user cutover); the backup/restore drill was last verified 2026-07-30. Backup tooling unit tests pass locally.",
+      "source_evidence": [
+        "docs/operators/RUNBOOK_INDEX.md",
+        "AUDIT_EVIDENCE/evidence/targeted_suites.junit.xml (tests/backup pass)"
+      ],
+      "capability_state": "TESTED",
+      "priority": "P1",
+      "severity": "MEDIUM",
+      "security_impact": "MEDIUM",
+      "security_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Operations for any paying client",
+      "dependencies": [],
+      "recommended_disposition": "VERIFICATION_REQUIRED — refresh credential-delivery runbook; execute T8/T13 against a disposable local stack; production drills remain founder-authorized (C1-GAP-0013).",
+      "estimated_effort": "S",
+      "effort_range_days": "2-4",
+      "effort_confidence": "MEDIUM",
+      "expected_roi": "MEDIUM",
+      "acceptance_criteria": [
+        "Each runbook executed with a dated evidence record at current schema"
+      ],
+      "required_tests": [
+        "Runbook execution records"
+      ],
+      "required_evidence": [
+        "Drill records"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0022",
+      "audit_stream": "A04",
+      "classification": "PARTIAL_IMPLEMENTATION",
+      "milestone": "C1-07",
+      "title": "Tenant lifecycle authority reports success while not enforcing on non-PostgreSQL backends",
+      "description": "On SQLite the suspend route returns 200 'suspended' while nothing is enforced and no history is written (CZ-02). Enforcement is proven on PostgreSQL in CI; production uses PostgreSQL, so customer impact is low, but the authority should fail loudly when unavailable.",
+      "source_evidence": [
+        "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-02"
+      ],
+      "capability_state": "TESTED",
+      "priority": "P3",
+      "severity": "LOW",
+      "security_impact": "LOW",
+      "security_blocker": false,
+      "customer_impact": "LOW",
+      "commercial_blocker": false,
+      "applicable_scope": "Non-production backends",
+      "dependencies": [],
+      "recommended_disposition": "PARTIAL_IMPLEMENTATION — return an explicit error when lifecycle authority is unavailable.",
+      "estimated_effort": "XS",
+      "effort_range_days": "0.5",
+      "effort_confidence": "HIGH",
+      "expected_roi": "LOW",
+      "acceptance_criteria": [
+        "Suspend on an unsupported backend returns an error, not 200"
+      ],
+      "required_tests": [
+        "SQLite negative test"
+      ],
+      "required_evidence": [
+        "Test output"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Founder",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0023",
+      "audit_stream": "A05",
+      "classification": "FOUNDER_DECISION_REQUIRED",
+      "milestone": "C1-03",
+      "title": "Roadmap authority lists merged work as NEXT",
+      "description": "next_sequence still lists MSP-003 (#877 merged f0e1533f0), MSP-007 (#892 merged 0cf8955e8) and FG-ASSESSMENT-CONNECTOR-RLS-001 (#929 merged bfbb74ad7) with status NEXT; merged implementation therefore remains authorized in the sequencing gate. Authority edits are founder-merged.",
+      "source_evidence": [
+        "customer_one/roadmap_authority.yaml next_sequence",
+        "GitHub PR metadata #877, #892, #929"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P2",
+      "severity": "LOW",
+      "security_impact": "LOW",
+      "security_blocker": false,
+      "customer_impact": "NONE",
+      "commercial_blocker": false,
+      "applicable_scope": "Level-2 authority hygiene",
+      "dependencies": [],
+      "recommended_disposition": "FOUNDER_DECISION_REQUIRED — authority-only PR moving merged items to completed (merging never accepts; record acceptance status separately).",
+      "estimated_effort": "XS",
+      "effort_range_days": "0.5",
+      "effort_confidence": "HIGH",
+      "expected_roi": "MEDIUM",
+      "acceptance_criteria": [
+        "next_sequence contains only unmerged authorized work"
+      ],
+      "required_tests": [
+        "check_customer_one_roadmap.py"
+      ],
+      "required_evidence": [
+        "Authority diff"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0024",
+      "audit_stream": "A05",
+      "classification": "OPTIONAL_ENHANCEMENT",
+      "milestone": "C1-11",
+      "title": "Evidence source authenticity is not attested (integrity-only verification)",
+      "description": "Evidence verification is SHA-256 integrity against stored records; source authenticity is not attested, and the report discloses this correctly. Consistent with OFFER A; source attestation is an OFFER B / moat capability.",
+      "source_evidence": [
+        "AUDIT_EVIDENCE/evidence/cz_journey/page-03.png (Assessment Confidence disclosure)"
+      ],
+      "capability_state": "INTEGRATED",
+      "priority": "P3",
+      "severity": "LOW",
+      "security_impact": "LOW",
+      "security_blocker": false,
+      "customer_impact": "LOW",
+      "commercial_blocker": false,
+      "applicable_scope": "OFFER B and verifiable assurance",
+      "dependencies": [],
+      "recommended_disposition": "OPTIONAL_ENHANCEMENT — collector-signed evidence envelopes under the trust program. [MOAT-WIDENING]",
+      "estimated_effort": "L",
+      "effort_range_days": "not estimated",
+      "effort_confidence": "LOW",
+      "expected_roi": "MEDIUM",
+      "acceptance_criteria": [
+        "Evidence envelopes carry verifiable collector signatures"
+      ],
+      "required_tests": [
+        "Signature verification tests"
+      ],
+      "required_evidence": [
+        "Verified bundle"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0025",
+      "audit_stream": "A03",
+      "classification": "PARTIAL_IMPLEMENTATION",
+      "milestone": "C1-06",
+      "title": "AI executive narrative is not validated when no adverse grounded claim exists",
+      "description": "enforce_grounded_summary overrides posture and narrative only when adverse claims exist; otherwise provider prose and posture are accepted after JSON parsing, with prohibited terms ('certified', 'compliant with') enforced only by prompt instruction.",
+      "source_evidence": [
+        "services/governance/report/grounded.py:194-240",
+        "services/field_assessment/executive_summary.py:209-228"
+      ],
+      "capability_state": "TESTED",
+      "priority": "P2",
+      "severity": "MEDIUM",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "MEDIUM",
+      "commercial_blocker": false,
+      "applicable_scope": "Executive summary generation",
+      "dependencies": [],
+      "recommended_disposition": "PARTIAL_IMPLEMENTATION — deterministic prohibited-content and grounding validation for all AI text; fold into FG-C1-EXECUTIVE-INTELLIGENCE-001.",
+      "estimated_effort": "S",
+      "effort_range_days": "1-2",
+      "effort_confidence": "HIGH",
+      "expected_roi": "MEDIUM",
+      "acceptance_criteria": [
+        "AI text rejected or replaced when it contains prohibited terms or unsupported claims"
+      ],
+      "required_tests": [
+        "Prohibited-term and posture-override tests"
+      ],
+      "required_evidence": [
+        "Test output"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0026",
+      "audit_stream": "A01",
+      "secondary_streams": [
+        "A09"
+      ],
+      "classification": "PARTIAL_IMPLEMENTATION",
+      "milestone": "C1-04",
+      "title": "Assessor workflow steps are API-only in the console",
+      "description": "Static scan of apps/console found no UI usage of scan authorization activation, customer authorization, QA rejection, governed delivery execution, evidence artifact upload or risk acceptance; questionnaires, observations, QA approval, qualification, verification bundle and invitations are present. Mandatory legal and delivery steps therefore require direct API calls by the operator.",
+      "source_evidence": [
+        "apps/console/app, components, lib (grep of API paths; see A01 stream report)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P1",
+      "severity": "MEDIUM",
+      "security_impact": "LOW",
+      "security_blocker": false,
+      "customer_impact": "MEDIUM",
+      "commercial_blocker": true,
+      "applicable_scope": "Assessor/operator console",
+      "dependencies": [],
+      "recommended_disposition": "PARTIAL_IMPLEMENTATION — add console flows for the missing steps using existing routes. Proposed directive: FG-C1-OPERATOR-CONSOLE-COMPLETENESS-001.",
+      "estimated_effort": "M",
+      "effort_range_days": "4-6",
+      "effort_confidence": "LOW",
+      "expected_roi": "MEDIUM",
+      "acceptance_criteria": [
+        "An operator completes an engagement end to end without API calls"
+      ],
+      "required_tests": [
+        "Console walkthrough test"
+      ],
+      "required_evidence": [
+        "Screenshots"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": [
+        "Static analysis; confirm with a console walkthrough before implementation"
+      ]
+    }
+  ],
   "retired_gaps": [],
-  "capability_matrix": [],
+  "capability_matrix": [
+    {
+      "id": "CAP-ENGAGEMENT",
+      "name": "Engagement creation and tenant binding",
+      "stream": "A09",
+      "maturity": "INTEGRATED",
+      "evidence": [
+        "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-04"
+      ]
+    },
+    {
+      "id": "CAP-CONNECTORS",
+      "name": "Connector collection via production bridges (6 of 12 executed)",
+      "stream": "A01",
+      "maturity": "INTEGRATED",
+      "evidence": [
+        "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-06"
+      ]
+    },
+    {
+      "id": "CAP-EVIDENCE-CUSTODY",
+      "name": "Evidence envelopes, custody, provenance, tamper detection",
+      "stream": "A05",
+      "maturity": "INTEGRATED",
+      "evidence": [
+        "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-06/CZ-08/CZ-23"
+      ]
+    },
+    {
+      "id": "CAP-FINDING-NORMALIZATION",
+      "name": "Finding normalization and reconciliation",
+      "stream": "A03",
+      "maturity": "INTEGRATED",
+      "evidence": [
+        "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-07"
+      ]
+    },
+    {
+      "id": "CAP-REPORT-PDF",
+      "name": "Canonical PDF renderer with truthful marking",
+      "stream": "A03",
+      "maturity": "INTEGRATED",
+      "evidence": [
+        "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-11"
+      ]
+    },
+    {
+      "id": "CAP-DOMAIN-SCORING",
+      "name": "Report domain scoring and framework mapping",
+      "stream": "A03",
+      "maturity": "IMPLEMENTED",
+      "evidence": []
+    },
+    {
+      "id": "CAP-INDEPENDENT-QA",
+      "name": "Named independent human QA and rejection",
+      "stream": "A05",
+      "maturity": "INTEGRATED",
+      "evidence": [
+        "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-12/CZ-12C",
+        "AUDIT_EVIDENCE/evidence/targeted_suites.junit.xml"
+      ]
+    },
+    {
+      "id": "CAP-QUALIFICATION",
+      "name": "Production qualification (truth gate)",
+      "stream": "A05",
+      "maturity": "TESTED",
+      "evidence": [
+        "AUDIT_EVIDENCE/evidence/targeted_suites.junit.xml (positive path via injection)"
+      ]
+    },
+    {
+      "id": "CAP-DELIVERY-OPERATOR",
+      "name": "Governed delivery operator_direct",
+      "stream": "A09",
+      "maturity": "INTEGRATED",
+      "evidence": [
+        "tests/test_assessment_assurance/test_release_and_performance.py",
+        "AUDIT_EVIDENCE/evidence/targeted_suites.junit.xml"
+      ]
+    },
+    {
+      "id": "CAP-DELIVERY-PORTAL",
+      "name": "Governed delivery to portal recipient",
+      "stream": "A09",
+      "maturity": "MISSING",
+      "evidence": []
+    },
+    {
+      "id": "CAP-PORTAL-GRANT-SESSION",
+      "name": "Portal grant session (dev/test)",
+      "stream": "A02",
+      "maturity": "INTEGRATED",
+      "evidence": [
+        "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-15/CZ-16"
+      ]
+    },
+    {
+      "id": "CAP-PORTAL-NAMED-USER",
+      "name": "Portal named-user (pnu1) sessions",
+      "stream": "A02",
+      "maturity": "TESTED",
+      "evidence": [
+        "AUDIT_EVIDENCE/evidence/targeted_suites.junit.xml (MODE-B)"
+      ]
+    },
+    {
+      "id": "CAP-PORTAL-BROWSER",
+      "name": "Customer portal browser read journey (dev login)",
+      "stream": "A02",
+      "maturity": "INTEGRATED",
+      "evidence": [
+        "AUDIT_EVIDENCE/evidence/browser/browser_acceptance_matrix.json"
+      ]
+    },
+    {
+      "id": "CAP-PORTAL-RELEASE-BOUNDARY",
+      "name": "Customer read model limited to released content",
+      "stream": "A04",
+      "maturity": "IMPLEMENTED",
+      "evidence": []
+    },
+    {
+      "id": "CAP-CUSTOMER-INPUT",
+      "name": "Customer questionnaire/evidence/consent input",
+      "stream": "A02",
+      "maturity": "MISSING",
+      "evidence": []
+    },
+    {
+      "id": "CAP-CUSTOMER-REMEDIATION",
+      "name": "Customer remediation tracking",
+      "stream": "A02",
+      "maturity": "DEFINED",
+      "evidence": []
+    },
+    {
+      "id": "CAP-QUESTIONNAIRE-ASSESSOR",
+      "name": "Assessor NIST AI RMF questionnaire",
+      "stream": "A01",
+      "maturity": "IMPLEMENTED",
+      "evidence": []
+    },
+    {
+      "id": "CAP-REMEDIATION-ROADMAP",
+      "name": "Remediation roadmap",
+      "stream": "A03",
+      "maturity": "INTEGRATED",
+      "evidence": [
+        "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-10"
+      ]
+    },
+    {
+      "id": "CAP-CONTINUOUS-MONITORING",
+      "name": "Scheduled connector runs",
+      "stream": "A08",
+      "maturity": "DEFINED",
+      "evidence": []
+    },
+    {
+      "id": "CAP-BACKUP-TOOLING",
+      "name": "Backup tooling",
+      "stream": "A06",
+      "maturity": "TESTED",
+      "evidence": [
+        "AUDIT_EVIDENCE/evidence/targeted_suites.junit.xml (tests/backup)"
+      ]
+    },
+    {
+      "id": "CAP-RELEASE-LANE-PG",
+      "name": "Release lane PostgreSQL verification",
+      "stream": "A06",
+      "maturity": "INTEGRATED",
+      "evidence": [
+        "AUDIT_EVIDENCE/evidence/run_47184553201_release_gate/artifacts/release-gate/dbverify/"
+      ]
+    },
+    {
+      "id": "CAP-CROSS-TENANT",
+      "name": "Cross-tenant/engagement denial",
+      "stream": "A04",
+      "maturity": "INTEGRATED",
+      "evidence": [
+        "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-16/CZ-18"
+      ]
+    },
+    {
+      "id": "CAP-EXEC-PRESENTATION",
+      "name": "Executive presentation generator",
+      "stream": "A03",
+      "maturity": "MISSING",
+      "evidence": []
+    },
+    {
+      "id": "CAP-BILLING",
+      "name": "Billing, Stripe and entitlements",
+      "stream": "A07",
+      "maturity": "IMPLEMENTED",
+      "evidence": []
+    }
+  ],
   "coverage": {
-    "field_assessment_domains": [],
-    "portal_requirements": [],
-    "report_deliverables": []
+    "field_assessment_domains": [
+      {
+        "id": "FA-D01",
+        "name": "Business and organizational governance",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/fa_playbook_inventory.json",
+          "questionnaire_framework.py GOVERN-*"
+        ],
+        "gaps": [
+          "C1-GAP-0006",
+          "C1-GAP-0011"
+        ],
+        "note": "AI-scoped GOVERN controls, executive_sponsor interview, security_policy document class; not reported"
+      },
+      {
+        "id": "FA-D02",
+        "name": "Enterprise risk management",
+        "outcome": "NOT_VERIFIED",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/fa_playbook_inventory.json"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": "risk_assessment/risk_treatment document classes and risk-acceptance records only; no ERM controls; not executed"
+      },
+      {
+        "id": "FA-D03",
+        "name": "Identity and access management",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-06/CZ-07",
+          "Entra governance, MS Graph, OAuth bridges"
+        ],
+        "gaps": [
+          "C1-GAP-0001"
+        ],
+        "note": "executed in synthetic journey (MFA, guest access findings)"
+      },
+      {
+        "id": "FA-D04",
+        "name": "Network security",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-06/CZ-07",
+          "network_scan bridge"
+        ],
+        "gaps": [
+          "C1-GAP-0001"
+        ],
+        "note": "TCP/TLS scan executed (RDP exposure finding)"
+      },
+      {
+        "id": "FA-D05",
+        "name": "Endpoint security",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-06/CZ-07",
+          "endpoint_inventory bridge (Intune)"
+        ],
+        "gaps": [
+          "C1-GAP-0001"
+        ],
+        "note": "Intune-managed devices only"
+      },
+      {
+        "id": "FA-D06",
+        "name": "Server and infrastructure security",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-07 (unsupported OS from banner)"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": "banner inference only; no authenticated configuration assessment"
+      },
+      {
+        "id": "FA-D07",
+        "name": "Cloud security",
+        "outcome": "NOT_IMPLEMENTED",
+        "evidence": [
+          "services/connectors (no AWS/Azure/GCP infrastructure collector)"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": "Microsoft 365 tenant only"
+      },
+      {
+        "id": "FA-D08",
+        "name": "Application security",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-06",
+          "web_headers bridge"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": "unauthenticated HTTP header checks only"
+      },
+      {
+        "id": "FA-D09",
+        "name": "Data security and privacy",
+        "outcome": "NOT_VERIFIED",
+        "evidence": [
+          "sharepoint bridge; ai_data_access_mapping bridge; data_governance document class",
+          "AUDIT_EVIDENCE/evidence/cz_journey/page-04.png (SharePoint NOT ASSESSED)"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": "collector present; not assessed in run"
+      },
+      {
+        "id": "FA-D10",
+        "name": "Database security",
+        "outcome": "NOT_IMPLEMENTED",
+        "evidence": [
+          "no collector, control or observation domain"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": ""
+      },
+      {
+        "id": "FA-D11",
+        "name": "Email and collaboration security",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-06/CZ-07",
+          "dns_email bridge"
+        ],
+        "gaps": [],
+        "note": "DMARC/SPF/DKIM executed (weak email authentication finding)"
+      },
+      {
+        "id": "FA-D12",
+        "name": "Vulnerability management",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-07 (patch level, unsupported OS)"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": "no vulnerability scanner or CVE correlation; process not assessed"
+      },
+      {
+        "id": "FA-D13",
+        "name": "Security monitoring",
+        "outcome": "NOT_VERIFIED",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/fa_playbook_inventory.json (audit_logging, availability_monitoring observation domains)"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": "manual observation only"
+      },
+      {
+        "id": "FA-D14",
+        "name": "Incident response",
+        "outcome": "NOT_VERIFIED",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/fa_playbook_inventory.json (incident_response observation domain; incident_response_plan document class)"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": "manual only; not executed"
+      },
+      {
+        "id": "FA-D15",
+        "name": "Business continuity",
+        "outcome": "NOT_VERIFIED",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/fa_playbook_inventory.json (business_continuity document class)"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": "document registration only"
+      },
+      {
+        "id": "FA-D16",
+        "name": "Backup and disaster recovery",
+        "outcome": "NOT_IMPLEMENTED",
+        "evidence": [
+          "no collector, control or observation domain"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": ""
+      },
+      {
+        "id": "FA-D17",
+        "name": "Third-party and supply-chain risk",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-07 (Mail.ReadWrite app grant)",
+          "oauth_inventory/oauth_risk, ai_vendor_governance, external_ai_risk_register bridges"
+        ],
+        "gaps": [
+          "C1-GAP-0001"
+        ],
+        "note": ""
+      },
+      {
+        "id": "FA-D18",
+        "name": "Regulatory and compliance readiness",
+        "outcome": "INEFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/report_export.json framework_summary"
+        ],
+        "gaps": [
+          "C1-GAP-0001",
+          "C1-GAP-0006"
+        ],
+        "note": "mappings not derived from evidence; matrix not rendered"
+      },
+      {
+        "id": "FA-D19",
+        "name": "Physical security",
+        "outcome": "NOT_IMPLEMENTED",
+        "evidence": [
+          "no collector, control or observation domain"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": "candidate for documented exclusion by founder"
+      },
+      {
+        "id": "FA-D20",
+        "name": "Personnel security",
+        "outcome": "NOT_VERIFIED",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/fa_playbook_inventory.json (training_compliance; training_records)",
+          "GOVERN-2.2"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": "manual only"
+      },
+      {
+        "id": "FA-D21",
+        "name": "AI governance",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "questionnaire_framework.py (69 NIST AI RMF)",
+          "ai_tool_discovery, ai_vendor_governance bridges"
+        ],
+        "gaps": [
+          "C1-GAP-0006"
+        ],
+        "note": "questionnaire results not reported"
+      },
+      {
+        "id": "FA-D22",
+        "name": "AI security and data protection",
+        "outcome": "NOT_VERIFIED",
+        "evidence": [
+          "ai_data_access_mapping, external_ai_risk_register bridges",
+          "AUDIT_EVIDENCE/evidence/cz_journey/report_export.json (ai_data_access_mapping mappings=0)"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": "not executed with data in run"
+      },
+      {
+        "id": "FA-D23",
+        "name": "Autonomous system governance",
+        "outcome": "NOT_IMPLEMENTED",
+        "evidence": [
+          "roadmap_authority.yaml deferred GOV-SERVICES"
+        ],
+        "gaps": [
+          "C1-GAP-0011"
+        ],
+        "note": "deferred by authority"
+      },
+      {
+        "id": "FA-D24",
+        "name": "Evidence and audit integrity",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-08/CZ-20/CZ-23",
+          "AUDIT_EVIDENCE/evidence/cz_journey/evidence_manifest.json"
+        ],
+        "gaps": [
+          "C1-GAP-0024",
+          "C1-GAP-0013"
+        ],
+        "note": "tamper detected (INVALID 1/14); integrity-only; production trust not proven"
+      },
+      {
+        "id": "FA-D25",
+        "name": "Remediation effectiveness",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-10",
+          "AUDIT_EVIDENCE/evidence/portal_finding_patch_probe.json"
+        ],
+        "gaps": [
+          "C1-GAP-0005"
+        ],
+        "note": "roadmap generated; customer tracking broken; no retest workflow verified"
+      }
+    ],
+    "portal_requirements": [
+      {
+        "id": "PR-01",
+        "name": "Tenant-isolated authentication",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-16",
+          "AUDIT_EVIDENCE/evidence/browser/browser_acceptance_matrix.json CZ-16B",
+          "tests/test_mode_b_e2e_acceptance_001.py scenarios D,I,J"
+        ],
+        "gaps": [
+          "C1-GAP-0018"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-02",
+        "name": "Customer invitations and identity lifecycle",
+        "outcome": "NOT_VERIFIED",
+        "evidence": [
+          "tests/test_mode_b_e2e_acceptance_001.py scenarios A-C,G,H (mock DB)"
+        ],
+        "gaps": [
+          "C1-GAP-0018"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-03",
+        "name": "Customer role authorization",
+        "outcome": "INEFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/portal_surface_probe.json",
+          "AUDIT_EVIDENCE/evidence/portal_finding_patch_probe.json"
+        ],
+        "gaps": [
+          "C1-GAP-0002",
+          "C1-GAP-0005"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-04",
+        "name": "Assessment questionnaires",
+        "outcome": "NOT_IMPLEMENTED",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/portal_surface_probe.json writes"
+        ],
+        "gaps": [
+          "C1-GAP-0004"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-05",
+        "name": "Secure evidence submission",
+        "outcome": "NOT_IMPLEMENTED",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/portal_surface_probe.json writes"
+        ],
+        "gaps": [
+          "C1-GAP-0004"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-06",
+        "name": "Evidence requests",
+        "outcome": "NOT_IMPLEMENTED",
+        "evidence": [
+          "no route or page"
+        ],
+        "gaps": [
+          "C1-GAP-0004"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-07",
+        "name": "Assessment progress",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/browser/portal_engagement_detail.png"
+        ],
+        "gaps": [],
+        "note": ""
+      },
+      {
+        "id": "PR-08",
+        "name": "Executive risk dashboard",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/browser/portal_dashboard.png"
+        ],
+        "gaps": [
+          "C1-GAP-0020",
+          "C1-GAP-0002"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-09",
+        "name": "Domain-level assessment results",
+        "outcome": "NOT_IMPLEMENTED",
+        "evidence": [
+          "no portal page; domain scoring defective"
+        ],
+        "gaps": [
+          "C1-GAP-0001",
+          "C1-GAP-0020"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-10",
+        "name": "Technical findings",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/browser/portal_findings.png"
+        ],
+        "gaps": [
+          "C1-GAP-0002",
+          "C1-GAP-0008"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-11",
+        "name": "Approved evidence access",
+        "outcome": "INEFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/portal_surface_probe.json (scan-results 200 pre-release)"
+        ],
+        "gaps": [
+          "C1-GAP-0002"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-12",
+        "name": "Remediation roadmap",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/browser/portal_remediation.png",
+          "AUDIT_EVIDENCE/evidence/browser/browser_acceptance_matrix.json CZ-26"
+        ],
+        "gaps": [
+          "C1-GAP-0005"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-13",
+        "name": "Report viewing",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/browser/portal_reports.png",
+          "AUDIT_EVIDENCE/evidence/browser/browser_acceptance_matrix.json CZ-24"
+        ],
+        "gaps": [
+          "C1-GAP-0012"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-14",
+        "name": "Report downloading",
+        "outcome": "NOT_VERIFIED",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/browser/browser_acceptance_matrix.json CZ-29 (byte integrity of relay)",
+          "DELIV-001 skipped"
+        ],
+        "gaps": [
+          "C1-GAP-0003",
+          "C1-GAP-0012"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-15",
+        "name": "Report version and approval status",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/browser/browser_acceptance_matrix.json CZ-24"
+        ],
+        "gaps": [],
+        "note": ""
+      },
+      {
+        "id": "PR-16",
+        "name": "Customer audit history",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "apps/portal/app/timeline/page.tsx",
+          "AUDIT_EVIDENCE/evidence/portal_surface_probe.json audit-events"
+        ],
+        "gaps": [
+          "C1-GAP-0002"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-17",
+        "name": "Mobile and desktop usability",
+        "outcome": "NOT_VERIFIED",
+        "evidence": [
+          "desktop screenshots only"
+        ],
+        "gaps": [
+          "C1-GAP-0018"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-18",
+        "name": "Accessibility",
+        "outcome": "NOT_VERIFIED",
+        "evidence": [
+          "no accessibility test exists"
+        ],
+        "gaps": [
+          "C1-GAP-0018"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-19",
+        "name": "Secure logout, expiration and session handling",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/browser/browser_acceptance_matrix.json CZ-16B",
+          "tests/test_mode_b_e2e_acceptance_001.py G,H"
+        ],
+        "gaps": [
+          "C1-GAP-0018"
+        ],
+        "note": ""
+      },
+      {
+        "id": "PR-20",
+        "name": "Cross-tenant negative tests",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-16 (other-tenant key 403)",
+          "tests/test_mode_b_e2e_acceptance_001.py I,J"
+        ],
+        "gaps": [
+          "C1-GAP-0013"
+        ],
+        "note": ""
+      }
+    ],
+    "report_deliverables": [
+      {
+        "id": "RD-01",
+        "name": "Executive intelligence report",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/page-02.png"
+        ],
+        "gaps": [
+          "C1-GAP-0007"
+        ],
+        "note": "Existing but incomplete"
+      },
+      {
+        "id": "RD-02",
+        "name": "Comprehensive technical assessment report",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/northstar_report.pdf"
+        ],
+        "gaps": [
+          "C1-GAP-0006",
+          "C1-GAP-0008"
+        ],
+        "note": "Existing, partially implemented"
+      },
+      {
+        "id": "RD-03",
+        "name": "Prioritized remediation roadmap",
+        "outcome": "PARTIALLY_EFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-10",
+          "AUDIT_EVIDENCE/evidence/cz_journey/page-03.png"
+        ],
+        "gaps": [
+          "C1-GAP-0008",
+          "C1-GAP-0009"
+        ],
+        "note": "PDF section and portal page; no standalone deliverable"
+      },
+      {
+        "id": "RD-04",
+        "name": "Applicable compliance control matrix",
+        "outcome": "INEFFECTIVE",
+        "evidence": [
+          "AUDIT_EVIDENCE/evidence/cz_journey/report_export.json framework_summary"
+        ],
+        "gaps": [
+          "C1-GAP-0001",
+          "C1-GAP-0006"
+        ],
+        "note": "Defective"
+      },
+      {
+        "id": "RD-05",
+        "name": "Evidence verification package",
+        "outcome": "NOT_VERIFIED",
+        "evidence": [
+          "api/field_assessment.py verification-bundle routes",
+          "AUDIT_EVIDENCE/evidence/portal_surface_probe.json (404 before generation)"
+        ],
+        "gaps": [
+          "C1-GAP-0009"
+        ],
+        "note": "Existing but unverified"
+      },
+      {
+        "id": "RD-06",
+        "name": "Executive presentation",
+        "outcome": "NOT_IMPLEMENTED",
+        "evidence": [
+          "no generator"
+        ],
+        "gaps": [
+          "C1-GAP-0009"
+        ],
+        "note": "Missing"
+      },
+      {
+        "id": "RD-07",
+        "name": "Customer portal assessment snapshot",
+        "outcome": "NOT_IMPLEMENTED",
+        "evidence": [
+          "apps/portal/app/export/page.tsx:94-104 (portal-snapshot unimplemented)"
+        ],
+        "gaps": [
+          "C1-GAP-0009"
+        ],
+        "note": "Missing"
+      }
+    ]
   },
   "evidence_index": [
     {
@@ -117,6 +2348,53 @@
       "kind": "engineering_state",
       "ref": "PRs #953, #954, #955, #956, #957 merged (#957 as fead993e9); frostgate-release-images run 47157923054 succeeded on d85a36888; run 47184553201 for fead993e9 in progress",
       "note": "Verified against GitHub on 2026-12-03 for phase C1-00."
+    },
+    {
+      "id": "EV-AUD-0000",
+      "kind": "audit_evidence",
+      "ref": "GitHub run 47184553201; AUDIT_EVIDENCE/evidence/run_47184553201_release_gate/artifacts/release-gate/dbverify/",
+      "note": "engineering_state: reconciliation of EV-REG-0002 (not a rewrite) — #958 merged 803771b3d; release-images run 47184553201 on fead993e9 completed success; release-lane PostgreSQL JUnit 11 passed / 0 skipped (FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001, 2026-12-03)."
+    },
+    {
+      "id": "EV-AUD-0001",
+      "kind": "audit_evidence",
+      "ref": "AUDIT_EVIDENCE/evidence/cz_journey/",
+      "note": "Customer Zero synthetic journey acceptance matrix, PDF, page images, exports (FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001, 2026-12-03)."
+    },
+    {
+      "id": "EV-AUD-0002",
+      "kind": "audit_evidence",
+      "ref": "AUDIT_EVIDENCE/evidence/browser/",
+      "note": "Portal browser acceptance (real core + real portal, headless Chromium) (FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001, 2026-12-03)."
+    },
+    {
+      "id": "EV-AUD-0003",
+      "kind": "audit_evidence",
+      "ref": "AUDIT_EVIDENCE/evidence/portal_surface_probe.json; portal_finding_patch_probe.json",
+      "note": "Portal surface and finding-status probes (FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001, 2026-12-03)."
+    },
+    {
+      "id": "EV-AUD-0004",
+      "kind": "audit_evidence",
+      "ref": "AUDIT_EVIDENCE/evidence/targeted_suites.junit.xml",
+      "note": "Targeted suites (backup, assurance, delivery, qualification, MODE-B, portal) 363 passed 1 skipped (FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001, 2026-12-03)."
+    },
+    {
+      "id": "EV-AUD-0005",
+      "kind": "audit_evidence",
+      "ref": "AUDIT_EVIDENCE/evidence/run_47184553201_release_gate/",
+      "note": "Release-images run 47184553201 release-gate artifacts incl. PostgreSQL lane JUnit 11/11 (FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001, 2026-12-03)."
+    },
+    {
+      "id": "EV-AUD-0006",
+      "kind": "audit_evidence",
+      "ref": "AUDIT_EVIDENCE/evidence/route_inventory.tsv; fa_data_model_inventory.json; fa_playbook_inventory.json",
+      "note": "Route, data-model and playbook inventories (FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001, 2026-12-03)."
     }
-  ]
+  ],
+  "audit_baseline": {
+    "commit": "803771b3dacd7ee9066c9b2540f3ef972f4e1d04",
+    "evidence_root": "~/Projects/frostgate-audits/FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001/20261203T205159Z/",
+    "report": "docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001_REPORT.md"
+  }
 }
