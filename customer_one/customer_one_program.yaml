@@ -95,7 +95,12 @@ phases:
       - "FG-PRODUCTION-RELEASE-AUTHORITY-001B.1 merged #955 (4436b1572)"
       - "FG-RELEASE-GATE-REPAIR-001 merged #956 (d85a36888); post-merge frostgate-release-images run 47157923054 succeeded"
       - "FG-RELEASE-GATE-REPAIR-001A merged #957 (fead993e9) (release lane PostgreSQL execution, readiness identity, concurrent isolation)"
-    open_items: ["Post-merge frostgate-release-images run 47184553201 for fead993e9 (first CI run executing the release lane's PostgreSQL tests): in progress at registration"]
+      - "FG-CUSTOMER-ONE-ROADMAP-001 merged #958 (803771b3d); program effective"
+      - "Audit reconciliation 2026-12-03 (FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001): frostgate-release-images run 47184553201, head fead993e99cbe7512a92c4c982b85c117efc0ca2 (push, main), concluded success (Release Gate and Build and Push Images); release-gate artifact fg-dbverify-20261203194536-e5a2cf43.postgres-tests.xml records 11/11 tests/postgres cases passed, 0 skipped, against per-run project fg-dbverify-20261203194536-e5a2cf43"
+    open_items: []
+    resolved_items:
+      - item: "Post-merge frostgate-release-images run 47184553201 for fead993e9 (first CI run executing the release lane's PostgreSQL tests): in progress at registration"
+        resolution: "Completed success 2026-12-03T19:49:06Z; PostgreSQL lane JUnit 11 passed / 0 failed / 0 skipped (see evidence above)"
   - id: C1-01
     name: "Production security containment and applicable activation"
     depends_on: [C1-00]
@@ -117,9 +122,12 @@ phases:
     name: "First-client commercial acceptance audit"
     depends_on: []
     production_gated: false
-    state: REGISTERED
+    state: IN_PROGRESS
     directive: "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001"
     note: "Read-only repository inspection and synthetic validation; runs in parallel with C1-00 and C1-01."
+    evidence:
+      - "Audit executed 2026-12-03 at main 803771b3d; results: docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001_REPORT.md; register populated (customer_one/customer_one_gap_register.json)"
+    completion_rule: "Completes when the founder has received and acknowledged the proposed sequence (audit specification section 6); the audit does not authorize any proposed work."
   - id: C1-03
     name: "Audit-driven gap reconciliation and implementation planning"
     depends_on: [C1-02]
@@ -325,7 +333,8 @@ internal_customer_zero:
     - "Incident and support readiness"
 
 readiness_reporting:
-  status: NOT_ASSESSED
+  status: MEASURED_BY_AUDIT
+  measurement: "docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001_REPORT.md section 4 (numerator, denominator, acceptance definition and evidence per dimension; criteria version 1, 2026-12-03)"
   rule: >
     No readiness percentage is reported before the master audit. Afterwards each
     dimension is calculated from explicit, versioned acceptance criteria and
@@ -341,7 +350,7 @@ readiness_reporting:
     - independent_acceptance_completeness
   commercial_gate:
     verdict: NO_GO
-    basis: "Master audit not executed; C1-01 blocked; FG_RESULT_TRUTH_GATE operational acceptance OPEN."
+    basis: "Master audit executed 2026-12-03 (FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001): 5 open P0 and 15 open P1 gaps; C1-01 blocked; FG_RESULT_TRUTH_GATE operational acceptance OPEN."
     rule: "GO is an explicit founder-authorized gate, separate from any maturity score; it requires every mandatory acceptance requirement accepted or explicitly dispositioned and no open P0."
 
 selection:

@@ -86,11 +86,20 @@ def test_canonical_program_register_and_authority_validate() -> None:
     assert _errs(*_load()) == []
 
 
-def test_canonical_baseline_is_unaudited_with_no_findings_and_no_go() -> None:
+def test_canonical_register_is_audited_unauthorized_and_no_go() -> None:
+    """FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001 populated the register:
+    findings are triaged only (never authorized or accepted by the audit),
+    every contract item is dispositioned, and the gate stays NO_GO."""
     program, register, authority = _load()
-    assert register["audit_status"] == "UNAUDITED"
-    assert register["gaps"] == [] and register["capability_matrix"] == []
-    assert program["readiness_reporting"]["status"] == "NOT_ASSESSED"
+    assert register["audit_status"] == "AUDITED"
+    assert register["gaps"] and register["capability_matrix"]
+    assert {g["status"] for g in register["gaps"]} <= {"DISCOVERED", "TRIAGED"}
+    assert all(
+        g["independent_acceptance_status"] == "NOT_STARTED" for g in register["gaps"]
+    )
+    cov = register["coverage"]
+    assert [len(cov[k]) for k in sorted(cov)] == [25, 20, 7]
+    assert program["readiness_reporting"]["status"] != "NOT_ASSESSED"
     assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
 
 
@@ -144,6 +153,7 @@ def test_phases_track_open_security_blockers() -> None:
 def test_unaudited_register_cannot_hold_findings() -> None:
     program, register, authority = _load()
     register = copy.deepcopy(register)
+    register["audit_status"] = "UNAUDITED"
     register["gaps"] = [_gap(1)]
     assert _has(_errs(program, register, authority), "no invented findings")
 
@@ -476,6 +486,7 @@ def test_cli_fails_closed_on_violation(tmp_path: Path) -> None:
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text((REPO / rel).read_text())
     reg = json.loads((REPO / "customer_one/customer_one_gap_register.json").read_text())
+    reg["audit_status"] = "UNAUDITED"
     reg["gaps"] = [_gap(1)]  # findings in an UNAUDITED register
     (tmp_path / "customer_one/customer_one_gap_register.json").write_text(
         json.dumps(reg)

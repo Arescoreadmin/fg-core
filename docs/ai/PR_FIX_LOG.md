@@ -1,3 +1,14 @@
+## audit(customer-one): FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001 — first-client commercial acceptance audit results
+
+- **Authorization:** `check_customer_one_roadmap.py --work-item FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001` → AUTHORIZED (in `next_sequence` since #958, `803771b3d`). Audit records only: no runtime, migration, workflow or authority change. Nothing proposed here is authorized.
+- **What:**
+  - `customer_one/customer_one_gap_register.json` populated (`AUDITED`): 26 gaps (5 P0, 15 P1, 4 P2, 2 P3), 24 capabilities, and 25 domain, 20 portal and 7 deliverable dispositions. Every gap cites source and/or executed evidence.
+  - `customer_one/customer_one_program.yaml`: C1-00 run 47184553201 reconciliation appended (original text kept under `resolved_items`); C1-02 `IN_PROGRESS` pending founder receipt; readiness measured by the report; gate basis updated (still NO_GO).
+  - `docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001_REPORT.md`: executive summary, A01–A09, readiness measures, proposed PR sequence, critical path, founder decisions.
+  - `tests/tools/test_customer_one_program.py`: the canonical-baseline test now asserts the audited invariants (no gap authorized or accepted, 25/20/7 dispositions, NO_GO); two negative tests set `UNAUDITED` explicitly so the no-invented-findings rule stays covered. 37 passed.
+- **Execution evidence (synthetic, local):** Customer Zero journey (16 passed), real-portal browser run (11/11), portal surface probe, 363 targeted tests (1 skip: DELIV-001 NOT_PROVEN). Restricted evidence: `~/Projects/frostgate-audits/FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001/20261203T205159Z/`.
+- **Not done:** no gap implemented, no production access, no revenue repository access, no authority edit.
+
 ## chore(roadmap): FG-CUSTOMER-ONE-ROADMAP-001 — register the first-client commercial readiness program
 
 - **Authorization:** `check_customer_one_roadmap.py --work-item FG-CUSTOMER-ONE-ROADMAP-001` → BLOCKED (fail-closed: unlisted). Prepared under the plan's §8 process, following the FG-ASSESSMENT-CONNECTOR-RLS-001 precedent: an authority PR that is effective only on the founder-approved merge. No runtime, migration or workflow change.
