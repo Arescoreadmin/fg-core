@@ -317,6 +317,8 @@
       lane: "migrations-replay"
     - test_nodeid: "tests/test_release_trust_continuity_postgres.py::test_declared_disposable_database_is_constructible_by_a_production_profile"
       lane: "migrations-replay"
+    - test_nodeid: "tests/test_release_trust_continuity_postgres.py::test_release_gate_verification_database_is_declared_only_when_pristine"
+      lane: "migrations-replay"
     - test_nodeid: "tests/test_release_trust_continuity_postgres.py::test_compatible_production_boot_issues_no_ddl_and_missing_tables_refuse"
       lane: "migrations-replay"
     - test_nodeid: "tests/test_release_trust_continuity_postgres.py::test_execution_fences_are_independent_and_each_sufficient"

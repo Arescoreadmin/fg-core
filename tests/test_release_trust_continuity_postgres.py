@@ -832,6 +832,111 @@ def test_declared_disposable_database_is_constructible_by_a_production_profile(
     assert out.returncode != 0
 
 
+def test_release_gate_verification_database_is_declared_only_when_pristine(
+    world: dict[str, Any],
+) -> None:
+    """FG-RELEASE-GATE-REPAIR-001: the release gate's db-postgres-verify lane
+    builds a fresh database with the production-profile migrate service. It is
+    refused until declared (the #955 release-images failure), and the
+    declaration (scripts/postgres/declare_verification_database.sql) succeeds
+    only on a pristine database, never on a migrated, governed, populated or
+    already-commented one, and never by a role that does not own it."""
+    import psycopg
+    from sqlalchemy import create_engine
+    from sqlalchemy.exc import DBAPIError
+    from sqlalchemy.pool import NullPool
+
+    from api.release_state import DISPOSABLE_DATABASE_MARKER, ungoverned_change_refusal
+
+    declare_sql = (
+        REPO_ROOT / "scripts/postgres/declare_verification_database.sql"
+    ).read_text(encoding="utf-8")
+    cl = world["cluster"]
+
+    def comment(db: str) -> str | None:
+        return cl.sql(
+            db,
+            "SELECT shobj_description(oid, 'pg_database') FROM pg_database"
+            " WHERE datname = current_database()",
+        )[0][0]
+
+    def declare(db: str, url: str | None = None) -> str | None:
+        eng = create_engine(url or cl.su(db), poolclass=NullPool, future=True)
+        try:
+            with eng.begin() as c:
+                # raw cursor, no parameters: the file runs as psql runs it
+                c.connection.dbapi_connection.cursor().execute(declare_sql)
+            return None
+        except (DBAPIError, psycopg.Error) as e:
+            return str(getattr(e, "orig", e))
+        finally:
+            eng.dispose()
+
+    def legacy_apply(db: str) -> subprocess.CompletedProcess[str]:
+        penv = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("FG_DB", "DATABASE_URL", "PYTHONPATH", "FG_ENV"))
+        }
+        penv.update(FG_DB_URL=cl.su(db), FG_ENV="prod")
+        return subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "api.db_migrations",
+                "--backend",
+                "postgres",
+                "--apply",
+            ],
+            cwd=REPO_ROOT,
+            env=penv,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+
+    # the original failure: a fresh, undeclared database under the production
+    # profile is refused with no effect
+    fresh = cl.create_db()
+    out = legacy_apply(fresh)
+    assert out.returncode != 0 and "production_target_requires_governance" in out.stderr
+    assert cl.sql(fresh, "SELECT to_regclass('public.schema_migrations')")[0][0] is None
+
+    # a role that does not own the database cannot declare it
+    role, pw = cl.create_role()
+    err = declare(fresh, cl.rt(fresh, role, pw))
+    assert err and "must be owner" in err and comment(fresh) is None
+
+    # pristine: declared once, then constructible by the production profile
+    assert declare(fresh) is None and comment(fresh) == DISPOSABLE_DATABASE_MARKER
+    eng = create_engine(cl.su(fresh), poolclass=NullPool, future=True)
+    with eng.connect() as c:
+        assert ungoverned_change_refusal(c, {"FG_ENV": "prod"}) is None
+    eng.dispose()
+    out = legacy_apply(fresh)
+    assert out.returncode == 0, out.stderr
+    # never re-declared or overwritten
+    assert "already carries a comment" in (declare(fresh) or "")
+
+    # not pristine: every case refused, nothing changed
+    migrated = cl.create_db(template=world["t0213"])
+    populated = cl.create_db()
+    cl.sql(populated, "CREATE TABLE operator_data (id int)")
+    governed = cl.create_db()
+    cl.sql(governed, "CREATE SCHEMA fg_release_authority")
+    commented = cl.create_db()
+    cl.sql(commented, f"COMMENT ON DATABASE {commented} IS 'operator note'")
+    for db, why in (
+        (migrated, "migration ledger present"),
+        (populated, "relation(s) present"),
+        (governed, "release authority present"),
+        (commented, "already carries a comment"),
+    ):
+        before = comment(db)
+        assert why in (declare(db) or ""), db
+        assert comment(db) == before
+
+
 def test_compatible_production_boot_issues_no_ddl_and_missing_tables_refuse(
     world: dict[str, Any],
 ) -> None:

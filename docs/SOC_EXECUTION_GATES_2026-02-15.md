@@ -9454,3 +9454,20 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - A pre-bootstrap production API boot with a pending migration or a missing model table now refuses to start (`production_target_requires_governance`).
 
 **Production:** not changed. **Merge is BLOCKED** until deployment containment is independently verified and the founder authorizes merge.
+
+## 2026-12-03 - fix(ci): restore release gate execution and secure failure evidence (FG-RELEASE-GATE-REPAIR-001)
+
+**Scope:**
+- `Makefile`: the `db-postgres-*` verification lane runs in a dedicated `fg-dbverify` compose project (non-dedicated names refused before `down -v`; `down -v` includes the `core` profile) and declares its own fresh database disposable before migration.
+- `scripts/postgres/declare_verification_database.sh` / `.sql` (new): the declaration targets the project's service container (never a URL), requires the container and data volume to belong to the project and to be newer than the current make invocation, and refuses any database that is commented, governed, migrated or populated.
+- `scripts/release_gate.py`: structured, sanitized, bounded per-check evidence; process-group timeouts; per-check budget for `db-postgres-verify` (300 s, measured); gate verdict separated from gap-matrix closure and from deployment authorization.
+- `.github/workflows/release-images.yml`: every generated CI credential is masked before it reaches `GITHUB_ENV` (**CI workflow change**).
+
+**No migration. No release-authority control changed.** `FG_ENV=prod` for the top-level gate is unchanged.
+
+**Limits:**
+- The disposable marker is mutable database metadata (owner/superuser), not cryptographic ownership proof.
+- `db-postgres-test` still skips every PostgreSQL test in this lane (pre-existing; recorded).
+- Fixing this workflow does not contain Railway auto-deployment.
+
+**Production:** not changed. **Merge is BLOCKED** until deployment containment is independently verified and the founder authorizes merge.

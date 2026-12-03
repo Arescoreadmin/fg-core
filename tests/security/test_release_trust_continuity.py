@@ -8,6 +8,7 @@ tests/test_release_trust_continuity_postgres.py (PG16 and PG18).
 from __future__ import annotations
 
 import inspect
+import subprocess
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -558,8 +559,39 @@ def test_only_the_compose_ci_job_declares_its_database_disposable() -> None:
         if marker in str(s.get("run", ""))
     ]
     assert len(steps) == 1 and "COMMENT ON DATABASE" in steps[0]["run"], steps
-    for rel in ("scripts/postgres/init_roles.sh", "docker-compose.yml"):
+    for rel in ("scripts/postgres/init_roles.sh", "docker-compose.yml", "Makefile"):
         assert marker not in (REPO / rel).read_text(encoding="utf-8"), rel
+    # FG-RELEASE-GATE-REPAIR-001: outside tests and documentation, the marker
+    # exists only where it is defined, in the compose CI step, and in the
+    # release gate's ownership-checked verification declaration
+    tracked = subprocess.run(
+        ["git", "ls-files"], cwd=REPO, capture_output=True, text=True, check=True
+    ).stdout.split()
+    holders = {
+        rel
+        for rel in tracked
+        if not rel.startswith(("tests/", "docs/"))
+        and not rel.endswith(".md")
+        and (REPO / rel).is_file()
+        and marker in (REPO / rel).read_text(encoding="utf-8", errors="ignore")
+    }
+    assert holders <= {
+        "api/release_state.py",
+        ".github/workflows/docker-ci.yml",
+        "scripts/postgres/declare_verification_database.sql",
+    }, holders
+    # the declaration runs only behind the lifecycle ownership checks
+    sh = (REPO / "scripts/postgres/declare_verification_database.sh").read_text()
+    for guard in (
+        "^fg-dbverify",
+        "predates this verification lifecycle",
+        "does not belong to project",
+        "declare_verification_database.sql",
+    ):
+        assert guard in sh, guard
+    mk = (REPO / "Makefile").read_text()
+    assert mk.count("declare_verification_database.sh") == 1
+    assert "docker compose --profile core down -v" in mk
 
 
 def test_trust_continuity_invariant_is_registered_on_both_postgres_majors() -> None:

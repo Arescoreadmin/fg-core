@@ -1,3 +1,12 @@
+## fix(ci): FG-RELEASE-GATE-REPAIR-001 — restore release gate execution and secure failure evidence
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED. Base `main` `4436b1572` (#955). No migration. **Merge BLOCKED** until production deployment containment is independently verified and the founder authorizes merge.
+- **Failure:** `frostgate-release-images` run 46988608025, `make release-gate` → `[FAIL] db-postgres-verify` showing only "Postgres is ready" / "DO".
+- **Root cause (reproduced on `4436b157`, isolated compose project, synthetic credentials):** `db-postgres-migrate` runs the `frostgate-migrate` service with `FG_ENV=prod` from `env/prod.env` against a fresh, never-bootstrapped database → `ReleaseAuthorityError: production_target_requires_governance` (B.1 containment, correct). #955 declared only the Docker CI database disposable. The gate truncated output to 500 chars / 3 lines, hiding the error.
+- **Fix:** dedicated `fg-dbverify` compose project; ownership-checked, pristine-only disposable declaration before migration; `down -v` with the `core` profile; sanitized bounded structured check evidence with process-group timeouts; masked generated CI credentials; truthful gate verdict.
+- **Found while reproducing:** `down -v` ignored the profiled postgres service (stale reuse); the lane destroyed the default project's volume locally; `wait_for_postgres.sh` host fallback can report another stack ready (recorded); `db-postgres-test` skips all PostgreSQL tests (recorded).
+- **Proof:** `docs/security/FG_RELEASE_GATE_REPAIR_001.md` §6.
+
 ## fix(security): FG-PRODUCTION-RELEASE-AUTHORITY-001B.1 — enforce restore-resistant trust continuity and contain legacy schema authority
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED. Base `main` `0bacd81f8` (#954). No migration. **Merge BLOCKED** until production deployment containment is independently verified and the founder authorizes merge.

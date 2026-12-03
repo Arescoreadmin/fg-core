@@ -55,24 +55,31 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python - <<'PY' >> "$GITHUB_ENV"
+          # Mask every generated value before it is written to GITHUB_ENV, so
+          # later step headers and logs show *** (same pattern as docker-ci.yml).
+          python - <<'PY'
+          import os
           import secrets
 
-          def tok(n: int) -> str:
-              return secrets.token_urlsafe(n)
-
-          print(f"FG_API_KEY={tok(32)}")
-          print(f"FG_AGENT_API_KEY={tok(32)}")
-          print(f"REDIS_PASSWORD={tok(24)}")
-          print(f"POSTGRES_PASSWORD={tok(24)}")
-          print(f"NATS_AUTH_TOKEN={tok(24)}")
-          print(f"FG_WEBHOOK_SECRET={tok(32)}")
-          print(f"FG_ENCRYPTION_KEY={tok(32)}")
-          print(f"FG_JWT_SECRET={tok(32)}")
-          print(f"FG_SIGNING_SECRET={tok(32)}")
-          print(f"FG_INTERNAL_AUTH_SECRET={tok(32)}")
-          print(f"FG_KEY_PEPPER={tok(32)}")
-          print("FG_ENV=dev")
+          SPEC = {
+              "FG_API_KEY": 32,
+              "FG_AGENT_API_KEY": 32,
+              "REDIS_PASSWORD": 24,
+              "POSTGRES_PASSWORD": 24,
+              "NATS_AUTH_TOKEN": 24,
+              "FG_WEBHOOK_SECRET": 32,
+              "FG_ENCRYPTION_KEY": 32,
+              "FG_JWT_SECRET": 32,
+              "FG_SIGNING_SECRET": 32,
+              "FG_INTERNAL_AUTH_SECRET": 32,
+              "FG_KEY_PEPPER": 32,
+          }
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              for name, n in SPEC.items():
+                  value = secrets.token_urlsafe(n)
+                  print(f"::add-mask::{value}", flush=True)
+                  env.write(f"{name}={value}\n")
+              env.write("FG_ENV=dev\n")
           PY
 
       - name: Verify generated env is populated
