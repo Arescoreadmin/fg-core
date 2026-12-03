@@ -16,8 +16,14 @@ FAIL-CLOSED: No release without explicit pass.
 
 from __future__ import annotations
 
+import json
+import os
+import re
+import signal
 import subprocess
 import sys
+import time
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -26,6 +32,184 @@ from gap_audit import (
     run_gap_audit,
 )
 from generate_scorecard import generate_scorecard as gen_scorecard_content
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.append(str(_REPO_ROOT))
+
+from services.error_sanitizer import sanitize_error_detail  # noqa: E402
+
+# Per-check wall-clock budgets (seconds). Every check stays bounded; a check
+# not listed uses the default. db-postgres-verify builds the migrate image and
+# recreates its database, measured in FG-RELEASE-GATE-REPAIR-001 (record in
+# docs/security/FG_RELEASE_GATE_REPAIR_001.md).
+DEFAULT_CHECK_TIMEOUT_SECONDS = 120
+CHECK_TIMEOUT_SECONDS: dict[str, int] = {"db-postgres-verify": 300}
+
+# Bounded diagnostics: console shows the sanitized tail, evidence keeps more.
+CONSOLE_TAIL_LINES = 15
+EVIDENCE_TAIL_LINES = 200
+MAX_LINE_CHARS = 400
+EVIDENCE_DIR = Path("artifacts/release-gate")
+
+_SENSITIVE_NAME = re.compile(
+    r"(?i)(PASSWORD|PASSWD|SECRET|TOKEN|PEPPER|API[_-]?KEY|ENCRYPTION[_-]?KEY|"
+    r"PRIVATE[_-]?KEY|CREDENTIAL|DSN|DATABASE[_-]?URL|DB[_-]?URL)"
+)
+_NAME_VALUE = re.compile(
+    # name segments capped at 64 characters: bounded backtracking on long lines
+    r"(?i)\b([A-Z0-9_]{0,64}(?:PASSWORD|PASSWD|SECRET|TOKEN|PEPPER|API[_-]?KEY|"
+    r"ENCRYPTION[_-]?KEY|PRIVATE[_-]?KEY|CREDENTIAL|DSN|DATABASE[_-]?URL|DB[_-]?URL)"
+    r"[A-Z0-9_]{0,64})(\s{0,8}[=:]\s{0,8})(\"[^\"]*\"|'[^']*'|\S+)"
+)
+_MIN_SECRET_VALUE_LEN = 6
+
+
+def _sensitive_values(env: Mapping[str, str] | None = None) -> list[str]:
+    """Values of sensitive-named environment variables, longest first."""
+    source: Mapping[str, str] = os.environ if env is None else env
+    vals = {
+        v
+        for k, v in source.items()
+        if _SENSITIVE_NAME.search(k) and len(v) >= _MIN_SECRET_VALUE_LEN
+    }
+    return sorted(vals, key=len, reverse=True)
+
+
+# linear: anchored on the literal "://", so it is safe on unbounded lines
+_URL_USERINFO = re.compile(r"://[^\s/@\"'<>]+@")
+
+
+def sanitize_diagnostic(text: str, env: Mapping[str, str] | None = None) -> str:
+    """Redact secrets from subprocess output while keeping the error itself.
+
+    Per line: exact values of sensitive environment variables (generated CI
+    credentials match no pattern), NAME=value pairs for sensitive names and
+    URL user-info are removed on the full line with linear-time operations;
+    the line is then bounded and passed to the canonical sanitizer
+    (services.error_sanitizer: URL credentials, auth headers, JWTs, long hex),
+    whose patterns are not linear-time and therefore only ever see a bounded
+    line. Per-line application keeps the final exception line, which the
+    canonical traceback rule would otherwise remove. Callers bound the number
+    of lines (see run_check).
+    """
+    values = _sensitive_values(env)
+    out = []
+    for line in text.splitlines():
+        for value in values:
+            line = line.replace(value, "[REDACTED]")
+        line = _NAME_VALUE.sub(lambda m: f"{m.group(1)}{m.group(2)}[REDACTED]", line)
+        line = _URL_USERINFO.sub("://[REDACTED]@", line)
+        truncated = len(line) > MAX_LINE_CHARS
+        line = sanitize_error_detail(line[:MAX_LINE_CHARS]) or ""
+        out.append(line + ("…" if truncated else ""))
+    return "\n".join(out)
+
+
+def _tail(text: str, n: int) -> list[str]:
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    return lines[-n:]
+
+
+def run_check(cmd: list[str], description: str, timeout: int | None = None) -> dict:
+    """Run one readiness check; return a structured, sanitized, bounded result.
+
+    The command runs in its own process group so a timeout terminates the
+    whole tree (make, docker compose, pytest), not only the direct child.
+    """
+    budget = timeout or CHECK_TIMEOUT_SECONDS.get(
+        description, DEFAULT_CHECK_TIMEOUT_SECONDS
+    )
+    record: dict = {
+        "check": description,
+        "command": sanitize_diagnostic(" ".join(cmd)).replace("\n", " "),
+        "timeout_seconds": budget,
+        "exit_code": None,
+        "duration_seconds": None,
+        "classification": None,
+        "stdout_tail": [],
+        "stderr_tail": [],
+    }
+    started = time.monotonic()
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+    except FileNotFoundError:
+        record.update(classification="command_not_found", duration_seconds=0.0)
+        return record
+    except Exception as e:  # pragma: no cover - defensive
+        record.update(
+            classification="launch_error",
+            duration_seconds=0.0,
+            stderr_tail=[sanitize_diagnostic(f"{type(e).__name__}: {e}")],
+        )
+        return record
+    try:
+        out, err = proc.communicate(timeout=budget)
+        record["exit_code"] = proc.returncode
+        record["classification"] = "passed" if proc.returncode == 0 else "failed"
+    except subprocess.TimeoutExpired:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
+                break
+            try:
+                out, err = proc.communicate(timeout=10)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        else:  # pragma: no cover - SIGKILL always reaps
+            out, err = "", ""
+        record["exit_code"] = proc.returncode
+        record["classification"] = "timeout"
+    record["duration_seconds"] = round(time.monotonic() - started, 2)
+    # bound first (line count), then sanitize only what is kept
+    for key, raw in (("stdout_tail", out), ("stderr_tail", err)):
+        kept = "\n".join(_tail(raw or "", EVIDENCE_TAIL_LINES))
+        record[key] = sanitize_diagnostic(kept).splitlines()
+    return record
+
+
+def _write_evidence(record: dict) -> str | None:
+    """Persist the sanitized record; never fails the gate on I/O problems."""
+    try:
+        EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+        name = re.sub(r"[^a-z0-9-]+", "-", record["check"].lower()).strip("-")
+        path = EVIDENCE_DIR / f"{name}.json"
+        path.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+        return str(path)
+    except OSError:
+        return None
+
+
+def format_failure(record: dict, evidence: str | None = None) -> str:
+    """Compact console summary of a failed check (sanitized, bounded)."""
+    cls = record["classification"]
+    head = f"{record['check']} {cls}"
+    if cls == "timeout":
+        head = f"{record['check']} timed out after {record['timeout_seconds']}s"
+    elif cls == "command_not_found":
+        head = f"{record['check']} command not found: {record['command']}"
+    lines = [
+        head,
+        f"exit_code={record['exit_code']} duration={record['duration_seconds']}s",
+    ]
+    tail = (record["stderr_tail"] or [])[-CONSOLE_TAIL_LINES:] or (
+        record["stdout_tail"] or []
+    )[-CONSOLE_TAIL_LINES:]
+    if tail:
+        lines.append("last diagnostic lines (sanitized):")
+        lines.extend(f"  {ln}" for ln in tail)
+    if evidence:
+        lines.append(f"evidence: {evidence}")
+    return "\n".join(lines)
 
 
 def calculate_readiness_score(
@@ -44,29 +228,15 @@ def calculate_readiness_score(
 def run_command(cmd: list[str], description: str) -> tuple[bool, str]:
     """Run a shell command and return (success, output).
 
-    Returns a tuple of (passed, message) where message contains
-    stdout/stderr on failure.
+    Returns a tuple of (passed, message). On failure the message is a
+    sanitized, bounded summary (classification, exit code, duration, the last
+    diagnostic lines) and the full sanitized record is written under
+    artifacts/release-gate/.
     """
-    try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        if result.returncode == 0:
-            return True, ""
-        # Include both stdout and stderr in error message
-        output = (result.stdout + result.stderr).strip()
-        if len(output) > 500:
-            output = output[:500] + "... (truncated)"
-        return False, f"{description} failed:\n{output}"
-    except subprocess.TimeoutExpired:
-        return False, f"{description} timed out after 120s"
-    except FileNotFoundError as e:
-        return False, f"{description} command not found: {e}"
-    except Exception as e:
-        return False, f"{description} error: {e}"
+    record = run_check(cmd, description)
+    if record["classification"] == "passed":
+        return True, ""
+    return False, format_failure(record, _write_evidence(record))
 
 
 def run_readiness_checks(
@@ -208,8 +378,8 @@ def run_release_gate(
     lines.append("=" * 60)
     lines.append("")
 
-    # Readiness scores
-    lines.append("READINESS SCORES:")
+    # Readiness scores (gap-matrix closure only; see GATE VERDICT below)
+    lines.append("READINESS SCORES (gap-matrix closure only, not the gate verdict):")
     lines.append(f"  Production Readiness: {prod_readiness:.1f}%")
     lines.append(f"  Launch Readiness: {launch_readiness:.1f}%")
     lines.append("")
@@ -279,16 +449,20 @@ def run_release_gate(
         blocking_reasons.append(f"Production Readiness {prod_readiness:.1f}% < 100%")
 
     # Run additional readiness checks (contracts, lint, scorecard drift)
+    checks_run = checks_passed = 0
     if not skip_subprocess_checks:
         lines.append("READINESS CHECKS:")
         check_results = run_readiness_checks(scorecard_path=scorecard_path)
         for check_name, check_passed, check_msg in check_results:
+            checks_run += 1
+            checks_passed += int(check_passed)
             status = "PASS" if check_passed else "FAIL"
             lines.append(f"  [{status}] {check_name}")
             if not check_passed:
                 blocking_reasons.append(f"Readiness check '{check_name}' failed")
                 if check_msg:
-                    for msg_line in check_msg.split("\n")[:3]:
+                    # already sanitized and bounded by run_command
+                    for msg_line in check_msg.split("\n"):
                         lines.append(f"        {msg_line}")
         lines.append("")
 
@@ -310,10 +484,31 @@ def run_release_gate(
 
     passed = len(blocking_reasons) == 0
 
+    lines.append("GATE VERDICT:")
+    lines.append(
+        f"  Gap-matrix closure: Production {prod_readiness:.1f}%, Launch {launch_readiness:.1f}%"
+    )
+    if skip_subprocess_checks:
+        lines.append("  Mandatory readiness checks: not run")
+    else:
+        lines.append(
+            f"  Mandatory readiness checks: {checks_passed}/{checks_run} passed"
+        )
+    lines.append(f"  Release gate: {'PASSED' if passed else 'BLOCKED'}")
+    lines.append(
+        f"  Image build and publication: {'eligible' if passed else 'not eligible'}"
+    )
+    lines.append("  Production deployment authorization: not granted by this gate")
+    lines.append("  Production activation readiness: not assessed by this gate")
+    lines.append("")
+
     if passed:
         lines.append("RELEASE GATE: PASSED")
         lines.append("")
-        lines.append("Release is authorized to proceed.")
+        lines.append(
+            "Image build and publication may proceed. This is not production "
+            "deployment authorization."
+        )
     else:
         lines.append("RELEASE GATE: BLOCKED")
         lines.append("")

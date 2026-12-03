@@ -151,6 +151,14 @@ APP_DB_URL_COMPOSE ?= postgresql+psycopg://$(APP_DB_USER):$(APP_DB_PASSWORD)@pos
 
 APP_DB_URL ?= $(APP_DB_URL_HOST)
 
+# FG-RELEASE-GATE-REPAIR-001: the db-postgres-* verification lane runs in its
+# own compose project, so its `down -v` can never remove another stack's
+# volume, and the database it declares disposable is provably created by this
+# make invocation (DBV_STARTED, fixed at parse time, precedes every recipe).
+FG_DBVERIFY_PROJECT ?= fg-dbverify
+DBV_STARTED := $(shell date -u +%s)
+DBV_COMPOSE := COMPOSE_PROJECT_NAME="$(FG_DBVERIFY_PROJECT)"
+
 export API_KEY := $(FG_API_KEY)
 
 # =============================================================================
@@ -1010,17 +1018,21 @@ billing-evidence-verify: venv
 
 db-postgres-up:
 	@$(MAKE) -s require-docker
+	@printf '%s\n' "$(FG_DBVERIFY_PROJECT)" | grep -Eqx 'fg-dbverify(-[a-z0-9][a-z0-9-]*)?' || \
+		{ echo "refusing: FG_DBVERIFY_PROJECT must be a dedicated fg-dbverify project" >&2; exit 3; }
 	@if [ ! -f .env ]; then \
 		printf "POSTGRES_USER=%s\nPOSTGRES_DB=%s\nPOSTGRES_PASSWORD=%s\nPOSTGRES_APP_USER=%s\nPOSTGRES_APP_PASSWORD=%s\nPOSTGRES_APP_DB=%s\nREDIS_PASSWORD=%s\nFG_AGENT_API_KEY=%s\nAG_CORS_ORIGINS=%s\nNATS_AUTH_TOKEN=%s\nFG_API_KEY=%s\nFG_WEBHOOK_SECRET=%s\nFG_KEY_PEPPER=%s\nFG_SIGNING_SECRET=%s\nFG_INTERNAL_AUTH_SECRET=%s\n" \
 			"$(POSTGRES_USER)" "$(POSTGRES_DB)" "$(POSTGRES_PASSWORD)" "$(APP_DB_USER)" "$(APP_DB_PASSWORD)" "$(POSTGRES_DB)" "devredis" "dev-agent-key" "http://localhost:13000" "dev-nats-token" "dev-api-key" "dev-webhook-secret" "$(FG_KEY_PEPPER)" "$(FG_SIGNING_SECRET)" "$(FG_INTERNAL_AUTH_SECRET)" > .env; \
 	fi
-	@POSTGRES_USER="$(POSTGRES_USER)" POSTGRES_PASSWORD="$(POSTGRES_PASSWORD)" POSTGRES_DB="$(POSTGRES_DB)" \
-		docker compose down -v --remove-orphans || true
-	@POSTGRES_USER="$(POSTGRES_USER)" POSTGRES_PASSWORD="$(POSTGRES_PASSWORD)" POSTGRES_DB="$(POSTGRES_DB)" \
+	@$(DBV_COMPOSE) POSTGRES_USER="$(POSTGRES_USER)" POSTGRES_PASSWORD="$(POSTGRES_PASSWORD)" POSTGRES_DB="$(POSTGRES_DB)" \
+		docker compose --profile core down -v --remove-orphans || true
+	@$(DBV_COMPOSE) POSTGRES_USER="$(POSTGRES_USER)" POSTGRES_PASSWORD="$(POSTGRES_PASSWORD)" POSTGRES_DB="$(POSTGRES_DB)" \
 		docker compose up -d postgres
-	@PGHOST="$(POSTGRES_HOST)" PGPORT="$(POSTGRES_PORT)" PGUSER="$(POSTGRES_USER)" PGDATABASE="$(POSTGRES_DB)" \
+	@$(DBV_COMPOSE) PGHOST="$(POSTGRES_HOST)" PGPORT="$(POSTGRES_PORT)" PGUSER="$(POSTGRES_USER)" PGDATABASE="$(POSTGRES_DB)" \
 		./scripts/wait_for_postgres.sh
-	@docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "$(POSTGRES_USER)" -d "$(POSTGRES_DB)" <<-'SQL'
+	@$(DBV_COMPOSE) POSTGRES_USER="$(POSTGRES_USER)" POSTGRES_DB="$(POSTGRES_DB)" \
+		./scripts/postgres/declare_verification_database.sh "$(DBV_STARTED)"
+	@$(DBV_COMPOSE) docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "$(POSTGRES_USER)" -d "$(POSTGRES_DB)" <<-'SQL'
 	DO $$$$
 	BEGIN
 	  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '$(APP_DB_USER)') THEN
@@ -1039,17 +1051,17 @@ db-postgres-up:
 	ALTER DATABASE $(POSTGRES_DB) OWNER TO $(APP_DB_USER);
 	GRANT ALL ON SCHEMA public TO $(APP_DB_USER);
 	SQL
-	@docker compose exec -T postgres psql -U "$(APP_DB_USER)" -d "$(POSTGRES_DB)" \
+	@$(DBV_COMPOSE) docker compose exec -T postgres psql -U "$(APP_DB_USER)" -d "$(POSTGRES_DB)" \
 		-c "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user;"
 
 db-postgres-migrate:
 	@$(MAKE) -s require-docker
-	@POSTGRES_APP_USER="$(APP_DB_USER)" POSTGRES_APP_PASSWORD="$(APP_DB_PASSWORD)" POSTGRES_APP_DB="$(POSTGRES_DB)" \
+	@$(DBV_COMPOSE) POSTGRES_APP_USER="$(APP_DB_USER)" POSTGRES_APP_PASSWORD="$(APP_DB_PASSWORD)" POSTGRES_APP_DB="$(POSTGRES_DB)" \
 		docker compose run --rm --no-deps frostgate-migrate
 
 db-postgres-assert:
 	@$(MAKE) -s require-docker
-	@POSTGRES_APP_USER="$(APP_DB_USER)" POSTGRES_APP_PASSWORD="$(APP_DB_PASSWORD)" POSTGRES_APP_DB="$(POSTGRES_DB)" \
+	@$(DBV_COMPOSE) POSTGRES_APP_USER="$(APP_DB_USER)" POSTGRES_APP_PASSWORD="$(APP_DB_PASSWORD)" POSTGRES_APP_DB="$(POSTGRES_DB)" \
 		docker compose run --rm --no-deps frostgate-migrate
 
 db-postgres-test: venv
@@ -1058,7 +1070,7 @@ db-postgres-test: venv
 db-postgres-verify: db-postgres-up db-postgres-migrate db-postgres-assert db-postgres-test
 
 db-postgres-down:
-	@docker compose stop postgres || true
+	@$(DBV_COMPOSE) docker compose stop postgres || true
 
 # =============================================================================
 # Live port guard + local server
