@@ -3,6 +3,11 @@ authority_date: "2026-10-10"
 # Updated 2026-10-10: CZ-RUN3-FAILURE-PREVENTION-001 moved from next_sequence to completed (#760 / 4ab4fe62);
 # CZ-RUN3-AUDIT-PRESERVATION-REPAIR-001 (#761) executing under REPAIR class (always authorized).
 authority_file: "docs/plans/customer_one_verified_governance_roadmap_20260910.md"
+# FG-CUSTOMER-ONE-ROADMAP-001 (2026-12-03): program FG-CUSTOMER-ONE-001 registered.
+# Definition, phases, contracts and rules live in the program file; gaps, capabilities
+# and evidence in the gap register. This file stays the only sequencing gate.
+customer_one_program: "customer_one/customer_one_program.yaml"
+customer_one_gap_register: "customer_one/customer_one_gap_register.json"
 phase: "Identity Platform Completion → First Paying Client"
 goal: "Customer-One: first paying client engagement — invoice issued, paid, portal accessed"
 
@@ -177,6 +182,39 @@ next_sequence:
       - "The PostgreSQL RLS tests run in required CI, not only in nightly runs"
       - "No existing test is weakened, and fail-closed behaviour is preserved"
       - "A static regression guard fails CI if a synchronous connector route works after a commit without re-binding tenant context or ignores a job-transition result"
+
+  - id: "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001"
+    title: "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001 — First-client commercial acceptance audit (program FG-CUSTOMER-ONE-001, phase C1-02)"
+    work_class: "FOUNDER_AUTHORIZED"
+    status: NEXT
+    program: "FG-CUSTOMER-ONE-001"
+    milestone: "C1-02"
+    authorized_by: >
+      Founder (FG-CUSTOMER-ONE-ROADMAP-001 directive, 2026-12-03). Effective only on
+      the founder-approved merge of this entry; preparing it is not authorization.
+    freeze_law_basis: >
+      Criterion (1): the audit is how Customer-One blockers are discovered with
+      evidence. It closes no blocker by itself and claims no contracted customer
+      (criterion 2 NOT claimed). It is not evidence of operational acceptance or
+      production readiness.
+    scope: >
+      Read-only repository inspection, capability inventory, evidence-backed gap
+      discovery, realistic synthetic validation and commercial roadmap generation
+      across audit streams A01-A09, per
+      docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001.md. Populates
+      customer_one/customer_one_gap_register.json and proposes (does not authorize)
+      a bounded PR sequence. Does NOT authorize implementation, production access,
+      production database access, deployment, spending, real customer data, access
+      to the revenue repository (A07 evidence comes through the founder or the
+      Codex handoff), or any change to FG_RESULT_TRUTH_GATE gates, the release
+      authority program or any security requirement.
+    parallel_with: ["production deployment containment", "production schema reconciliation", "Stage C"]
+    acceptance:
+      - "Every audit stream A01-A09 produces verified findings, existing capabilities, missing capabilities, dependencies, risk classifications, acceptance criteria and recommended actions"
+      - "Every gap in the register carries source evidence and validates under tools/ci/check_customer_one_program.py"
+      - "Every applicable Field Assessment domain, required field and control, portal requirement and report deliverable has an explicit disposition"
+      - "The integrated lifecycle is traced from invitation to approved report delivery and remediation follow-up"
+      - "No readiness percentage without versioned acceptance criteria; the commercial gate stays an explicit founder decision"
 
 blocked:
   - id: "CUSTOMER-ZERO-TRUST-001"
@@ -646,7 +684,7 @@ precedence:
     sources: ["SPINE_INVARIANTS.md", "security regression tests", "RLS enforcement gates"]
   - level: 2
     name: "Customer-One execution authority"
-    sources: ["docs/plans/customer_one_verified_governance_roadmap_20260910.md", "customer_one/roadmap_authority.yaml"]
+    sources: ["docs/plans/customer_one_verified_governance_roadmap_20260910.md", "customer_one/roadmap_authority.yaml", "customer_one/customer_one_program.yaml", "customer_one/customer_one_gap_register.json"]
   - level: 3
     name: "ROADMAP.md status ledger"
     sources: ["ROADMAP.md"]

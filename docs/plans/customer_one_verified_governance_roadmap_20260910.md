@@ -380,3 +380,20 @@ If you believe a new capability must enter the critical path, follow this proces
    ```
    Exit 0 means authorized. Exit 1 means blocked. Work classes are `NEXT`, `REPAIR`,
    `DEFERRED`, and `UNKNOWN`. Undeclared classes are fail-closed (exit 1).
+
+## 10. Program FG-CUSTOMER-ONE-001 — First-Client Commercial Readiness (registered 2026-12-03)
+
+**Reconciled 2026-12-03 (HEAD fead993e9 — FG-CUSTOMER-ONE-ROADMAP-001).** Program FG-CUSTOMER-ONE-001 is registered at Level 2. It is effective only on the founder-approved merge of the registering PR.
+
+**Where it lives:**
+- Definition, phases C1-00 to C1-11, maturity, priority, lifecycle, acceptance contracts, selection and integrity rules: `customer_one/customer_one_program.yaml`.
+- Gaps, capability matrix, coverage and evidence index: `customer_one/customer_one_gap_register.json` (explicitly `UNAUDITED`, no findings yet).
+- Narrative, decision log and handoff: `docs/plans/customer_one_program_FG-CUSTOMER-ONE-001.md`.
+- Integrity and next-work proposal: `tools/ci/check_customer_one_program.py`.
+
+**What it changes:** this file and `roadmap_authority.yaml` remain the sequencing gate. The program adds one `next_sequence` item, `FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001` (phase C1-02: read-only, with synthetic validation; specification `docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001.md`). Its gap register will source all later Customer One implementation proposals; those are authorized only by new `next_sequence` entries.
+
+**What it does not change:** FG_RESULT_TRUTH_GATE (operational acceptance `OPEN`), CUSTOMER-ZERO-TRUST-003 and ACCEPT-001 (blocked), L14 (C1-10), the release-authority program (Stage A #953, B #954, B.1 #955 merged; release-gate repairs #956 and #957 merged; Stage C not started) and every open security requirement. Production deployment containment and the production schema state remain unverified. The commercial gate is `NO_GO` until the audit, C1-01 and C1-09.
+
+**Proposed next work** (`check_customer_one_program.py --next`, proposal only):
+1. FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001. (FG-RELEASE-GATE-REPAIR-001A, #957, merged as `fead993e9`; no emergency repair is in flight.)

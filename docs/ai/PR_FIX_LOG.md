@@ -1,3 +1,13 @@
+## chore(roadmap): FG-CUSTOMER-ONE-ROADMAP-001 — register the first-client commercial readiness program
+
+- **Authorization:** `check_customer_one_roadmap.py --work-item FG-CUSTOMER-ONE-ROADMAP-001` → BLOCKED (fail-closed: unlisted). Prepared under the plan's §8 process, following the FG-ASSESSMENT-CONNECTOR-RLS-001 precedent: an authority PR that is effective only on the founder-approved merge. No runtime, migration or workflow change.
+- **What:**
+  - Program FG-CUSTOMER-ONE-001 registered at Level 2 (`customer_one/customer_one_program.yaml`), with the UNAUDITED gap register (`customer_one/customer_one_gap_register.json`).
+  - `roadmap_authority.yaml` gains the program pointer, the precedence sources and one `next_sequence` item: the read-only master audit FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001.
+  - Validator `tools/ci/check_customer_one_program.py` with 37 tests; 10/10 validator mutations detected.
+  - Docs: the program plan and the audit specification.
+- **Not done:** no audit was performed and no findings were recorded. No existing authority item changed. EXECUTION_STATE.json (Level 5, stale since 2026-07-15) is not used as program state.
+
 ## fix(ci): FG-RELEASE-GATE-REPAIR-001A — execute the release lane's PostgreSQL tests, bind readiness to the verified target, isolate concurrent verification
 
 - **Authorization:** REPAIR (FG-RELEASE-GATE-REPAIR-001 final acceptance addendum). Base `main` `d85a36888` (#956 merged 2026-12-03T17:03Z; first post-merge `frostgate-release-images` run 47157923054 succeeded). No migration. **Merge BLOCKED** until production deployment containment is independently verified and the founder authorizes merge.
