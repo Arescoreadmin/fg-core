@@ -4,6 +4,8 @@
 **Baseline:** `main` `4436b15722c4a671f1b3d0c69f3f81e292b03e7e` (#955 merge, tree `a5b44953faa3ad4b7ffcbc3ddf32be5634a67928`).
 **Status:** implemented and validated locally against isolated synthetic infrastructure. Mainline `frostgate-release-images` success remains **pending** until an authorized post-merge run. **MERGE BLOCKED UNTIL PRODUCTION DEPLOYMENT CONTAINMENT IS INDEPENDENTLY VERIFIED AND THE FOUNDER AUTHORIZES MERGE.**
 
+**Post-merge status (2026-12-03):** PR #956 merged as `d85a36888`. The first post-merge `frostgate-release-images` run (47157923054) succeeded (release gate, then build and push), but its PostgreSQL test phase still skipped all 11 tests. The final acceptance addendum (§7) is delivered as FG-RELEASE-GATE-REPAIR-001A in a follow-up PR.
+
 ## 1. Failure
 
 `frostgate-release-images` run 46988608025, job 143849085941, step *Run release gate* (`make release-gate`):
@@ -73,7 +75,7 @@ No migration. No change to `api/release_state.py` or any release-authority contr
 
 **Trust assumptions (unchanged by this repair):** the disposable marker is mutable database metadata, not cryptographic proof of ownership; anyone who owns a database or is a superuser can set it. Production safety therefore also relies on production databases never being owned by an identity that would declare them, and on Stage C governance. A Docker daemon operator can forge container/volume metadata. In the verification stack the runtime role `fg_app` becomes the database owner after declaration (pre-existing lane behaviour).
 
-## 5. Pre-existing defects recorded, not changed
+## 5. Pre-existing defects recorded, not changed (initial submission; first two items resolved in §7)
 
 - `db-postgres-test` never runs PostgreSQL tests in the release gate: `FG_POSTGRES_TESTS` is unset and its URL host `postgres` is unreachable from the runner, so all 11 tests skip. A failing mandatory database test therefore cannot currently block release through this lane; PostgreSQL proof is carried by Core CI (PG16/PG18 exact JUnit proof).
 - `wait_for_postgres.sh` host fallback (§2).
@@ -104,3 +106,105 @@ All local, isolated: disposable compose projects (`fgrelgaterepro001` before, `f
 **Mutation campaign:** 25 mutations of the changed controls executed in an isolated worktree, every file restored and hash-verified. Round 1: 22 detected, 3 not detected (Makefile project guard before `down -v`, default-project compose scoping, head-instead-of-tail diagnostics). Each was closed by a stronger test (real Makefile recipe with a stub `docker`; traceback after a long stderr build log); round 2: 3/3 detected. Final: 25/25 detected, 0 surviving.
 
 **Gates:** testing-module-workflow-check, audit-coverage-check, security regression gates, invariant coverage, timeout hierarchy, shard validation, soc-review-sync, ruff format/check, mypy (`scripts/release_gate.py`), fg-contract — all pass. `make fg-fast-full` and `make fg-security` run after the offline simulation evidence is regenerated; results in the evidence package.
+
+## 7. Final acceptance addendum (RG-07, RG-08, RG-09)
+
+The initial submission (`77fabd9b6`) recorded the first two items of §5 as out of scope. The final acceptance addendum required them resolved in this PR, plus a concurrency investigation. §1–6 are kept as the historical record.
+
+### 7.1 RG-07 — the release lane never executed its PostgreSQL tests
+
+**Root cause (reproduced):** `db-postgres-test` ran `pytest tests/postgres` with `FG_DB_URL=…@postgres:5432/…` and without `FG_POSTGRES_TESTS`. `tests/postgres/conftest.py` skipped every test unless `FG_POSTGRES_TESTS` was set, and turned an unreachable database into `pytest.skip`. Both modes reproduce with exit 0 and 11/11 skipped. The compose service name `postgres` is unresolvable from the runner, and the `internal: true` compose network cannot publish ports.
+
+**History:** all 169 `Makefile` versions on `main`'s history (GitHub API, 2025-11-19 to 2026-12-02) were inspected: none set `FG_POSTGRES_TESTS` in `db-postgres-test`. A branch commit that enabled it (`8e23aa004`, 2026-02-19) diverged and never reached `main`. Every release gate that "passed" this lane passed on 11 skips. `tests/postgres` runs nowhere else in CI.
+
+**Canonical membership:** `tests/postgres`, all 11 cases: append-only, audit RLS tenant context, governance RLS, bootstrap governance schema, tenant context, tenant isolation. This is the lane's own historical membership and the smallest authoritative set aimed at the migrated application schema under the runtime role. The full mandatory PG16/PG18 proof (3,398 cases, exact JUnit proof, `tools/ci/check_pg_proof_junit.py`) stays in Core CI, unchanged. The release lane does not duplicate it.
+
+**Correction:**
+- The lane publishes its own PostgreSQL on an ephemeral loopback port (`docker-compose.dbverify.yml`, which adds a lane-only bridge network because an internal network publishes no ports).
+- The test URL is built only from the verified target. Inherited `FG_DB_URL`, `FG_POSTGRES_DSN` and `DATABASE_URL` values are overridden.
+- `FG_POSTGRES_TESTS=1`, and the JUnit report is preserved under `artifacts/release-gate/dbverify/`.
+- `tools/ci/check_pg_lane_junit.py` derives required membership from an independent unfiltered collection, reusing the canonical checker's `collect` and `executed`. It fails on zero passed, missing, skipped, failed, erroring, unexpected, malformed or empty reports.
+- The conftest fails, never skips, when the tests are enabled and the database is unreachable. It also fails when the database is not bound to the expected verification run.
+- The developer default (disabled, so skipped) is unchanged.
+
+**Found while correcting:** `docker compose run` reused an existing migrate image, so an injected failing migration was not executed. The migrate and assert runs now use `--build`.
+
+### 7.2 RG-08 — readiness bound to the exact target
+
+`scripts/postgres/verification_target.sh` replaces `wait_for_postgres.sh` in the lane; that script itself is unchanged.
+
+**`ready`** waits, bounded by `FG_DBVERIFY_READY_TIMEOUT` (default 90 s), for exactly one `postgres` service container of the per-run project. It requires:
+- the container's project and service labels;
+- a creation time at or after the lifecycle start;
+- running state;
+- `pg_isready` inside that container (never a host port);
+- the database name and the cluster `system_identifier`, read inside it;
+- one published port, loopback-only, resolved from the container id.
+
+All of this is recorded in a state file.
+
+**`bind`** stamps the database with the run's project name (`ALTER DATABASE … SET fg.dbverify_project`). A TCP client can therefore prove which run's database it reached.
+
+**`check`** runs before and after migration, before and after assertion, and before and after the tests. It refuses a replaced, missing or stopped container, a changed cluster identity, a changed port, a foreign project, or a database bound to another run.
+
+### 7.3 RG-09 — concurrent verification isolation
+
+**Finding:** the fixed `fg-dbverify` project let a second invocation's `down -v` remove the first invocation's database. Its stale-container refusal would also fail the other run.
+
+**Correction:** a unique per-run project (`fg-dbverify-<UTC>-<random>`, fixed at parse time and handed to the lane's single sub-make). The lane:
+- refuses a project that already has containers, volumes or networks (no destructive `down` at start);
+- writes a per-invocation owner marker;
+- runs the whole lifecycle (up, ready, declare, bind, migrate, assert, test) in one sub-make;
+- then runs `db-postgres-down`, which removes the project only when this invocation's marker exists. The marker is kept, renamed `.released`.
+
+Cleanup runs after failures too. No wildcard deletion is used. A non-`fg-dbverify-<run>` name is refused.
+
+**Residual:** concurrent runs from *different* source trees still share the `frostgate-core:latest` image tag built by `--build`. A race can make a run use an image built from the other tree's source. This is recorded, not changed: image tagging belongs to the deployment pipeline.
+
+### 7.4 Defect in my own test, found and contained during this addendum
+
+A unit test used `make -n db-postgres-verify` to read the generated project name. Under `.ONESHELL`, GNU make executes a recipe containing `$(MAKE)` even with `-n`, so the test started real lane containers. The mutation campaign then repeated it. The campaign was stopped. The 14 projects it created were removed through the lane's own owner-checked cleanup (0 remaining; unrelated stacks untouched; the shared `frostgate-core:latest` image unchanged). The test now reads the variable through a print-only `--eval` rule. The suite was verified to leave Docker containers, volumes and networks unchanged. The aborted campaign produced no results; it was re-run in full.
+
+### 7.5 Results (addendum)
+
+All results are local and isolated: per-run compose projects, a separate image tag, synthetic sentinel credentials, and disposable PG16 and PG18 (accepted pgvector images). No remote workflow was rerun and no image was published.
+
+| Run | Result |
+|---|---|
+| Lane before the addendum (as configured) | rc 0, **11 skipped** (tests disabled) |
+| Lane before, enabled but unreachable | rc 0, **11 skipped** |
+| `make db-postgres-verify` after | rc 0; 6 bound-target checks; `tests/postgres` **11 passed, 0 skipped**; lane proof OK (11 required cases); own project removed |
+| `make release-gate` after | **PASSED 7/7** (56 s) |
+| Cold image (tag removed) `db-postgres-verify` | 36 s; uncached build earlier 45 s + lane about 21 s ≈ 66 s. The 300 s budget keeps about 4.5× headroom, **unchanged** |
+| Injected failing migration | blocked at `db-postgres-migrate` (requires `--build`; without it the stale image hid the injection) |
+| Append-only trigger removed before assert | blocked (`Append-only triggers missing for audit_ledger`) |
+| Injected failing / skipping PostgreSQL test | blocked by the lane proof (`failed` / `skipped`) |
+| Inherited foreign `FG_DB_URL`/`FG_POSTGRES_DSN`/`DATABASE_URL`/`FG_DB_MIGRATION_URL` | not used; 11 passed against the lane's own database |
+
+**Readiness identity (real Docker):**
+- Intended container missing while an unrelated PostgreSQL is ready on `127.0.0.1:5432`: not ready (exit 4). The decoy is never used.
+- Correct target: verified.
+- Stale container: refused.
+- Wrong project: refused.
+- Wrong cluster identity: refused.
+- Database bound to another run: refused, both by `check` and by the TCP test client.
+- Stopped container: not ready within the bound.
+- Replaced container: refused.
+
+**Concurrency (real Docker):**
+- Two simultaneous default runs: both 11/11, distinct projects, 0 left over.
+- Forced shared name: the second run refused (`already has resources`), removed nothing, and the first run's container survived. The first run passed 11/11; 0 left over.
+- Unrelated `fg-core` and `athena-seed` stacks unchanged.
+
+**Tests:**
+- `tests/test_release_gate.py`: 101 passed, using real scripts and real Makefile recipes against stub `docker`, pytest and proof. A Docker snapshot (containers, volumes, networks) is identical before and after.
+- `tests/security/test_release_trust_continuity.py`: 19 passed.
+- `tests/test_release_trust_continuity_postgres.py`: PG16 49 passed, PG18 49 passed. This includes the new `test_release_lane_postgres_tests_require_the_database_of_their_run`, registered under `INV-RELEASE-TRUST-CONTINUITY-001`.
+- Affected files: 554 passed, 2 skipped.
+
+**Mutation campaign (round 3):** 24 mutations of the RG-07/08/09 controls, Docker-neutral, every file restored and hash-verified.
+- First pass: 20 detected, 4 not detected: the conftest run-binding check, `FG_POSTGRES_TESTS=1` in the recipe, the lane proof result, and the pytest exit status in the recipe.
+- Closed by a PostgreSQL run-binding test and by real-recipe tests with stub pytest and proof. Re-run: 4/4 detected.
+- Final: 24/24. An earlier attempt was aborted (§7.4) and produced no results.
+
+**Gates:** testing-module-workflow-check, audit-coverage, security regression, invariant coverage, timeout hierarchy, shard validation, soc-review-sync, ruff, mypy, `bash -n`, fg-contract: all pass. `fg-fast-full` and `fg-security` run after the simulation evidence is regenerated; their results are in the supplemental evidence package.
