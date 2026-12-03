@@ -1,0 +1,479 @@
+"""FG-CUSTOMER-ONE-ROADMAP-001: program integrity validator and next-work selection."""
+
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+
+from tools.ci import check_customer_one_program as cp  # noqa: E402
+
+
+def _load() -> tuple[dict, dict, dict]:
+    return cp._load(REPO)
+
+
+def _gap(n: int, **over: Any) -> dict:
+    g = {
+        "id": f"C1-GAP-{n:04d}",
+        "program_id": "FG-CUSTOMER-ONE-001",
+        "audit_stream": "A01",
+        "milestone": "C1-04",
+        "title": f"gap {n}",
+        "description": "synthetic test gap",
+        "source_evidence": ["tests/tools/test_customer_one_program.py"],
+        "capability_state": "IMPLEMENTED",
+        "priority": "P1",
+        "severity": "HIGH",
+        "security_impact": "NONE",
+        "security_blocker": False,
+        "customer_impact": "HIGH",
+        "commercial_blocker": True,
+        "applicable_scope": "all engagements",
+        "dependencies": [],
+        "recommended_disposition": "implement",
+        "estimated_effort": "M",
+        "acceptance_criteria": ["criterion"],
+        "required_tests": ["test"],
+        "required_evidence": ["evidence"],
+        "assigned_directive": f"FG-TEST-{n:04d}",
+        "assigned_pr": "",
+        "status": "TRIAGED",
+        "independent_acceptance_status": "NOT_STARTED",
+        "independent_acceptance_evidence": [],
+        "production_acceptance_status": "NOT_APPLICABLE",
+        "production_evidence": [],
+        "owner": "engineering",
+        "remaining_limitations": [],
+        "scope_disposition": "IN_SCOPE",
+        "founder_decision_ref": "",
+    }
+    g.update(over)
+    return g
+
+
+def _audited(*gaps: dict) -> tuple[dict, dict, dict]:
+    program, register, authority = _load()
+    register = copy.deepcopy(register)
+    register["audit_status"] = "AUDITED"
+    register["gaps"] = list(gaps)
+    return program, register, authority
+
+
+def _errs(
+    program: dict, register: dict, authority: dict, base: dict | None = None
+) -> list[str]:
+    return cp.validate(program, register, authority, base)
+
+
+def _has(errs: list[str], needle: str) -> bool:
+    return any(needle in e for e in errs)
+
+
+# --------------------------------------------------------------- canonical files
+
+
+def test_canonical_program_register_and_authority_validate() -> None:
+    assert _errs(*_load()) == []
+
+
+def test_canonical_baseline_is_unaudited_with_no_findings_and_no_go() -> None:
+    program, register, authority = _load()
+    assert register["audit_status"] == "UNAUDITED"
+    assert register["gaps"] == [] and register["capability_matrix"] == []
+    assert program["readiness_reporting"]["status"] == "NOT_ASSESSED"
+    assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
+
+
+def test_master_audit_is_registered_but_effective_only_on_merge() -> None:
+    _, _, authority = _load()
+    entry = next(
+        e
+        for e in authority["next_sequence"]
+        if e["id"] == "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001"
+    )
+    assert "Effective only on" in entry["authorized_by"]
+    assert (
+        "revenue repository" in entry["scope"]
+        and "Does NOT authorize implementation" in entry["scope"]
+    )
+
+
+def test_existing_authority_items_are_preserved() -> None:
+    _, _, authority = _load()
+    ids = {
+        e["id"]
+        for s in ("next_sequence", "blocked", "deferred", "completed")
+        for e in authority[s]
+    }
+    for kept in (
+        "L14",
+        "CUSTOMER-ZERO-TRUST-003",
+        "CUSTOMER-ZERO-ACCEPT-001",
+        "FG-ASSESSMENT-CONNECTOR-RLS-001",
+        "SAML",
+    ):
+        assert kept in ids
+    assert authority["active_objective"]["id"] == "FG_RESULT_TRUTH_GATE"
+    assert authority["active_objective"]["operational_acceptance"] == "OPEN"
+
+
+def test_phases_track_open_security_blockers() -> None:
+    program, _, _ = _load()
+    phases = {p["id"]: p for p in program["phases"]}
+    assert phases["C1-01"]["state"] == "BLOCKED"
+    assert any("containment" in b for b in phases["C1-01"]["blockers"])
+    assert (
+        phases["C1-02"]["depends_on"] == []
+    )  # read-only audit never blocked by production
+    assert set(phases["C1-09"]["depends_on"]) == {"C1-08", "C1-01"}
+
+
+# ----------------------------------------------------------- integrity rules
+
+
+def test_unaudited_register_cannot_hold_findings() -> None:
+    program, register, authority = _load()
+    register = copy.deepcopy(register)
+    register["gaps"] = [_gap(1)]
+    assert _has(_errs(program, register, authority), "no invented findings")
+
+
+def test_gap_without_source_evidence_is_refused() -> None:
+    assert _has(_errs(*_audited(_gap(1, source_evidence=[]))), "source evidence")
+
+
+def test_duplicate_gap_ids_are_refused() -> None:
+    assert _has(_errs(*_audited(_gap(1), _gap(1))), "duplicate gap id C1-GAP-0001")
+
+
+def test_unknown_dependency_is_refused() -> None:
+    assert _has(
+        _errs(*_audited(_gap(1, dependencies=["C1-GAP-9999"]))), "unknown dependency"
+    )
+
+
+def test_dependencies_may_reference_phases_and_authority_items() -> None:
+    assert (
+        _errs(
+            *_audited(
+                _gap(1, dependencies=["C1-03", "FG-ASSESSMENT-CONNECTOR-RLS-001"])
+            )
+        )
+        == []
+    )
+
+
+def test_gap_dependency_cycle_is_refused() -> None:
+    errs = _errs(
+        *_audited(
+            _gap(1, dependencies=["C1-GAP-0002"]), _gap(2, dependencies=["C1-GAP-0001"])
+        )
+    )
+    assert _has(errs, "gap dependency cycle")
+
+
+def test_phase_dependency_cycle_is_refused() -> None:
+    program, register, authority = _load()
+    program = copy.deepcopy(program)
+    next(p for p in program["phases"] if p["id"] == "C1-00")["depends_on"] = ["C1-11"]
+    assert _has(_errs(program, register, authority), "phase dependency cycle")
+
+
+def test_phase_completion_needs_evidence_and_completed_dependencies() -> None:
+    program, register, authority = _load()
+    program = copy.deepcopy(program)
+    p = next(p for p in program["phases"] if p["id"] == "C1-03")
+    p["state"] = "COMPLETE"
+    p.pop("evidence", None)
+    errs = _errs(program, register, authority)
+    assert _has(errs, "C1-03 is COMPLETE without evidence") and _has(
+        errs, "dependency C1-02 is not complete"
+    )
+
+
+@pytest.mark.parametrize("status", ["MERGED", "INDEPENDENT_VALIDATION_PENDING"])
+def test_completion_requires_pr_and_evidence(status: str) -> None:
+    errs = _errs(
+        *_audited(_gap(1, status=status, assigned_pr="", required_evidence=[]))
+    )
+    assert _has(errs, "without assigned_pr") and _has(errs, "without required evidence")
+
+
+def test_merging_never_closes_a_gap() -> None:
+    errs = _errs(*_audited(_gap(1, status="ACCEPTED", assigned_pr="#1")))
+    assert _has(errs, "requires independent acceptance with evidence")
+
+
+def test_independent_acceptance_with_evidence_is_accepted() -> None:
+    g = _gap(
+        1,
+        status="ACCEPTED",
+        assigned_pr="#1",
+        independent_acceptance_status="ACCEPTED",
+        independent_acceptance_evidence=["independent run"],
+    )
+    assert _errs(*_audited(g)) == []
+
+
+def test_production_acceptance_requires_production_evidence() -> None:
+    g = _gap(
+        1,
+        status="PRODUCTION_ACCEPTED",
+        assigned_pr="#1",
+        independent_acceptance_status="ACCEPTED",
+        independent_acceptance_evidence=["x"],
+        production_acceptance_status="ACCEPTED",
+        production_evidence=[],
+    )
+    assert _has(_errs(*_audited(g)), "production-specific evidence")
+    g2 = _gap(2, capability_state="PRODUCTION_ACCEPTED")
+    assert _has(
+        _errs(*_audited(g2)),
+        "capability PRODUCTION_ACCEPTED without production acceptance",
+    )
+
+
+def test_commercial_acceptance_only_through_c1_09() -> None:
+    g = _gap(
+        1,
+        status="COMMERCIAL_ACCEPTED",
+        assigned_pr="#1",
+        independent_acceptance_status="ACCEPTED",
+        independent_acceptance_evidence=["x"],
+    )
+    assert _has(_errs(*_audited(g)), "only through phase C1-09")
+
+
+def test_security_blocker_cannot_be_waived_by_priority() -> None:
+    assert _has(
+        _errs(*_audited(_gap(1, security_blocker=True, priority="P2"))), "must be P0"
+    )
+
+
+@pytest.mark.parametrize("priority", ["P0", "P1"])
+def test_mandatory_exclusion_requires_founder_decision(priority: str) -> None:
+    g = _gap(1, priority=priority, scope_disposition="DEFERRED_WITH_FOUNDER_DECISION")
+    errs = _errs(*_audited(g))
+    assert _has(errs, "founder_decision_ref")
+
+
+def test_not_applicable_requires_applicability_rule() -> None:
+    g = _gap(
+        1,
+        priority="P2",
+        scope_disposition="JUSTIFIED_NOT_APPLICABLE",
+        applicable_scope="",
+    )
+    assert _has(_errs(*_audited(g)), "applicability rule")
+
+
+def test_missing_evidence_never_passes_a_control() -> None:
+    program, register, authority = _audited()
+    register["coverage"]["field_assessment_domains"] = [
+        {"id": "D01", "outcome": "EFFECTIVE", "evidence": []},
+        {"id": "D02", "outcome": "JUSTIFIED_NOT_APPLICABLE"},
+        {"id": "D03", "outcome": "PASS"},
+    ]
+    errs = _errs(program, register, authority)
+    assert _has(errs, "missing evidence never passes")
+    assert _has(errs, "exclusion without a documented applicability rule")
+    assert _has(errs, "invalid outcome 'PASS'")
+
+
+def test_capability_levels_require_execution_evidence() -> None:
+    program, register, authority = _audited()
+    register["capability_matrix"] = [
+        {"id": "CAP-1", "maturity": "TESTED", "evidence": []}
+    ]
+    assert _has(_errs(program, register, authority), "requires execution evidence")
+
+
+def test_silent_gap_removal_is_refused() -> None:
+    program, register, authority = _audited(_gap(1))
+    base = copy.deepcopy(register)
+    base["gaps"].append(_gap(2))
+    assert _has(
+        _errs(program, register, authority, base), "C1-GAP-0002 removed silently"
+    )
+    register["retired_gaps"] = [
+        {"id": "C1-GAP-0002", "reason": "merged into C1-GAP-0001"}
+    ]
+    assert _errs(program, register, authority, base) == []
+    register["retired_gaps"] = [{"id": "C1-GAP-0002"}]
+    assert _has(_errs(program, register, authority, base), "needs a reason")
+
+
+def test_commercial_go_requires_resolved_mandatory_requirements() -> None:
+    program, register, authority = _audited(_gap(1, priority="P0"))
+    program = copy.deepcopy(program)
+    program["readiness_reporting"]["commercial_gate"]["verdict"] = "GO"
+    errs = _errs(program, register, authority)
+    assert _has(errs, "unresolved mandatory gap C1-GAP-0001")
+    assert _has(errs, "requires C1-01") and _has(errs, "requires C1-09")
+    register["audit_status"] = "UNAUDITED"
+    register["gaps"] = []
+    assert _has(
+        _errs(program, register, authority), "requires a completed master audit"
+    )
+
+
+def test_no_competing_execution_state_and_authority_binding_required() -> None:
+    program, register, authority = _load()
+    program = copy.deepcopy(program)
+    program["current_phase"] = "C1-04"
+    assert _has(_errs(program, register, authority), "competing execution state")
+    program, register, authority = _load()
+    authority = copy.deepcopy(authority)
+    authority.pop("customer_one_program")
+    authority["next_sequence"] = [
+        e
+        for e in authority["next_sequence"]
+        if e["id"] != program["audit"]["directive"]
+    ]
+    errs = _errs(program, register, authority)
+    assert _has(errs, "must reference the program") and _has(errs, "master audit")
+
+
+def test_vocabularies_are_fixed() -> None:
+    program, register, authority = _load()
+    for key, field in (
+        ("maturity_levels", "id"),
+        ("priorities", "id"),
+        ("lifecycle", "state"),
+    ):
+        bad = copy.deepcopy(program)
+        bad[key] = bad[key][:-1]
+        assert _errs(bad, register, authority), key
+
+
+# -------------------------------------------------------- next-work selection
+
+
+def test_selection_emergency_repair_then_audit_on_canonical_state() -> None:
+    proposals = cp.select_next(*_load())
+    assert [p["kind"] for p in proposals[:2]] == ["EMERGENCY_REPAIR", "AUDIT"]
+    assert proposals[1]["id"] == "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001"
+
+
+def test_selection_is_deterministic_and_ordered_by_policy() -> None:
+    gaps = [
+        _gap(5, priority="P2", estimated_effort="XS"),
+        _gap(4, priority="P1", commercial_blocker=False),
+        _gap(3, priority="P1", estimated_effort="L"),
+        _gap(2, priority="P1", estimated_effort="S"),
+        _gap(1, priority="P0", security_blocker=True, security_impact="CRITICAL"),
+    ]
+    program, register, authority = _audited(*gaps)
+    picks = [
+        p["source_gaps"][0]
+        for p in cp.select_next(program, register, authority)
+        if p["kind"] == "GAP"
+    ]
+    assert picks == [
+        "C1-GAP-0001",
+        "C1-GAP-0002",
+        "C1-GAP-0003",
+        "C1-GAP-0004",
+        "C1-GAP-0005",
+    ]
+    assert picks == [
+        p["source_gaps"][0]
+        for p in cp.select_next(program, register, authority)
+        if p["kind"] == "GAP"
+    ]
+
+
+def test_selection_never_picks_blocked_or_completed_work() -> None:
+    gaps = [
+        _gap(1, dependencies=["C1-GAP-0002"]),  # blocked: dependency not accepted
+        _gap(2, status="MERGED", assigned_pr="#1"),  # completed implementation
+        _gap(3, dependencies=["C1-01"]),  # blocked on production containment
+        _gap(4, scope_disposition="JUSTIFIED_NOT_APPLICABLE", priority="P2"),
+        _gap(5),
+    ]
+    program, register, authority = _audited(*gaps)
+    picks = [
+        p["source_gaps"][0]
+        for p in cp.select_next(program, register, authority)
+        if p["kind"] == "GAP"
+    ]
+    assert picks == ["C1-GAP-0005"]
+    proposal = next(
+        p for p in cp.select_next(program, register, authority) if p["kind"] == "GAP"
+    )
+    assert proposal["milestone"] == "C1-04" and proposal["id"] == "FG-TEST-0005"
+
+
+def test_selection_drops_the_audit_once_completed() -> None:
+    program, register, authority = _load()
+    authority = copy.deepcopy(authority)
+    audit = next(
+        e
+        for e in authority["next_sequence"]
+        if e["id"] == program["audit"]["directive"]
+    )
+    authority["next_sequence"].remove(audit)
+    authority["completed"].append({"id": audit["id"], "prs": ["#0"]})
+    assert all(
+        p["kind"] != "AUDIT" for p in cp.select_next(program, register, authority)
+    )
+
+
+# -------------------------------------------------------------------- CLI
+
+
+def test_cli_validates_and_proposes_without_side_effects(tmp_path: Path) -> None:
+    run = lambda *a: subprocess.run(  # noqa: E731
+        [sys.executable, "tools/ci/check_customer_one_program.py", *a],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    before = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=REPO, capture_output=True, text=True
+    ).stdout
+    ok = run()
+    assert ok.returncode == 0 and "customer-one program: OK" in ok.stdout
+    nxt = run("--next")
+    assert nxt.returncode == 0 and "founder approval required" in nxt.stdout
+    after = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=REPO, capture_output=True, text=True
+    ).stdout
+    assert before == after
+
+
+def test_cli_fails_closed_on_violation(tmp_path: Path) -> None:
+    for rel in (
+        "customer_one/customer_one_program.yaml",
+        "customer_one/roadmap_authority.yaml",
+    ):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text((REPO / rel).read_text())
+    reg = json.loads((REPO / "customer_one/customer_one_gap_register.json").read_text())
+    reg["gaps"] = [_gap(1)]  # findings in an UNAUDITED register
+    (tmp_path / "customer_one/customer_one_gap_register.json").write_text(
+        json.dumps(reg)
+    )
+    assert cp.main(["--repo", str(tmp_path)]) == 1
+    (tmp_path / "customer_one/customer_one_program.yaml").write_text(
+        "- not a mapping\n"
+    )
+    assert cp.main(["--repo", str(tmp_path)]) == 1
+
+
+def test_program_yaml_is_plain_yaml() -> None:
+    assert isinstance(
+        yaml.safe_load((REPO / "customer_one/customer_one_program.yaml").read_text()),
+        dict,
+    )

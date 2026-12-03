@@ -9471,3 +9471,14 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - Fixing this workflow does not contain Railway auto-deployment.
 
 **Production:** not changed. **Merge is BLOCKED** until deployment containment is independently verified and the founder authorizes merge.
+
+## 2026-12-03 - chore(roadmap): register the first-client commercial readiness program (FG-CUSTOMER-ONE-ROADMAP-001)
+
+**Scope:**
+- `tools/ci/check_customer_one_program.py` (new): read-only integrity validator and proposal-only next-work selector for program FG-CUSTOMER-ONE-001. It never writes files, creates PRs or authorizes work.
+- `customer_one/customer_one_program.yaml`, `customer_one/customer_one_gap_register.json` (new).
+- `customer_one/roadmap_authority.yaml`: program pointer, precedence sources and one `next_sequence` item (read-only master audit).
+
+**Security effect:** none at runtime. The validator rejects a security waiver through prioritization, unsupported acceptance, production acceptance without production evidence, and a commercial GO while a mandatory requirement is unresolved. All open security programs remain in force.
+
+**No migration, no runtime change, no workflow change.** Effective only on the founder-approved merge.

@@ -1,0 +1,376 @@
+# FG-CUSTOMER-ONE-001 — First-client commercial readiness program
+#
+# Registered by FG-CUSTOMER-ONE-ROADMAP-001. Level 2 (Customer-One execution
+# authority) alongside customer_one/roadmap_authority.yaml, which remains the
+# only sequencing gate (Freeze Law, next_sequence, blocked, deferred,
+# completed). This file defines the program's destination, phases, vocabularies,
+# acceptance contracts and rules; it authorizes nothing by itself.
+#
+# Data ownership (no duplication):
+#   - work authorization ............ customer_one/roadmap_authority.yaml
+#   - program definition (this file)  customer_one/customer_one_program.yaml
+#   - gaps, capabilities, evidence ... customer_one/customer_one_gap_register.json
+#   - human narrative, decisions .... docs/plans/customer_one_program_FG-CUSTOMER-ONE-001.md
+#   - master audit specification .... docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001.md
+#   - merged-PR ledger .............. ROADMAP.md (Level 3, not sequencing)
+#   - integrity validator ........... tools/ci/check_customer_one_program.py
+# artifacts/audits/canonical_roadmap/* stays Level 5 historical evidence.
+
+schema_version: "1.0"
+program_id: "FG-CUSTOMER-ONE-001"
+registered_by: "FG-CUSTOMER-ONE-ROADMAP-001"
+registered_on: "2026-12-03"
+authority: "customer_one/roadmap_authority.yaml"
+effective: >
+  Effective only on the founder-approved merge of the registering PR. Preparing
+  or opening the PR is not authorization.
+
+north_star: >
+  FrostGate delivers a complete paid Field Assessment covering every applicable
+  assessment domain and required field. The client receives a secure invitation,
+  accesses an isolated tenant, completes applicable questionnaires, participates
+  in discovery, submits authorized evidence, tracks progress, reviews validated
+  findings, understands business risk, accesses technical recommendations, views
+  and downloads the approved report, tracks remediation, verifies corrective
+  actions and can continue into recurring governance services. Executives
+  understand the decisions required without reading the technical report;
+  technical teams receive enough verified detail to implement and validate
+  corrective actions.
+
+principles:
+  - "The audit determines the gaps."
+  - "The gaps determine the roadmap."
+  - "The roadmap determines the implementation sequence."
+  - "Independent evidence determines completion."
+  - "The founder authorizes commercial activation."
+  - "Customer One changes commercial prioritization; it never authorizes a security shortcut."
+
+# Capability maturity — each level requires the evidence of the level below.
+maturity_levels:
+  - {level: 0, id: MISSING, requires: "nothing exists"}
+  - {level: 1, id: DEFINED, requires: "documented specification or contract"}
+  - {level: 2, id: IMPLEMENTED, requires: "source exists (source alone never proves test execution)"}
+  - {level: 3, id: TESTED, requires: "executed tests with recorded results (a unit test alone never proves integration)"}
+  - {level: 4, id: INTEGRATED, requires: "executed integration across real component boundaries"}
+  - {level: 5, id: VERIFIED_END_TO_END, requires: "end-to-end customer workflow executed and evidenced (integration alone never proves this)"}
+  - {level: 6, id: PRODUCTION_ACCEPTED, requires: "production-specific evidence and acceptance (local acceptance never proves this)"}
+
+priorities:
+  - {id: P0, meaning: "Material security, legal, integrity or commercial delivery blocker"}
+  - {id: P1, meaning: "Mandatory full-assessment, portal or report deficiency"}
+  - {id: P2, meaning: "Material efficiency, usability or operational improvement"}
+  - {id: P3, meaning: "Advanced differentiation or post-Customer-One expansion"}
+  - {id: P4, meaning: "Speculative enhancement"}
+priority_rules:
+  - "No implementation effort, ROI or weighted score overrides an unresolved mandatory security blocker."
+  - "A gap with security_blocker=true is P0 and is never deferred without a founder_decision_ref."
+  - "A deferred mandatory (P0/P1) requirement carries an explicit scope_disposition and founder_decision_ref; it never becomes PASS."
+
+# Lifecycle, mapped onto existing conventions (no new state machine for authorization).
+lifecycle:
+  - {state: DISCOVERED, recorded_in: "gap register status"}
+  - {state: TRIAGED, recorded_in: "gap register status (priority and disposition assigned)"}
+  - {state: AUTHORIZED, recorded_in: "roadmap_authority.yaml next_sequence (founder-approved merge)"}
+  - {state: IMPLEMENTING, recorded_in: "gap register status; authority item stays in next_sequence"}
+  - {state: PR_OPEN, recorded_in: "gap register assigned_pr; ROADMAP.md 'IN_REVIEW (DRAFT)' row"}
+  - {state: MERGED, recorded_in: "roadmap_authority.yaml completed (prs, merged_sha); ROADMAP.md 'MERGED' row"}
+  - {state: INDEPENDENT_VALIDATION_PENDING, recorded_in: "gap register independent_acceptance_status=PENDING"}
+  - {state: ACCEPTED, recorded_in: "gap register independent_acceptance_status=ACCEPTED with evidence"}
+  - {state: PRODUCTION_ACCEPTANCE_PENDING, recorded_in: "gap register production_acceptance_status=PENDING (mirrors operational_acceptance=OPEN)", applicable: "production-affecting gaps"}
+  - {state: PRODUCTION_ACCEPTED, recorded_in: "gap register production_acceptance_status=ACCEPTED with production evidence", applicable: "production-affecting gaps"}
+  - {state: COMMERCIAL_ACCEPTED, recorded_in: "gap register; only through phase C1-09", applicable: "commercial acceptance requirements"}
+lifecycle_rules:
+  - "Merging a PR never closes its gap: MERGED precedes independent validation."
+  - "ACCEPTED requires independent acceptance evidence; PRODUCTION_ACCEPTED requires production-specific evidence."
+
+phases:
+  - id: C1-00
+    name: "Engineering stabilization"
+    depends_on: []
+    production_gated: false
+    state: IN_PROGRESS
+    evidence:
+      - "FG-PRODUCTION-RELEASE-AUTHORITY-001A merged #953 (c28a7a678)"
+      - "FG-PRODUCTION-RELEASE-AUTHORITY-001B merged #954 (0bacd81f8)"
+      - "FG-PRODUCTION-RELEASE-AUTHORITY-001B.1 merged #955 (4436b1572)"
+      - "FG-RELEASE-GATE-REPAIR-001 merged #956 (d85a36888); post-merge frostgate-release-images run 47157923054 succeeded"
+      - "FG-RELEASE-GATE-REPAIR-001A open as draft #957 (release lane PostgreSQL execution, readiness identity, concurrent isolation)"
+    open_items: ["FG-RELEASE-GATE-REPAIR-001A (#957)"]
+  - id: C1-01
+    name: "Production security containment and applicable activation"
+    depends_on: [C1-00]
+    production_gated: true
+    state: BLOCKED
+    blockers:
+      - "Production deployment containment not independently verified (Railway auto-deploys main; #954, #955 and #956 deployed on merge)"
+      - "Production schema and release-authority state after #954/#955 NOT_VERIFIED"
+      - "Stage C (external replay register and anchor, signing keys, execution attestor, artifact verifier, migrator service, governed bootstrap) not started"
+      - "FG_RESULT_TRUTH_GATE production gates (PRODUCTION_DEPENDENCY_SECURITY, PRODUCTION_SCHEMA_AND_RLS, CANONICAL_ASSESSMENT_PROOF, DURABLE_EXECUTION_AND_RECOVERY) not proven"
+      - "CUSTOMER-ZERO-TRUST-003 and CUSTOMER-ZERO-ACCEPT-001 blocked (roadmap_authority.yaml)"
+    preserved_requirements:
+      - "Release authorization (Stage A/B/B.1, Stage C)"
+      - "Tenant security and RLS, including billing and subscription RLS"
+      - "Recovery and restore resistance"
+      - "Actor attribution"
+      - "SECURITY DEFINER remediation"
+  - id: C1-02
+    name: "First-client commercial acceptance audit"
+    depends_on: []
+    production_gated: false
+    state: REGISTERED
+    directive: "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001"
+    note: "Read-only repository inspection and synthetic validation; runs in parallel with C1-00 and C1-01."
+  - id: C1-03
+    name: "Audit-driven gap reconciliation and implementation planning"
+    depends_on: [C1-02]
+    production_gated: false
+    state: NOT_STARTED
+  - id: C1-04
+    name: "Field Assessment completeness"
+    depends_on: [C1-03]
+    production_gated: false
+    state: NOT_STARTED
+    note: "Local and synthetic implementation may proceed in parallel with C1-05 and C1-06; production-connected execution waits for C1-01."
+  - id: C1-05
+    name: "Customer portal completeness"
+    depends_on: [C1-03]
+    production_gated: false
+    state: NOT_STARTED
+  - id: C1-06
+    name: "Verified report intelligence"
+    depends_on: [C1-03]
+    production_gated: false
+    state: NOT_STARTED
+  - id: C1-07
+    name: "Operational security, recovery and resilience"
+    depends_on: [C1-03]
+    production_gated: true
+    state: NOT_STARTED
+    note: "Design and synthetic drills may start after C1-03; production drills wait for C1-01."
+  - id: C1-08
+    name: "Internal Customer Zero engagement"
+    depends_on: [C1-04, C1-05, C1-06, C1-07]
+    production_gated: true
+    state: NOT_STARTED
+    note: >
+      Complete synthetic engagement (no real client data). Distinct from the
+      existing CUSTOMER-ZERO-* trust-ceremony items, which it reuses as
+      production acceptance prerequisites rather than replacing.
+  - id: C1-09
+    name: "Independent commercial acceptance"
+    depends_on: [C1-08, C1-01]
+    production_gated: true
+    state: NOT_STARTED
+  - id: C1-10
+    name: "First paid Customer One engagement"
+    depends_on: [C1-09]
+    production_gated: true
+    state: NOT_STARTED
+    maps_to_authority_item: "L14"
+    note: "L14 (roadmap_authority.yaml) remains the commercial execution item; it cannot close before C1-09 and FG_RESULT_TRUTH_GATE operational acceptance."
+  - id: C1-11
+    name: "Continuous governance and recurring revenue conversion"
+    depends_on: [C1-10]
+    production_gated: true
+    state: NOT_STARTED
+
+parallelism_rules:
+  - "Read-only audits and synthetic preparation are never blocked by unrelated production authorization."
+  - "Production-connected customer execution is blocked while an applicable security requirement is unresolved."
+  - "C1-04, C1-05 and C1-06 may run in parallel after C1-03 when their gaps have no cross-dependencies."
+
+audit:
+  directive: "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001"
+  specification: "docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001.md"
+  streams:
+    - {id: A01, name: "Field Assessment completeness"}
+    - {id: A02, name: "Customer portal completeness and usability"}
+    - {id: A03, name: "Report intelligence and deliverable quality"}
+    - {id: A04, name: "Security, privacy and tenant isolation"}
+    - {id: A05, name: "Evidence integrity, provenance and quality assurance"}
+    - {id: A06, name: "Production resilience and operational readiness"}
+    - {id: A07, name: "Commercial operations and delivery economics", constraint: "Evidence only through the founder or the Codex revenue-track handoff; the revenue repository is never accessed or modified without authorization."}
+    - {id: A08, name: "Competitive differentiation and recurring revenue"}
+    - {id: A09, name: "Integrated customer engagement lifecycle"}
+
+acceptance_contracts:
+  field_assessment:
+    status: PROPOSED_UNRECONCILED
+    note: >
+      Proposed commercial coverage baseline for audit reconciliation. It is not
+      an assertion that the repository implements exactly these domains. Every
+      applicable domain, required field and control receives an explicit
+      disposition; missing evidence never counts as a passing control; a domain
+      is excluded only by a documented applicability and scope rule.
+    control_outcomes: [EFFECTIVE, PARTIALLY_EFFECTIVE, INEFFECTIVE, NOT_IMPLEMENTED, NOT_VERIFIED, JUSTIFIED_NOT_APPLICABLE]
+    proposed_domains:
+      - "Business and organizational governance"
+      - "Enterprise risk management"
+      - "Identity and access management"
+      - "Network security"
+      - "Endpoint security"
+      - "Server and infrastructure security"
+      - "Cloud security"
+      - "Application security"
+      - "Data security and privacy"
+      - "Database security"
+      - "Email and collaboration security"
+      - "Vulnerability management"
+      - "Security monitoring"
+      - "Incident response"
+      - "Business continuity"
+      - "Backup and disaster recovery"
+      - "Third-party and supply-chain risk"
+      - "Regulatory and compliance readiness"
+      - "Physical security"
+      - "Personnel security"
+      - "AI governance"
+      - "AI security and data protection"
+      - "Autonomous system governance"
+      - "Evidence and audit integrity"
+      - "Remediation effectiveness"
+  customer_portal:
+    status: PROPOSED_UNRECONCILED
+    rule: "Accepted only through the real customer portal; an API-only capability is never customer-facing completion."
+    requirements:
+      - "Tenant-isolated authentication"
+      - "Customer invitations and identity lifecycle"
+      - "Customer role authorization"
+      - "Assessment questionnaires"
+      - "Secure evidence submission"
+      - "Evidence requests"
+      - "Assessment progress"
+      - "Executive risk dashboard"
+      - "Domain-level assessment results"
+      - "Technical findings"
+      - "Approved evidence access"
+      - "Remediation roadmap"
+      - "Report viewing"
+      - "Report downloading"
+      - "Report version and approval status"
+      - "Customer audit history"
+      - "Mobile and desktop usability"
+      - "Accessibility"
+      - "Secure logout, expiration and session handling"
+      - "Cross-tenant negative tests"
+  report_package:
+    status: PROPOSED_UNRECONCILED
+    name: "FrostGate Verified Enterprise Assessment"
+    rule: "Every deliverable originates from the same canonical QA-approved assessment snapshot."
+    deliverables:
+      - "Executive intelligence report"
+      - "Comprehensive technical assessment report"
+      - "Prioritized remediation roadmap"
+      - "Applicable compliance control matrix"
+      - "Evidence verification package"
+      - "Executive presentation"
+      - "Customer portal assessment snapshot"
+    executive_content:
+      - "What is wrong"
+      - "Why it matters to the business"
+      - "What leadership needs to decide"
+      - "What should be fixed first"
+      - "What remains unknown"
+      - "How improvement will be verified"
+    technical_finding_fields:
+      - "Stable finding identifier"
+      - "Affected assets"
+      - "Technical observation"
+      - "Severity and rating rationale"
+      - "Evidence references"
+      - "Evidence confidence"
+      - "Business impact"
+      - "Applicable control mappings"
+      - "Recommended corrective action"
+      - "Recommended owner"
+      - "Estimated effort and dependencies where defensible"
+      - "Verification criteria"
+      - "Assessment limitations"
+    prohibited:
+      - "Unsupported financial loss predictions"
+      - "Fabricated evidence"
+      - "Invented technical findings"
+      - "Unverified AI-generated claims"
+      - "Representing compliance mapping as formal certification"
+    quality_dimensions: [readability, professional_design, consistency, accessibility, technical_actionability]
+
+internal_customer_zero:
+  phase: C1-08
+  data: "Synthetic only; never real client data."
+  criteria_status: "Detailed execution criteria finalized by the master audit."
+  must_exercise:
+    - "Organization creation"
+    - "Customer invitation"
+    - "Tenant onboarding"
+    - "Role-specific portal access"
+    - "Complete applicable questionnaires"
+    - "Assessment discovery"
+    - "Authorized synthetic scanning"
+    - "Evidence submission"
+    - "Evidence integrity verification"
+    - "Control assessment"
+    - "Findings generation"
+    - "Risk scoring"
+    - "AI governance assessment"
+    - "Technical recommendations"
+    - "Independent QA"
+    - "Report generation"
+    - "Report publication approval"
+    - "Customer report access"
+    - "Report download"
+    - "Evidence verification"
+    - "Remediation tracking"
+    - "Backup and restore"
+    - "Cross-tenant negative tests"
+    - "Incident and support readiness"
+
+readiness_reporting:
+  status: NOT_ASSESSED
+  rule: >
+    No readiness percentage is reported before the master audit. Afterwards each
+    dimension is calculated from explicit, versioned acceptance criteria and
+    reported separately; critical failures are never averaged away.
+  dimensions:
+    - engineering_capability_completeness
+    - assessment_coverage
+    - portal_acceptance
+    - report_acceptance
+    - production_operational_readiness
+    - security_blocker_status
+    - commercial_operations_readiness
+    - independent_acceptance_completeness
+  commercial_gate:
+    verdict: NO_GO
+    basis: "Master audit not executed; C1-01 blocked; FG_RESULT_TRUTH_GATE operational acceptance OPEN."
+    rule: "GO is an explicit founder-authorized gate, separate from any maturity score; it requires every mandatory acceptance requirement accepted or explicitly dispositioned and no open P0."
+
+selection:
+  rule: "Deterministic proposal of the next implementation directive; never creates a PR; the founder approves."
+  order:
+    - "Active emergency security repairs (REPAIR class) first"
+    - "Mandatory commercial blockers"
+    - "Dependency satisfaction (blocked work is never executable)"
+    - "Security and data impact"
+    - "Customer delivery impact"
+    - "Cohesive implementation boundary"
+    - "Expected ROI"
+    - "Estimated effort (smaller first)"
+    - "Independent acceptance requirements"
+  tie_break: "Gap ID ascending"
+  active_emergency_repairs:
+    - id: "FG-RELEASE-GATE-REPAIR-001A"
+      pr: "#957"
+      note: "Draft; REPAIR class; merge blocked until production deployment containment is verified and the founder authorizes merge."
+
+integrity_rules:
+  - "Unique gap IDs"
+  - "Dependencies reference known gaps, phases or authority items"
+  - "No dependency cycles (gaps and phases)"
+  - "No silent gap removal (retired gaps keep their ID with a reason)"
+  - "No unsupported PASS or acceptance transition"
+  - "No completed implementation without required evidence"
+  - "No production acceptance without production-specific evidence"
+  - "No commercial GO while a mandatory requirement is unresolved"
+  - "No hidden scope exclusion (exclusions need an applicability rule)"
+  - "No security waiver through prioritization"
+  - "No competing canonical execution state"

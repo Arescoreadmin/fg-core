@@ -1,0 +1,122 @@
+{
+  "schema_version": "1.0",
+  "program_id": "FG-CUSTOMER-ONE-001",
+  "audit_status": "UNAUDITED",
+  "audit_directive": "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001",
+  "note": "Explicitly unaudited baseline. No gap, capability or finding is recorded before the master audit; the audit populates this register from verified repository evidence.",
+  "gap_schema": {
+    "id_pattern": "^C1-GAP-[0-9]{4}$",
+    "required_fields": [
+      "id",
+      "program_id",
+      "audit_stream",
+      "milestone",
+      "title",
+      "description",
+      "source_evidence",
+      "capability_state",
+      "priority",
+      "severity",
+      "security_impact",
+      "security_blocker",
+      "customer_impact",
+      "commercial_blocker",
+      "applicable_scope",
+      "dependencies",
+      "recommended_disposition",
+      "estimated_effort",
+      "acceptance_criteria",
+      "required_tests",
+      "required_evidence",
+      "assigned_directive",
+      "assigned_pr",
+      "status",
+      "independent_acceptance_status",
+      "independent_acceptance_evidence",
+      "production_acceptance_status",
+      "production_evidence",
+      "owner",
+      "remaining_limitations",
+      "scope_disposition",
+      "founder_decision_ref"
+    ],
+    "enums": {
+      "capability_state": "customer_one_program.yaml maturity_levels[].id",
+      "priority": "customer_one_program.yaml priorities[].id",
+      "audit_stream": "customer_one_program.yaml audit.streams[].id",
+      "status": "customer_one_program.yaml lifecycle[].state",
+      "independent_acceptance_status": [
+        "NOT_STARTED",
+        "PENDING",
+        "ACCEPTED",
+        "REJECTED"
+      ],
+      "production_acceptance_status": [
+        "NOT_APPLICABLE",
+        "NOT_STARTED",
+        "PENDING",
+        "ACCEPTED",
+        "REJECTED"
+      ],
+      "security_impact": [
+        "NONE",
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "CRITICAL"
+      ],
+      "customer_impact": [
+        "NONE",
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "CRITICAL"
+      ],
+      "estimated_effort": [
+        "XS",
+        "S",
+        "M",
+        "L",
+        "XL",
+        "UNKNOWN"
+      ],
+      "scope_disposition": [
+        "IN_SCOPE",
+        "DEFERRED_WITH_FOUNDER_DECISION",
+        "JUSTIFIED_NOT_APPLICABLE"
+      ],
+      "milestone": "customer_one_program.yaml phases[].id",
+      "expected_roi": [
+        "HIGH",
+        "MEDIUM",
+        "LOW",
+        "UNKNOWN"
+      ]
+    },
+    "optional_fields": [
+      "expected_roi"
+    ]
+  },
+  "gaps": [],
+  "retired_gaps": [],
+  "capability_matrix": [],
+  "coverage": {
+    "field_assessment_domains": [],
+    "portal_requirements": [],
+    "report_deliverables": []
+  },
+  "evidence_index": [
+    {
+      "id": "EV-REG-0001",
+      "kind": "program_registration",
+      "ref": "customer_one/customer_one_program.yaml",
+      "note": "Program registration (FG-CUSTOMER-ONE-ROADMAP-001)."
+    },
+    {
+      "id": "EV-REG-0002",
+      "kind": "engineering_state",
+      "ref": "PRs #953, #954, #955, #956 merged; #957 draft; frostgate-release-images run 47157923054 succeeded on d85a36888",
+      "note": "Verified against GitHub on 2026-12-03 for phase C1-00."
+    }
+  ]
+}
