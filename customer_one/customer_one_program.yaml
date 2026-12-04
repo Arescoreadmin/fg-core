@@ -122,17 +122,30 @@ phases:
     name: "First-client commercial acceptance audit"
     depends_on: []
     production_gated: false
-    state: IN_PROGRESS
+    state: COMPLETE
     directive: "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001"
     note: "Read-only repository inspection and synthetic validation; runs in parallel with C1-00 and C1-01."
     evidence:
       - "Audit executed 2026-12-03 at main 803771b3d; results: docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001_REPORT.md; register populated (customer_one/customer_one_gap_register.json)"
+      - "Merged as #959: merge 53f9b93b99e67692b06930d739ecd1bbe65642f1, final PR head 016ce61dae7f30e9d44d43a17acd29ac78b703a5, tree 7913de9b255a9e0859663cd286ab073298782805 (2026-12-03T23:47Z)"
+      - "Founder receipt: directive FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 (2026-12-03) reconciles the merged findings; acknowledgement effective on the founder-approved merge of its PR"
     completion_rule: "Completes when the founder has received and acknowledged the proposed sequence (audit specification section 6); the audit does not authorize any proposed work."
+    founder_receipt: RECEIVED
+    independent_acceptance: NOT_STARTED
+    independent_acceptance_note: >
+      Recorded separately from founder receipt and not complete: no independent
+      post-959 acceptance evidence exists (no review on #959, no POST-959
+      acceptance record). COMPLETE here means the completion rule above is met;
+      it is not ACCEPTED, and no finding is accepted or closed by it.
   - id: C1-03
     name: "Audit-driven gap reconciliation and implementation planning"
     depends_on: [C1-02]
     production_gated: false
-    state: NOT_STARTED
+    state: IN_PROGRESS
+    directive: "FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001"
+    evidence:
+      - "docs/plans/FG_C1_AUDIT_ACCEPTANCE_AUTHORITY_001.md; implementation_roadmap, commercial_scope and planning_reconciliation below; roadmap_authority.yaml reconciliation (effective on founder-approved merge)"
+    completion_rule: "Completes when the reconciliation is merged by the founder and every open founder decision it lists (implementation_roadmap.founder_decisions) is recorded or explicitly carried forward."
   - id: C1-04
     name: "Field Assessment completeness"
     depends_on: [C1-03]
@@ -301,6 +314,46 @@ acceptance_contracts:
       - "Unverified AI-generated claims"
       - "Representing compliance mapping as formal certification"
     quality_dimensions: [readability, professional_design, consistency, accessibility, technical_actionability]
+    commercial_acceptance_requirements:
+      version: 1
+      established_by: "FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 (2026-12-03)"
+      authority: >
+        Extends this report_package contract; it is not a new report authority.
+        Report content stays owned by the existing canonical authorities (result
+        truth gate, grounded determination FGA-028, evidence sufficiency FGA-026,
+        report QA, production qualification, governed delivery). A requirement
+        here is an acceptance test of their output, never a second source of
+        report truth.
+      rule: >
+        A report package is commercially accepted only when every requirement
+        below passes on the C1-08 synthetic engagement and is verified
+        independently in C1-09. Missing evidence never passes. A requirement is
+        waived only by a founder decision recorded on its source gap.
+      executive_questions:
+        note: "From the C1-02 audit (A03); a superset of executive_content above."
+        questions:
+          - "How secure is my organization?"
+          - "What are the biggest business risks?"
+          - "What happens if we do nothing?"
+          - "What should be fixed first?"
+          - "What decisions need leadership approval?"
+          - "What remains unknown?"
+          - "How will improvement be proven?"
+      requirements:
+        - {id: RX-01, requirement: "All seven executive questions are answered from the executive pages alone, confirmed by a scripted non-technical review", source_gaps: [C1-GAP-0007]}
+        - {id: RX-02, requirement: "Every applicable technical finding field (technical_finding_fields) is populated or explicitly dispositioned with a reason; no field is silently empty", source_gaps: [C1-GAP-0008]}
+        - {id: RX-03, requirement: "A one-page executive intelligence summary exists", source_gaps: [C1-GAP-0007]}
+        - {id: RX-04, requirement: "Domain posture is derived from assessed evidence per domain, never from finding confidence or a default domain, and compliance mappings are evidence-derived", source_gaps: [C1-GAP-0001, C1-GAP-0010]}
+        - {id: RX-05, requirement: "Business impact and assessment limitations are stated in plain language, without scan identifiers as the only explanation", source_gaps: [C1-GAP-0007]}
+        - {id: RX-06, requirement: "Decisions that need leadership approval are listed explicitly", source_gaps: [C1-GAP-0007]}
+        - {id: RX-07, requirement: "Technical corrective actions are prioritized", source_gaps: [C1-GAP-0008]}
+        - {id: RX-08, requirement: "Each corrective action carries a recommended owner and its dependencies", source_gaps: [C1-GAP-0008]}
+        - {id: RX-09, requirement: "Each finding carries verification criteria and the closure evidence required", source_gaps: [C1-GAP-0008, C1-GAP-0005]}
+        - {id: RX-10, requirement: "All seven deliverables originate from one QA-approved snapshot and agree with it (same findings, ratings, posture and limitations); the JSON and PDF renderings do not diverge", source_gaps: [C1-GAP-0009, C1-GAP-0010]}
+        - {id: RX-11, requirement: "Human readability and professional visual quality pass a recorded review against quality_dimensions, by a reviewer other than the implementer", source_gaps: [C1-GAP-0009]}
+        - {id: RX-12, requirement: "Every AI-generated text is validated deterministically for prohibited content and grounding before release, whether or not adverse grounded claims exist; text that fails is rejected or replaced, never released", source_gaps: [C1-GAP-0025]}
+        - {id: RX-13, requirement: "Nothing in the prohibited list appears; compliance mappings are never presented as certification", source_gaps: [C1-GAP-0001, C1-GAP-0025]}
+        - {id: RX-14, requirement: "Assessor-led components (questionnaire, interview and document results) and the applicable compliance control matrix are included", source_gaps: [C1-GAP-0006]}
 
 internal_customer_zero:
   phase: C1-08
@@ -350,7 +403,7 @@ readiness_reporting:
     - independent_acceptance_completeness
   commercial_gate:
     verdict: NO_GO
-    basis: "Master audit executed 2026-12-03 (FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001): 5 open P0 and 15 open P1 gaps; C1-01 blocked; FG_RESULT_TRUTH_GATE operational acceptance OPEN."
+    basis: "Master audit executed 2026-12-03 (FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001): 5 open P0 and 15 open P1 gaps; C1-03 reconciliation (FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001) adds C1-GAP-0027 (P1), giving 5 open P0 and 16 open P1; C1-01 blocked; FG_RESULT_TRUTH_GATE operational acceptance OPEN."
     rule: "GO is an explicit founder-authorized gate, separate from any maturity score; it requires every mandatory acceptance requirement accepted or explicitly dispositioned and no open P0."
 
 selection:
@@ -382,3 +435,165 @@ integrity_rules:
   - "No hidden scope exclusion (exclusions need an applicability rule)"
   - "No security waiver through prioritization"
   - "No competing canonical execution state"
+
+# ---------------------------------------------------------------------------
+# C1-03 reconciliation (FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001, 2026-12-03).
+# Effective only on the founder-approved merge. Everything below is planning:
+# no directive here is authorized unless it is in roadmap_authority.yaml
+# next_sequence (validated by tools/ci/check_customer_one_program.py).
+# ---------------------------------------------------------------------------
+
+commercial_scope:
+  governing_destination: north_star
+  status: FOUNDER_DECISION_REQUIRED
+  rules:
+    - "The full north star above governs Customer One: all 25 proposed domains explicitly reconciled; every applicable domain supported by controls, assessment methods, evidence and report output; complete customer participation through the portal; governed report delivery to named users; executive simplicity with enterprise technical depth; seven deliverables from one QA-approved snapshot; verified remediation closure; independent end-to-end acceptance."
+    - "The reduced Microsoft 365-centric offering (audit report section 8.2) is a separately documented commercial option, not a substitute destination. It takes effect only by explicit founder decision D-1, recorded as founder_decision_ref on every deferred P0/P1 gap; it never turns a deferred requirement into PASS."
+    - "Pricing is not locked by this program. The L14 $5,000 design-partner figure stays a founder-only decision (D-1)."
+    - "The OFFER A / OFFER B conflict (D-2, planning_reconciliation R-1) is unresolved. Until the founder resolves it, the stricter rule governs: roadmap_authority.yaml active_objective.immediate_prerequisite (CUSTOMER-ZERO-ACCEPT-001) applies to every offer."
+
+planning_reconciliation:
+  - id: R-1
+    issue: "FG_RESULT_TRUTH_GATE immediate_prerequisite CUSTOMER-ZERO-ACCEPT-001 (roadmap_authority.yaml active_objective) versus the OFFER A exemption (docs/plans/customer_one_verified_governance_roadmap_20260910.md section 9 addendum; docs/commercial/production_delivery_boundary.md). Both sources are Level 2."
+    reconciliation: >
+      Not resolved by engineering. Interim rule: the stricter authority governs, so
+      no offer may treat ACCEPT-001 as waived. Options for the founder: (a) keep
+      ACCEPT-001 as a prerequisite for every offer; (b) scope the prerequisite by
+      offer through an authority PR, keeping for OFFER A all four production gate
+      attestations, Vault Transit (FG-C1-PRODUCTION-VAULT-TRANSIT-001),
+      PRODAUTH-RUN-001, PORTAL-RUN-001 with DELIV-001 PASS, C1-08 and C1-09. No
+      option removes a production gate.
+    status: FOUNDER_DECISION_REQUIRED
+    decision: D-2
+  - id: R-2
+    issue: "V-2 (portal acceptance harness) depends on I-7 (customer input workflows), while the reduced path defers I-7."
+    reconciliation: >
+      V-2's I-7 dependency is met only by I-7 independent acceptance, or by a
+      founder decision (D-1) deferring customer self-service input recorded as
+      founder_decision_ref on C1-GAP-0004. In the second case V-2 covers the
+      assessor-entered substitute, the deferred surfaces stay recorded as
+      deferred, and they are re-verified when I-7 lands. No split is justified
+      before D-1.
+    status: APPLIED_TO_PLAN
+    decision: D-1
+  - id: R-3
+    issue: "Internal Customer Zero (C1-08) requires seven deliverables while the reduced path defers I-10."
+    reconciliation: >
+      C1-08 is executed against the deliverable contract in force. Under the full
+      north star that is all seven deliverables. The reduced path can pass C1-08
+      only against a founder-approved contract version recording each omitted
+      deliverable as DEFERRED_WITH_FOUNDER_DECISION on C1-GAP-0009; without that
+      decision C1-08 cannot pass. An omitted deliverable is never counted as PASS.
+    status: FOUNDER_DECISION_REQUIRED
+    decision: D-1
+  - id: R-4
+    issue: "C1-GAP-0025 (AI narrative not validated when no adverse grounded claim exists) is P2, although an unvalidated narrative in a mandatory report would breach report truth."
+    reconciliation: >
+      The audit priority is preserved (P2). Report truth is protected without
+      relying on that priority: requirement RX-12 makes deterministic validation of
+      every AI-generated text a mandatory report acceptance criterion, and the fix
+      is folded into I-6 (P1). Proposed for the founder (D-10): reclassify
+      C1-GAP-0025 to P1 so the commercial gate tracks it directly.
+    status: PROPOSED
+    decision: D-10
+  - id: R-5
+    issue: "Actual domain collection and assessment capabilities are needed beyond catalog creation (I-9 delivers the catalog only)."
+    reconciliation: >
+      C1-GAP-0011 acceptance covers the catalog (controls, questions, evidence
+      expectations, applicability). The audit found no collectors or assessment
+      methods for several domains. Registered C1-GAP-0027 (P1) and proposed I-11
+      (FG-C1-FA-DOMAIN-ASSESSMENT-METHODS-001), to be sized and split by domain
+      family after I-9 and decisions D-1 and D-6.
+    status: APPLIED_TO_PLAN
+    decision: D-6
+  - id: R-6
+    issue: "Production acceptance and recovery work is excluded from the engineering estimates."
+    reconciliation: >
+      The audit's 72-117 engineer-days (full) and 44-70 (reduced path) cover
+      engineering PRs only. Not estimated, and not to be invented: C1-01
+      operations (FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001,
+      FG-C1-PRODUCTION-VAULT-TRANSIT-001), C1-07 drills, C1-08 execution, C1-09
+      independent acceptance, independent acceptance of each PR, I-11 and assessor
+      content authorship for I-9. These need operator and founder sizing before any
+      commercial date is committed.
+    status: APPLIED_TO_PLAN
+    decision: null
+
+implementation_roadmap:
+  status: PROPOSED
+  source: "docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001_REPORT.md sections 7-9; reconciled in docs/plans/FG_C1_AUDIT_ACCEPTANCE_AUTHORITY_001.md"
+  rule: >
+    Proposed directives are not authorization. A directive is AUTHORIZED only
+    while its id is in roadmap_authority.yaml next_sequence (or completed after
+    merge); each is added individually by founder-approved merge (D-5).
+  contract:
+    preserve:
+      - "Result truth gate and independent report QA"
+      - "Draft review policy"
+      - "Custody, provenance and trust binding"
+      - "Truthful marking of drafts and limitations"
+      - "Tenant and engagement isolation and RLS"
+      - "Governed delivery and its idempotency"
+      - "Release lane PostgreSQL proof"
+      - "Customer identity and named-user session boundaries"
+    every_pr:
+      - "The not-standalone declaration: This subsystem is NOT standalone. It is a tenant-scoped component of the Field Assessment Engagement Substrate."
+      - "Portal-origin adversarial tests for any customer-visible change"
+      - "PostgreSQL RLS tests for new tables, under a non-owner, non-BYPASSRLS role"
+      - "An audit event for every mutation (audit-coverage gate)"
+      - "Regenerated synthetic evidence and browser screenshots where the UI changes"
+      - "Acceptance: the source gaps' acceptance_criteria and required_tests in the gap register, plus any additional_acceptance below"
+      - "No production authorization; production enablement follows C1-01"
+  proposed_directives:
+    - {ref: I-1, id: FG-C1-PORTAL-RELEASE-BOUNDARY-001, kind: IMPLEMENTATION, status: AUTHORIZED, source_gaps: [C1-GAP-0002], priority: P0, milestone: C1-05, depends_on: [], founder_decisions: [], effort_days: "3-5", commercial_milestone: "Portal safe to show any customer: prerequisite for C1-08 and every customer portal session", note: "Authorization entry in roadmap_authority.yaml next_sequence, effective on founder-approved merge"}
+    - {ref: I-2, id: FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001, kind: IMPLEMENTATION, status: PROPOSED, source_gaps: [C1-GAP-0001, C1-GAP-0010], priority: P0, milestone: C1-06, depends_on: [], founder_decisions: [D-1, D-6], effort_days: "7-11", commercial_milestone: "Report posture and compliance mappings defensible to a buyer (C1-08 report criteria)", note: "Mapping mechanism can start before D-1; domain content follows the scope decision"}
+    - {ref: I-3, id: FG-C1-PORTAL-GOVERNED-DELIVERY-001, kind: IMPLEMENTATION, status: PROPOSED, source_gaps: [C1-GAP-0003], priority: P1, milestone: C1-06, depends_on: [I-1], founder_decisions: [], effort_days: "4-6", commercial_milestone: "Governed delivery to named portal users with customer receipt (C1-08, C1-10)"}
+    - {ref: I-4, id: FG-C1-CUSTOMER-REMEDIATION-LOOP-001, kind: IMPLEMENTATION, status: PROPOSED, source_gaps: [C1-GAP-0005], priority: P1, milestone: C1-05, depends_on: [I-1], founder_decisions: [], effort_days: "4-6", commercial_milestone: "Verified remediation closure; basis of recurring governance (C1-08, C1-11)"}
+    - {ref: I-5, id: FG-C1-REPORT-FIELD-COMPLETENESS-001, kind: IMPLEMENTATION, status: PROPOSED, source_gaps: [C1-GAP-0006, C1-GAP-0008], priority: P1, milestone: C1-06, depends_on: [I-2], founder_decisions: [], effort_days: "9-15", commercial_milestone: "Technical report meets RX-02, RX-07 to RX-09 and RX-14 (C1-08)"}
+    - {ref: I-6, id: FG-C1-EXECUTIVE-INTELLIGENCE-001, kind: IMPLEMENTATION, status: PROPOSED, source_gaps: [C1-GAP-0007, C1-GAP-0025], priority: P1, milestone: C1-06, depends_on: [I-2], founder_decisions: [D-10], effort_days: "5-8", commercial_milestone: "Executive report meets RX-01, RX-03, RX-05, RX-06, RX-12 (C1-08)", additional_acceptance: ["RX-12: every AI-generated text validated deterministically, including when no adverse grounded claim exists"]}
+    - {ref: I-7, id: FG-C1-CUSTOMER-INPUT-WORKFLOWS-001, kind: IMPLEMENTATION, status: PROPOSED, source_gaps: [C1-GAP-0004], priority: P1, milestone: C1-05, depends_on: [I-1], founder_decisions: [D-1], effort_days: "8-12", commercial_milestone: "Customer participation through the portal (north star); deferrable only by D-1", note: "The audit says it may split; no split is justified until D-1 fixes which input surfaces are in scope"}
+    - {ref: I-8, id: FG-C1-OPERATOR-CONSOLE-COMPLETENESS-001, kind: IMPLEMENTATION, status: PROPOSED, source_gaps: [C1-GAP-0026], priority: P1, milestone: C1-04, depends_on: [], founder_decisions: [], effort_days: "4-6", commercial_milestone: "Assessors deliver without API-only steps (C1-08 operator criteria)"}
+    - {ref: I-9, id: FG-C1-FA-DOMAIN-CONTROL-CATALOG-001, kind: IMPLEMENTATION, status: PROPOSED, source_gaps: [C1-GAP-0011], priority: P1, milestone: C1-04, depends_on: [], founder_decisions: [D-1, D-6], effort_days: "10-20", commercial_milestone: "Every applicable domain dispositioned with controls and applicability rules (C1-08 coverage)", note: "Catalog only; collection and assessment methods are I-11. Needs qualified assessor content input (not estimated)"}
+    - {ref: I-10, id: FG-C1-DELIVERABLE-PACKAGE-001, kind: IMPLEMENTATION, status: PROPOSED, source_gaps: [C1-GAP-0009], priority: P1, milestone: C1-06, depends_on: [I-3, I-5, I-6], founder_decisions: [D-1], effort_days: "10-15", commercial_milestone: "Seven deliverables from one QA-approved snapshot (RX-10, RX-11; C1-08)", note: "The audit expects two PRs; split when scoped against the D-1 deliverable set"}
+    - {ref: I-11, id: FG-C1-FA-DOMAIN-ASSESSMENT-METHODS-001, kind: IMPLEMENTATION, status: PROPOSED, source_gaps: [C1-GAP-0027], priority: P1, milestone: C1-04, depends_on: [I-9], founder_decisions: [D-1, D-6], effort_days: "UNKNOWN", commercial_milestone: "Applicable domains actually assessed with evidence, not only catalogued (north star; C1-08 coverage)", note: "Added by C1-03 reconciliation R-5; sized and split by domain family after I-9"}
+    - {ref: V-1, id: FG-C1-POSITIVE-RELEASE-PATH-PROOF-001, kind: VERIFICATION, status: PROPOSED, source_gaps: [C1-GAP-0012], priority: P1, milestone: C1-08, depends_on: [I-3], founder_decisions: [], effort_days: "2-3", commercial_milestone: "Release path proven end to end without injected decisions (C1-08)"}
+    - {ref: V-2, id: FG-C1-PORTAL-ACCEPTANCE-HARNESS-001, kind: VERIFICATION, status: PROPOSED, source_gaps: [C1-GAP-0018], priority: P1, milestone: C1-05, depends_on: [I-1, I-3, I-4, I-7], founder_decisions: [D-1], effort_days: "4-6", commercial_milestone: "Named-user OIDC, mobile and WCAG 2.2 AA portal acceptance (C1-08, C1-09)", note: "The I-7 dependency is met by I-7 acceptance or by a D-1 deferral of customer self-service input (planning_reconciliation R-2)"}
+    - {ref: V-3, id: FG-C1-OPS-RUNBOOK-REFRESH-001, kind: VERIFICATION, status: PROPOSED, source_gaps: [C1-GAP-0021], priority: P1, milestone: C1-07, depends_on: [], founder_decisions: [], effort_days: "2-4", commercial_milestone: "Executed, current runbooks for credential delivery and recovery (C1-07, C1-08)"}
+  operational_items:
+    - {id: FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001, source_gaps: [C1-GAP-0013, C1-GAP-0014], founder_decisions: [D-4], milestone: C1-01, status: NOT_AUTHORIZED, note: "roadmap_authority.yaml blocked; production access, attestation and founder authorization required"}
+    - {id: FG-C1-PRODUCTION-VAULT-TRANSIT-001, source_gaps: [C1-GAP-0015], founder_decisions: [D-3], milestone: C1-01, status: NOT_AUTHORIZED, note: "roadmap_authority.yaml blocked; hosting decision, cost approval and provisioning required"}
+  authority_work:
+    - {id: FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001, source_gaps: [C1-GAP-0023], status: PR_OPEN, note: "This reconciliation; authority-only, effective on founder-approved merge"}
+  founder_only_gaps:
+    - {gap: C1-GAP-0016, founder_decisions: [D-1, D-2]}
+    - {gap: C1-GAP-0017, founder_decisions: [D-7]}
+  unscheduled_gaps:
+    - {gap: C1-GAP-0019, reason: "P2, phase C1-11 (continuous monitoring runner); after the first paid engagement"}
+    - {gap: C1-GAP-0020, reason: "P2 portal presentation polish; schedule after I-1 and I-2 land"}
+    - {gap: C1-GAP-0022, reason: "P3; eligible as a REPAIR-class fix at any time"}
+    - {gap: C1-GAP-0024, reason: "P3, phase C1-11 (evidence source attestation)"}
+  critical_path:
+    - "Founder lane: D-1, D-2 (scope and offer) in parallel with D-3, D-4 (production operations) and D-7 (commercial hand-off)"
+    - "Lane A (portal and security): I-1 -> I-3 -> I-4 -> I-7 (or D-1 deferral) -> V-2"
+    - "Lane B (report): I-2 -> I-5 and I-6 -> I-10"
+    - "Lane C (operations and coverage): I-8, V-3, I-9 -> I-11"
+    - "V-1 after I-3"
+    - "C1-08 Internal Customer Zero after lanes A-C -> C1-01 complete (D-3, D-4 executed) -> C1-09 independent acceptance -> C1-10 first paid engagement (L14)"
+    - "Lanes A and B both modify api/field_assessment.py in different regions; merges are serialized"
+  effort:
+    implementation_days: "64-104 (I-1 to I-10) plus I-11 UNKNOWN"
+    verification_days: "8-13 (V-1 to V-3)"
+    total_engineering_days: "72-117 plus I-11 UNKNOWN (confidence low-medium)"
+    reduced_path_days: "44-70, valid only under founder decision D-1"
+    excluded: "See planning_reconciliation R-6; not estimated"
+  founder_decisions:
+    - {id: D-1, decision: "First offer (A or B), first-client domain scope, deliverable set and price", status: OPEN, gaps: [C1-GAP-0016, C1-GAP-0011]}
+    - {id: D-2, decision: "Resolve FG_RESULT_TRUTH_GATE immediate_prerequisite (ACCEPT-001) against the OFFER A exemption (R-1)", status: OPEN, gaps: [C1-GAP-0016]}
+    - {id: D-3, decision: "Vault Transit hosting and cost", status: OPEN, gaps: [C1-GAP-0015]}
+    - {id: D-4, decision: "Authorize production gate attestations, containment verification, schema reconciliation and Stage C", status: OPEN, gaps: [C1-GAP-0013, C1-GAP-0014]}
+    - {id: D-5, decision: "Approve each proposed directive into next_sequence individually", status: "OPEN (I-1 proposed in this reconciliation)", gaps: []}
+    - {id: D-6, decision: "Physical security and autonomous systems domains: build or document an exclusion", status: OPEN, gaps: [C1-GAP-0011, C1-GAP-0027]}
+    - {id: D-7, decision: "Supply the commercial hand-off for A07", status: OPEN, gaps: [C1-GAP-0017]}
+    - {id: D-8, decision: "Authority hygiene for merged NEXT items", status: "PROPOSED_IN_THIS_RECONCILIATION (effective on merge)", gaps: [C1-GAP-0023]}
+    - {id: D-9, decision: "Confirm receipt of the C1-02 audit", status: "RECEIVED (effective on merge)", gaps: []}
+    - {id: D-10, decision: "Reclassify C1-GAP-0025 from P2 to P1 (R-4)", status: OPEN, gaps: [C1-GAP-0025]}

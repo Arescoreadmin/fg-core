@@ -100,7 +100,7 @@
   "gaps": [
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -163,9 +163,9 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-PORTAL-RELEASE-BOUNDARY-001",
       "assigned_pr": null,
-      "status": "TRIAGED",
+      "status": "AUTHORIZED",
       "independent_acceptance_status": "NOT_STARTED",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
@@ -226,7 +226,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -284,7 +284,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-CUSTOMER-INPUT-WORKFLOWS-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -344,7 +344,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-CUSTOMER-REMEDIATION-LOOP-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -407,7 +407,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-REPORT-FIELD-COMPLETENESS-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -463,7 +463,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-EXECUTIVE-INTELLIGENCE-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -518,7 +518,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-REPORT-FIELD-COMPLETENESS-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -568,7 +568,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-DELIVERABLE-PACKAGE-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -622,7 +622,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -672,7 +672,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-FA-DOMAIN-CONTROL-CATALOG-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -726,7 +726,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-POSITIVE-RELEASE-PATH-PROOF-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -782,7 +782,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -814,7 +814,9 @@
       "customer_impact": "CRITICAL",
       "commercial_blocker": true,
       "applicable_scope": "Production environment; any customer data access, report issuance or L14 closure",
-      "dependencies": [],
+      "dependencies": [
+        "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+      ],
       "recommended_disposition": "PRODUCTION_ACCEPTANCE_REQUIRED — operator attestation under existing FG_RESULT_TRUTH_GATE authority; no new program. Restore drill at current schema; current-SHA canonical assessment proof; operator RLS audit.",
       "estimated_effort": "UNKNOWN",
       "effort_range_days": "founder/operator time; not engineering-estimable from repository",
@@ -837,7 +839,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -864,7 +866,9 @@
       "customer_impact": "HIGH",
       "commercial_blocker": true,
       "applicable_scope": "Production environment",
-      "dependencies": [],
+      "dependencies": [
+        "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+      ],
       "recommended_disposition": "PRODUCTION_ACCEPTANCE_REQUIRED — continue existing release-authority and containment programs; founder authorization required",
       "estimated_effort": "UNKNOWN",
       "effort_range_days": "Stage C scope not estimated by this audit",
@@ -888,7 +892,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-PRODUCTION-VAULT-TRANSIT-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -918,7 +922,9 @@
       "customer_impact": "CRITICAL",
       "commercial_blocker": true,
       "applicable_scope": "Production report issuance for all offers",
-      "dependencies": [],
+      "dependencies": [
+        "FG-C1-PRODUCTION-VAULT-TRANSIT-001"
+      ],
       "recommended_disposition": "FOUNDER_DECISION_REQUIRED — choose Vault hosting (self-hosted OSS vs managed), approve cost, then operator provisioning under existing trust-binding design",
       "estimated_effort": "UNKNOWN",
       "effort_range_days": "operator provisioning; cost decision pending",
@@ -1034,7 +1040,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-PORTAL-ACCEPTANCE-HARNESS-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -1189,7 +1195,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-OPS-RUNBOOK-REFRESH-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -1282,7 +1288,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -1375,7 +1381,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-EXECUTIVE-INTELLIGENCE-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -1422,7 +1428,7 @@
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
-      "assigned_directive": null,
+      "assigned_directive": "FG-C1-OPERATOR-CONSOLE-COMPLETENESS-001",
       "assigned_pr": null,
       "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
@@ -1469,6 +1475,65 @@
       "production_acceptance_status": "NOT_APPLICABLE",
       "remaining_limitations": [
         "Static analysis; confirm with a console walkthrough before implementation"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": "FG-C1-FA-DOMAIN-ASSESSMENT-METHODS-001",
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Founder (scope) / Engineering / qualified assessor (content)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "id": "C1-GAP-0027",
+      "audit_stream": "A01",
+      "classification": "MISSING_CAPABILITY",
+      "milestone": "C1-04",
+      "title": "Applicable domains lack collection and assessment methods beyond the planned catalog",
+      "description": "Added at C1-03 reconciliation (FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001, R-5) from the C1-02 audit's own evidence; not a new finding from new inspection. C1-GAP-0011 acceptance covers a domain and control catalog (controls, questions, evidence expectations, applicability rules) but not the means to assess a domain. The audit found no collectors or assessment methods for cloud infrastructure, database security, backup and disaster recovery, physical security or autonomous system governance, and manual observation only for several other domains; its domain coverage records, of 25 domains, 5 NOT_IMPLEMENTED, 7 NOT_VERIFIED and 1 INEFFECTIVE. No proposed directive built collection, questionnaire, observation or evidence-evaluation methods for those domains, so the north star (every applicable domain supported by controls, assessment methods, evidence and report output) had no planned path.",
+      "source_evidence": [
+        "C1-GAP-0011 description (C1-02 audit)",
+        "customer_one/customer_one_gap_register.json coverage.field_assessment_domains: FA-D07, FA-D10, FA-D16, FA-D19, FA-D23 NOT_IMPLEMENTED; FA-D02, FA-D09, FA-D13, FA-D14, FA-D15, FA-D20, FA-D22 and FA-D18 (INEFFECTIVE) without an assessment path",
+        "AUDIT_EVIDENCE/matrices/field_assessment_domain_matrix.json",
+        "AUDIT_EVIDENCE/evidence/fa_playbook_inventory.json",
+        "docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001_REPORT.md section 8.2 (full north star adds I-7, I-9, I-10 only)"
+      ],
+      "capability_state": "MISSING",
+      "priority": "P1",
+      "severity": "HIGH",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "CRITICAL",
+      "commercial_blocker": true,
+      "applicable_scope": "Every domain the founder scope decision (D-1, D-6) makes applicable to the first paid offer",
+      "dependencies": [
+        "C1-GAP-0011"
+      ],
+      "recommended_disposition": "MISSING_CAPABILITY after FOUNDER_DECISION_REQUIRED (D-1, D-6): for each applicable domain, build or adopt the collection, questionnaire, observation and evidence-evaluation methods the catalog requires, feeding the mapping authority and the report. Proposed directive: FG-C1-FA-DOMAIN-ASSESSMENT-METHODS-001, split by domain family once sized.",
+      "estimated_effort": "UNKNOWN",
+      "effort_range_days": "UNKNOWN (not estimated; sized after I-9 and D-1/D-6)",
+      "effort_confidence": "NONE",
+      "expected_roi": "HIGH",
+      "acceptance_criteria": [
+        "Every applicable domain has at least one executed assessment method (collector, questionnaire, observation or document evaluation) producing evidence that the mapping authority consumes",
+        "Each applicable domain reaches a coverage outcome other than NOT_IMPLEMENTED on the C1-08 synthetic engagement, with evidence",
+        "Every non-applicable domain carries a documented applicability rule and founder decision reference"
+      ],
+      "required_tests": [
+        "Per-domain method execution tests with synthetic evidence",
+        "Coverage disposition test over the catalog (no applicable domain without a method)"
+      ],
+      "required_evidence": [
+        "Domain-by-method matrix generated from the catalog",
+        "C1-08 coverage results per domain"
+      ],
+      "production_acceptance_status": "NOT_APPLICABLE",
+      "remaining_limitations": [
+        "Scope and effort depend on founder decisions D-1 and D-6",
+        "Authorized external scanning stays limited to authorized targets"
       ]
     }
   ],
@@ -2390,11 +2455,39 @@
       "kind": "audit_evidence",
       "ref": "AUDIT_EVIDENCE/evidence/route_inventory.tsv; fa_data_model_inventory.json; fa_playbook_inventory.json",
       "note": "Route, data-model and playbook inventories (FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001, 2026-12-03)."
+    },
+    {
+      "id": "EV-C1-03-0001",
+      "kind": "reconciliation",
+      "ref": "docs/plans/FG_C1_AUDIT_ACCEPTANCE_AUTHORITY_001.md",
+      "note": "C1-03 audit acceptance and roadmap authority reconciliation (FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001, 2026-12-03)."
+    },
+    {
+      "id": "EV-C1-03-0002",
+      "kind": "repository_evidence",
+      "ref": "GitHub compare API: f0e1533f0, 408e55659, 0cf8955e8, bfbb74ad7 each behind_by=0 relative to 53f9b93b9",
+      "note": "Merge state of MSP-003 (#877, #878), MSP-007 (#892) and FG-ASSESSMENT-CONNECTOR-RLS-001 (#929) on main (2026-12-03); the local clone is shallow."
     }
   ],
   "audit_baseline": {
     "commit": "803771b3dacd7ee9066c9b2540f3ef972f4e1d04",
     "evidence_root": "~/Projects/frostgate-audits/FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001/20261203T205159Z/",
     "report": "docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001_REPORT.md"
-  }
+  },
+  "reconciliations": [
+    {
+      "directive": "FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001",
+      "date": "2026-12-03",
+      "base": "53f9b93b99e67692b06930d739ecd1bbe65642f1",
+      "effective": "On the founder-approved merge of its PR",
+      "audit_baseline_preserved": "26 gaps (C1-GAP-0001..0026): 5 P0, 15 P1, 4 P2, 2 P3; no gap removed, retired or reprioritized; findings, evidence and limitations unchanged",
+      "changes": [
+        "assigned_directive recorded for gaps mapped to proposed directives (proposal mapping; authorization only through roadmap_authority.yaml next_sequence)",
+        "C1-GAP-0002 TRIAGED -> AUTHORIZED (FG-C1-PORTAL-RELEASE-BOUNDARY-001 in next_sequence)",
+        "C1-GAP-0013 and C1-GAP-0014 depend on FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001; C1-GAP-0015 on FG-C1-PRODUCTION-VAULT-TRANSIT-001 (blocked operational authorization; still open P0)",
+        "C1-GAP-0023 -> PR_OPEN (this reconciliation)",
+        "C1-GAP-0027 added (P1, R-5)"
+      ]
+    }
+  ]
 }

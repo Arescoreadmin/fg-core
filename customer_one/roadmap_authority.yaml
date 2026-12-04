@@ -6,6 +6,11 @@ authority_file: "docs/plans/customer_one_verified_governance_roadmap_20260910.md
 # FG-CUSTOMER-ONE-ROADMAP-001 (2026-12-03): program FG-CUSTOMER-ONE-001 registered.
 # Definition, phases, contracts and rules live in the program file; gaps, capabilities
 # and evidence in the gap register. This file stays the only sequencing gate.
+# FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 (2026-12-03, effective on founder-approved merge):
+# the merged C1-02 audit (#959), MSP-003, MSP-007 and FG-ASSESSMENT-CONNECTOR-RLS-001 move
+# to completed (merge is not acceptance); FG-C1-PORTAL-RELEASE-BOUNDARY-001 (C1-GAP-0002)
+# enters next_sequence; the C1-01 production operations stay blocked pending founder
+# authorization. Proposed C1 directives live in the program file and authorize nothing.
 customer_one_program: "customer_one/customer_one_program.yaml"
 customer_one_gap_register: "customer_one/customer_one_gap_register.json"
 phase: "Identity Platform Completion → First Paying Client"
@@ -80,141 +85,76 @@ next_sequence:
       assessment proof, durable execution, and recovery/retention) are proven.
     status: NEXT
     note: "Non-engineering. Tasks: design partner scheduled, price locked ($5k), packet complete, Stripe proven, founder review; closure remains gated by FG_RESULT_TRUTH_GATE acceptance gates."
-  - id: "MSP-003"
-    title: "MSP-003 — Partner-guided customer onboarding and assessment orchestration"
-    work_class: "FOUNDER_AUTHORIZED"
-    status: NEXT
-    authorized_by: "Founder (explicit decision in the MSP-006 post-merge session, 2026-11-15)"
-    freeze_law_basis: >
-      Founder authorization only. No contracted MSP customer and no Customer-One
-      blocker was cited, so criteria (1) and (2) are NOT claimed, and this entry is
-      not evidence of a contracted customer, operational acceptance or production
-      readiness.
-    scope: >
-      Development only: canonical authority audit, MSP onboarding referrals reviewed
-      by the platform, customer-approved single-assessment grants, idempotent MSP
-      initiation through the canonical Field Assessment creation path, Console MSP
-      and customer approval views, audit and RLS. Reuses MSP-001 relationships,
-      TENANT-ADMIN-001, CLIENT-LIFECYCLE, Field Assessment and MSP-006 billing
-      attribution. Does NOT authorize production deployment, processing of real
-      customer data, spending, live charges, MSP-led tenant creation, or any change
-      to the Customer-One critical path or FG_RESULT_TRUTH_GATE acceptance gates.
-  - id: "MSP-007"
-    title: "MSP-007 — Customer evidence portal, managed reporting and verifiable partner delivery"
-    work_class: "FOUNDER_AUTHORIZED"
-    status: NEXT
-    authorized_by: "Founder (explicit MSP-007 instruction, 2026-11-16)"
-    freeze_law_basis: >
-      Founder authorization only. No contracted MSP customer and no Customer-One
-      blocker was cited, so criteria (1) and (2) are NOT claimed, and this entry is
-      not evidence of a contracted customer, operational acceptance or production
-      readiness.
-    scope: >
-      Development only: canonical authority audit; customer-approved, expiring,
-      version- and fingerprint-bound sharing of released Field Assessment reports
-      with an MSP under an active MSP-001 relationship; MSP report verification and
-      download through the canonical release, integrity and trust-gate authorities;
-      audited access history; Console /msp and /partners views; migration with
-      forced RLS. Reuses MSP-001, MSP-003, TENANT-ADMIN-001, the report release
-      decision, report verification and governed-delivery records. Does NOT
-      authorize production deployment, external customer onboarding, live evidence
-      sharing, transmission of real customer reports, live payment settlement,
-      operational acceptance, contracts or spending, or any change to the
-      Customer-One critical path or FG_RESULT_TRUTH_GATE acceptance gates.
-  - id: "FG-ASSESSMENT-CONNECTOR-RLS-001"
-    title: "FG-ASSESSMENT-CONNECTOR-RLS-001 — Connector job lifecycle and tenant-context assurance under enforced RLS"
-    work_class: "FOUNDER_AUTHORIZED"
-    status: NEXT
-    priority: "P0 (founder-proposed classification)"
-    authorized_by: >
-      Founder (explicit instruction 2026-11-26 to prepare the canonical
-      authorization for this proposed P0 workstream). Effective only on the
-      founder-approved merge of this entry; preparing it is not authorization.
-    prerequisites:
-      - "FG-NIGHTLY-REGRESSION-REPAIR-001 (PR #926) merged first: it repairs
-        run_external_ai_risk_register's job-id capture and running transition
-        and adds docs/plans/FG_ASSESSMENT_CONNECTOR_RLS_001_PROPOSAL.md"
-    freeze_law_basis: >
-      Founder authorization, plus criterion (3), asserted for founder review:
-      the work measurably reduces delivery risk, with evidence. Reproduced:
-      run_ai_data_access_mapping and run_ai_vendor_governance return 200 and
-      audit scan.completed while their durable FaScanJob stays queued with no
-      scan_result_id (found after nightly run 45890327767; repro in the
-      proposal). Code-confirmed but not reproduced at runtime: all three
-      synchronous connector routes do database work after their first commit
-      without re-binding the transaction-scoped app.tenant_id (api/db.py
-      set_tenant_context). No PostgreSQL RLS test covers these paths.
-      Criteria (1) and (2) are NOT claimed. This entry is not evidence of a
-      cross-tenant exposure (none is reproduced), of a contracted customer, or
-      of operational acceptance. It contributes evidence toward the
-      PRODUCTION_SCHEMA_AND_RLS and DURABLE_EXECUTION_AND_RECOVERY gates of
-      FG_RESULT_TRUTH_GATE but does not close, replace or independently
-      authorize them.
-    scope: >
-      Development and test only: run_external_ai_risk_register,
-      run_ai_data_access_mapping and run_ai_vendor_governance in
-      api/field_assessment.py, plus adjacent synchronous routes with the same
-      commit-then-work pattern. One canonical owner for transaction
-      boundaries and tenant context. Real PostgreSQL integration tests with
-      RLS enabled and forced, under a non-owner, non-BYPASSRLS application
-      role. Cross-tenant negative tests. Correct
-      queued/running/complete/failed/dead_letter transitions, with checked
-      compare-and-swap results. Durable result persistence. Rollback and
-      exception handling. Audit events consistent with committed state.
-      Restart and recovery behaviour (DurableJobService.recover_orphans is
-      not invoked by application code today and must be evaluated).
-      Idempotency and duplicate-execution protection. Regression guards. Any
-      migration must be additive. Does NOT authorize production database
-      role, configuration or RLS changes, deployment, processing of real
-      customer data, spending, or any change to the Customer-One critical
-      path or FG_RESULT_TRUTH_GATE acceptance gates.
-    acceptance:
-      - "Canonical transaction and tenant-context ownership is documented and applied to every affected route"
-      - "PostgreSQL tests run with RLS enabled and FORCEd on the touched tables, under a non-owner, non-BYPASSRLS role"
-      - "Cross-tenant negative tests: tenant A cannot read, create or modify tenant B's jobs, records, findings, evidence links or audit events"
-      - "Each route asserts queued -> running -> complete on success and the designed failed/dead_letter state on failure; a no-op compare-and-swap is detected, not ignored"
-      - "The job's scan_result_id equals the persisted result and the API response"
-      - "Rollback leaves no partial records, and failure handling still records the failure when the original error was database-related"
-      - "scan.completed and scan.failed are emitted only when the matching job transition commits"
-      - "Jobs interrupted mid-route are recovered or terminated deterministically and never re-run unsafely"
-      - "Repeated runs neither duplicate records nor leave orphaned jobs"
-      - "Adjacent synchronous routes are inventoried; equivalent defects are fixed or recorded"
-      - "The PostgreSQL RLS tests run in required CI, not only in nightly runs"
-      - "No existing test is weakened, and fail-closed behaviour is preserved"
-      - "A static regression guard fails CI if a synchronous connector route works after a commit without re-binding tenant context or ignores a job-transition result"
 
-  - id: "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001"
-    title: "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001 — First-client commercial acceptance audit (program FG-CUSTOMER-ONE-001, phase C1-02)"
+  - id: "FG-C1-PORTAL-RELEASE-BOUNDARY-001"
+    title: "FG-C1-PORTAL-RELEASE-BOUNDARY-001 — Canonical fail-closed, release-controlled customer read model for the portal (program FG-CUSTOMER-ONE-001, phase C1-05)"
     work_class: "FOUNDER_AUTHORIZED"
     status: NEXT
+    priority: "P0 (security blocker)"
     program: "FG-CUSTOMER-ONE-001"
-    milestone: "C1-02"
+    milestone: "C1-05"
+    proposal_ref: "I-1 (docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001_REPORT.md section 7.1)"
+    source_gaps: ["C1-GAP-0002"]
     authorized_by: >
-      Founder (FG-CUSTOMER-ONE-ROADMAP-001 directive, 2026-12-03). Effective only on
-      the founder-approved merge of this entry; preparing it is not authorization.
+      Founder (directive FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001, 2026-12-03, section 7).
+      Effective only on the founder-approved merge of this entry; preparing it is
+      not authorization.
     freeze_law_basis: >
-      Criterion (1): the audit is how Customer-One blockers are discovered with
-      evidence. It closes no blocker by itself and claims no contracted customer
-      (criterion 2 NOT claimed). It is not evidence of operational acceptance or
+      Criterion (1): closes a Customer-One blocker with evidence. C1-GAP-0002 (P0,
+      security blocker) was reproduced by the C1-02 audit's executed portal surface
+      probe, Customer Zero journey and real-portal browser run (gap register
+      EV-AUD-0001, EV-AUD-0002, EV-AUD-0003). Before any QA approval a grant-bound
+      customer portal session read 14 unreleased findings (including findings with
+      tampered evidence), audit events with actor and reason codes, scan jobs,
+      governance decisions, exceptions, risk acceptances and portal grants, and the
+      engagement record exposed assessor_id; only report content was gated by the
+      release decision. Tenant and engagement isolation held (403). Criterion (2)
+      is NOT claimed. This entry is not evidence of operational acceptance or
       production readiness.
+    architecture_declaration: >
+      This subsystem is NOT standalone. It is a tenant-scoped component of the
+      Field Assessment Engagement Substrate.
     scope: >
-      Read-only repository inspection, capability inventory, evidence-backed gap
-      discovery, realistic synthetic validation and commercial roadmap generation
-      across audit streams A01-A09, per
-      docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001.md. Populates
-      customer_one/customer_one_gap_register.json and proposes (does not authorize)
-      a bounded PR sequence. Does NOT authorize implementation, production access,
-      production database access, deployment, spending, real customer data, access
-      to the revenue repository (A07 evidence comes through the founder or the
-      Codex handoff), or any change to FG_RESULT_TRUTH_GATE gates, the release
-      authority program or any security requirement.
-    parallel_with: ["production deployment containment", "production schema reconciliation", "Stage C"]
+      Development and test only. One canonical customer read model in core for
+      Field Assessment engagement data served to portal-origin sessions: an
+      explicit allowlist of customer-visible engagement sub-resources; findings,
+      evidence, observations and scan results served only from the released
+      (FINAL, QA-approved) snapshot unless the engagement explicitly enables
+      customer draft review under the existing draft-access policy, in which case
+      the content is labelled draft; operator-internal records (audit events, scan
+      jobs, governance decisions, exceptions, risk acceptances, portal grants,
+      connector schedules and similar) denied or served only through a reviewed
+      customer projection; assessor identity, internal actor identifiers and
+      internal reason codes never returned to portal origin; the portal BFF
+      allowlist narrowed to match core; the portal UI shows only released content
+      and labels draft review. Unknown or new sub-resources fail closed. Must
+      preserve the draft review policy, tenant and engagement isolation and RLS,
+      the result truth gate and independent report QA, provenance and custody
+      verification, governed delivery (including idempotency and the existing
+      operator_direct path), customer identity and named-user session boundaries
+      (api/middleware/portal_scope.py) and the release lane's PostgreSQL proof.
+      Any migration must be additive with forced RLS. Does NOT authorize portal
+      governed delivery (C1-GAP-0003), customer remediation writes (C1-GAP-0005),
+      customer input workflows (C1-GAP-0004), any other proposed C1 directive,
+      production deployment, production database access, processing of real
+      customer data, spending, or any change to FG_RESULT_TRUTH_GATE gates, the
+      release authority program or any security requirement.
     acceptance:
-      - "Every audit stream A01-A09 produces verified findings, existing capabilities, missing capabilities, dependencies, risk classifications, acceptance criteria and recommended actions"
-      - "Every gap in the register carries source evidence and validates under tools/ci/check_customer_one_program.py"
-      - "Every applicable Field Assessment domain, required field and control, portal requirement and report deliverable has an explicit disposition"
-      - "The integrated lifecycle is traced from invitation to approved report delivery and remediation follow-up"
-      - "No readiness percentage without versioned acceptance criteria; the commercial gate stays an explicit founder decision"
+      - "Before the report is FINAL, portal-origin sessions receive 403 or an empty released view for findings, evidence, observations and scan results, unless customer draft review is explicitly enabled for the engagement; draft content is labelled draft"
+      - "Audit events, scan jobs, governance decisions, exceptions, risk acceptances, portal grants and other operator-internal records are not customer-visible, or are served only through a reviewed customer projection"
+      - "Assessor identity, internal actor identifiers and internal reason codes are never returned to portal origin"
+      - "Core holds one explicit customer-visible allowlist; a parametrized test enumerates every registered GET route under /field-assessment/engagements/{id} and fails if a route is neither allowlisted nor denied to portal origin (new routes fail closed)"
+      - "The portal BFF allowlist matches the core allowlist, and a test fails if they diverge"
+      - "Content shown to the customer after release equals the QA-approved snapshot"
+      - "Grant-bound and pnu1 named-user variants are both covered; cross-tenant and cross-engagement negative tests still return 403"
+      - "Any new table has PostgreSQL RLS tests under a non-owner, non-BYPASSRLS role, running in required CI"
+      - "A re-run of the C1-02 portal surface probe shows no unreleased or internal record readable before release, with a route-by-route customer visibility matrix generated from the app"
+      - "A real-browser run shows dashboard counts withheld before release and only released content after it"
+      - "Existing draft-access, report QA, truth gate, provenance, governed delivery and named-user session tests pass unweakened; every mutation introduced emits an audit event"
+    estimated_effort: "M, 3-5 engineer-days (audit estimate; low-medium confidence)"
+    independent_acceptance: >
+      Required after merge. Merging does not close C1-GAP-0002; it moves to
+      independent validation and needs independent acceptance evidence.
 
 blocked:
   - id: "CUSTOMER-ZERO-TRUST-001"
@@ -284,6 +224,43 @@ blocked:
       preflight is prepared for human review, but live ceremony evidence is
       outstanding and cannot be substituted. No acceptance transition until trust
       is proven live.
+  - id: "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+    title: "Customer One production acceptance operations (phase C1-01): production gate attestations, deployment containment, production schema reconciliation, release authority Stage C, runtime credential separation and current restore proof"
+    status: "NOT_AUTHORIZED"
+    program: "FG-CUSTOMER-ONE-001"
+    milestone: "C1-01"
+    source_gaps: ["C1-GAP-0013", "C1-GAP-0014"]
+    founder_decision: "D-4"
+    reason: >
+      Separately authorized operational work (directive
+      FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001, section 9). It needs production access,
+      operator attestation and founder authorization, none of which an engineering
+      directive holds. Registered so that C1-GAP-0013 and C1-GAP-0014 carry an
+      explicit, unmet authorization dependency instead of being proposed as
+      engineering-executable work. Registering it weakens, re-scopes or replaces
+      nothing: the four FG_RESULT_TRUTH_GATE production gates, deployment
+      containment, production schema reconciliation, the release authority program
+      (Stage A/B/B.1 merged; Stage C not started), runtime credential separation,
+      SECURITY DEFINER remediation, actor attribution, billing and subscription
+      RLS and a restore drill at the current schema stay mandatory. Both gaps
+      remain open P0 security blockers and keep the commercial gate NO_GO.
+  - id: "FG-C1-PRODUCTION-VAULT-TRANSIT-001"
+    title: "Customer One production Vault Transit (phase C1-01): hosting decision, cost approval and provisioning of the IDENTITY, APPROVAL and ACCEPTANCE keys"
+    status: "NOT_AUTHORIZED"
+    program: "FG-CUSTOMER-ONE-001"
+    milestone: "C1-01"
+    source_gaps: ["C1-GAP-0015"]
+    founder_decision: "D-3"
+    reason: >
+      Separately authorized operational work (directive
+      FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001, section 9) that needs a founder hosting
+      decision, cost approval and production provisioning. TRUST-BINDING-001
+      requires Vault Transit for report issuance, qualification and delivery
+      authorization under every offer (plan section 9 addendum); until it exists no
+      report can be issued in production. This is distinct from
+      CUSTOMER-ZERO-TRUST-003 (the HCP Vault Dedicated ceremony, cost
+      NOT_AUTHORIZED), which it neither replaces nor authorizes. No infrastructure,
+      spending or Vault provisioning is authorized by this entry.
 
 deferred:
   - id: "RAG-RETRY"
@@ -677,6 +654,195 @@ completed:
       has no create_usage_record), and live settlement is not authorized. Billing and
       subscription RLS debt outside usage_events remains open. Deployment and
       migration 0207 are not evidenced in production.
+  - id: "MSP-003"
+    title: "MSP-003 — Partner-guided customer onboarding and assessment orchestration"
+    work_class: "FOUNDER_AUTHORIZED"
+    prs: ["#877", "#878"]
+    merged_sha: "f0e1533f0a8dec571cef6bfd68670e4c77e0dc87"
+    independent_acceptance: "NOT_EVIDENCED"
+    production_acceptance: "NOT_EVIDENCED"
+    reconciled_by: "FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 (2026-12-03; C1-GAP-0023)"
+    note: >
+      Merged as #877 (f0e1533f0, 2026-11-16T00:44Z) with review fix #878
+      (408e55659, 2026-11-16T13:33Z); both verified as ancestors of main
+      53f9b93b9 through the GitHub compare API (the local clone is shallow).
+      Migration 0208 is on main. Moved out of next_sequence so merged work is no
+      longer listed as authorized NEXT. Merge is not acceptance: no independent
+      acceptance record exists, and deployment, designation, entitlement and
+      migration 0208 are not evidenced in production.
+    authorized_by: "Founder (explicit decision in the MSP-006 post-merge session, 2026-11-15)"
+    freeze_law_basis: >
+      Founder authorization only. No contracted MSP customer and no Customer-One
+      blocker was cited, so criteria (1) and (2) are NOT claimed, and this entry is
+      not evidence of a contracted customer, operational acceptance or production
+      readiness.
+    scope: >
+      Development only: canonical authority audit, MSP onboarding referrals reviewed
+      by the platform, customer-approved single-assessment grants, idempotent MSP
+      initiation through the canonical Field Assessment creation path, Console MSP
+      and customer approval views, audit and RLS. Reuses MSP-001 relationships,
+      TENANT-ADMIN-001, CLIENT-LIFECYCLE, Field Assessment and MSP-006 billing
+      attribution. Does NOT authorize production deployment, processing of real
+      customer data, spending, live charges, MSP-led tenant creation, or any change
+      to the Customer-One critical path or FG_RESULT_TRUTH_GATE acceptance gates.
+  - id: "MSP-007"
+    title: "MSP-007 — Customer evidence portal, managed reporting and verifiable partner delivery"
+    work_class: "FOUNDER_AUTHORIZED"
+    prs: ["#892"]
+    merged_sha: "0cf8955e8767fc6889dbb64b5f09e76dfb5bef7c"
+    independent_acceptance: "NOT_EVIDENCED"
+    production_acceptance: "NOT_EVIDENCED"
+    reconciled_by: "FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 (2026-12-03; C1-GAP-0023)"
+    note: >
+      Merged as #892 (0cf8955e8, 2026-11-16T19:16Z); verified as an ancestor of
+      main 53f9b93b9 through the GitHub compare API. Migration 0209 is on main.
+      Moved out of next_sequence so merged work is no longer listed as authorized
+      NEXT. Merge is not acceptance: no independent acceptance record exists, and
+      deployment and migration 0209 are not evidenced in production. MSP report
+      sharing depends on released reports, which C1-GAP-0002 and C1-GAP-0003
+      affect.
+    authorized_by: "Founder (explicit MSP-007 instruction, 2026-11-16)"
+    freeze_law_basis: >
+      Founder authorization only. No contracted MSP customer and no Customer-One
+      blocker was cited, so criteria (1) and (2) are NOT claimed, and this entry is
+      not evidence of a contracted customer, operational acceptance or production
+      readiness.
+    scope: >
+      Development only: canonical authority audit; customer-approved, expiring,
+      version- and fingerprint-bound sharing of released Field Assessment reports
+      with an MSP under an active MSP-001 relationship; MSP report verification and
+      download through the canonical release, integrity and trust-gate authorities;
+      audited access history; Console /msp and /partners views; migration with
+      forced RLS. Reuses MSP-001, MSP-003, TENANT-ADMIN-001, the report release
+      decision, report verification and governed-delivery records. Does NOT
+      authorize production deployment, external customer onboarding, live evidence
+      sharing, transmission of real customer reports, live payment settlement,
+      operational acceptance, contracts or spending, or any change to the
+      Customer-One critical path or FG_RESULT_TRUTH_GATE acceptance gates.
+  - id: "FG-ASSESSMENT-CONNECTOR-RLS-001"
+    title: "FG-ASSESSMENT-CONNECTOR-RLS-001 — Connector job lifecycle and tenant-context assurance under enforced RLS"
+    work_class: "FOUNDER_AUTHORIZED"
+    prs: ["#927", "#929"]
+    merged_sha: "bfbb74ad7cf58991eb40fa8106d4ade66ce7dafa"
+    independent_acceptance: "NOT_EVIDENCED"
+    production_acceptance: "NOT_EVIDENCED"
+    reconciled_by: "FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 (2026-12-03; C1-GAP-0023)"
+    note: >
+      #927 merged the authorization entry; #929 merged the implementation
+      (bfbb74ad7, 2026-11-27T15:43Z), verified as an ancestor of main 53f9b93b9
+      through the GitHub compare API. Moved out of next_sequence so merged work
+      is no longer listed as authorized NEXT. Merge is not acceptance: the
+      production database role and RLS posture are not verified, and the entry's
+      contribution to PRODUCTION_SCHEMA_AND_RLS and DURABLE_EXECUTION_AND_RECOVERY
+      remains evidence only; neither gate is closed (C1-GAP-0013).
+    priority: "P0 (founder-proposed classification)"
+    authorized_by: >
+      Founder (explicit instruction 2026-11-26 to prepare the canonical
+      authorization for this proposed P0 workstream). Effective only on the
+      founder-approved merge of this entry; preparing it is not authorization.
+    prerequisites:
+      - "FG-NIGHTLY-REGRESSION-REPAIR-001 (PR #926) merged first: it repairs
+        run_external_ai_risk_register's job-id capture and running transition
+        and adds docs/plans/FG_ASSESSMENT_CONNECTOR_RLS_001_PROPOSAL.md"
+    freeze_law_basis: >
+      Founder authorization, plus criterion (3), asserted for founder review:
+      the work measurably reduces delivery risk, with evidence. Reproduced:
+      run_ai_data_access_mapping and run_ai_vendor_governance return 200 and
+      audit scan.completed while their durable FaScanJob stays queued with no
+      scan_result_id (found after nightly run 45890327767; repro in the
+      proposal). Code-confirmed but not reproduced at runtime: all three
+      synchronous connector routes do database work after their first commit
+      without re-binding the transaction-scoped app.tenant_id (api/db.py
+      set_tenant_context). No PostgreSQL RLS test covers these paths.
+      Criteria (1) and (2) are NOT claimed. This entry is not evidence of a
+      cross-tenant exposure (none is reproduced), of a contracted customer, or
+      of operational acceptance. It contributes evidence toward the
+      PRODUCTION_SCHEMA_AND_RLS and DURABLE_EXECUTION_AND_RECOVERY gates of
+      FG_RESULT_TRUTH_GATE but does not close, replace or independently
+      authorize them.
+    scope: >
+      Development and test only: run_external_ai_risk_register,
+      run_ai_data_access_mapping and run_ai_vendor_governance in
+      api/field_assessment.py, plus adjacent synchronous routes with the same
+      commit-then-work pattern. One canonical owner for transaction
+      boundaries and tenant context. Real PostgreSQL integration tests with
+      RLS enabled and forced, under a non-owner, non-BYPASSRLS application
+      role. Cross-tenant negative tests. Correct
+      queued/running/complete/failed/dead_letter transitions, with checked
+      compare-and-swap results. Durable result persistence. Rollback and
+      exception handling. Audit events consistent with committed state.
+      Restart and recovery behaviour (DurableJobService.recover_orphans is
+      not invoked by application code today and must be evaluated).
+      Idempotency and duplicate-execution protection. Regression guards. Any
+      migration must be additive. Does NOT authorize production database
+      role, configuration or RLS changes, deployment, processing of real
+      customer data, spending, or any change to the Customer-One critical
+      path or FG_RESULT_TRUTH_GATE acceptance gates.
+    acceptance:
+      - "Canonical transaction and tenant-context ownership is documented and applied to every affected route"
+      - "PostgreSQL tests run with RLS enabled and FORCEd on the touched tables, under a non-owner, non-BYPASSRLS role"
+      - "Cross-tenant negative tests: tenant A cannot read, create or modify tenant B's jobs, records, findings, evidence links or audit events"
+      - "Each route asserts queued -> running -> complete on success and the designed failed/dead_letter state on failure; a no-op compare-and-swap is detected, not ignored"
+      - "The job's scan_result_id equals the persisted result and the API response"
+      - "Rollback leaves no partial records, and failure handling still records the failure when the original error was database-related"
+      - "scan.completed and scan.failed are emitted only when the matching job transition commits"
+      - "Jobs interrupted mid-route are recovered or terminated deterministically and never re-run unsafely"
+      - "Repeated runs neither duplicate records nor leave orphaned jobs"
+      - "Adjacent synchronous routes are inventoried; equivalent defects are fixed or recorded"
+      - "The PostgreSQL RLS tests run in required CI, not only in nightly runs"
+      - "No existing test is weakened, and fail-closed behaviour is preserved"
+      - "A static regression guard fails CI if a synchronous connector route works after a commit without re-binding tenant context or ignores a job-transition result"
+  - id: "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001"
+    title: "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001 — First-client commercial acceptance audit (program FG-CUSTOMER-ONE-001, phase C1-02)"
+    work_class: "FOUNDER_AUTHORIZED"
+    prs: ["#959"]
+    merged_sha: "53f9b93b99e67692b06930d739ecd1bbe65642f1"
+    final_pr_head: "016ce61dae7f30e9d44d43a17acd29ac78b703a5"
+    source_tree: "7913de9b255a9e0859663cd286ab073298782805"
+    founder_receipt: "RECEIVED"
+    independent_acceptance: "NOT_STARTED"
+    reconciled_by: "FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 (2026-12-03)"
+    note: >
+      Executed at 803771b3d and merged as #959 (53f9b93b9, 2026-12-03T23:47Z;
+      head 016ce61da, tree 7913de9b2). Founder receipt: the founder's directive
+      FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 reconciles the merged findings (26
+      gaps: 5 P0, 15 P1, 4 P2, 2 P3; 10 implementation and 3 verification
+      proposals), satisfying the C1-02 completion rule (audit specification
+      section 6); the acknowledgement takes effect on the founder-approved merge
+      of that directive's PR. Independent acceptance is NOT_STARTED and recorded
+      separately: no post-959 independent acceptance evidence exists (no review on
+      #959 and no POST-959 acceptance record); the author's evidence is in
+      ~/Projects/frostgate-audits/FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001/20261203T205159Z/.
+      Moved to completed so the executed audit is not selected again; its
+      findings stay open in the gap register.
+    program: "FG-CUSTOMER-ONE-001"
+    milestone: "C1-02"
+    authorized_by: >
+      Founder (FG-CUSTOMER-ONE-ROADMAP-001 directive, 2026-12-03). Effective only on
+      the founder-approved merge of this entry; preparing it is not authorization.
+    freeze_law_basis: >
+      Criterion (1): the audit is how Customer-One blockers are discovered with
+      evidence. It closes no blocker by itself and claims no contracted customer
+      (criterion 2 NOT claimed). It is not evidence of operational acceptance or
+      production readiness.
+    scope: >
+      Read-only repository inspection, capability inventory, evidence-backed gap
+      discovery, realistic synthetic validation and commercial roadmap generation
+      across audit streams A01-A09, per
+      docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001.md. Populates
+      customer_one/customer_one_gap_register.json and proposes (does not authorize)
+      a bounded PR sequence. Does NOT authorize implementation, production access,
+      production database access, deployment, spending, real customer data, access
+      to the revenue repository (A07 evidence comes through the founder or the
+      Codex handoff), or any change to FG_RESULT_TRUTH_GATE gates, the release
+      authority program or any security requirement.
+    parallel_with: ["production deployment containment", "production schema reconciliation", "Stage C"]
+    acceptance:
+      - "Every audit stream A01-A09 produces verified findings, existing capabilities, missing capabilities, dependencies, risk classifications, acceptance criteria and recommended actions"
+      - "Every gap in the register carries source evidence and validates under tools/ci/check_customer_one_program.py"
+      - "Every applicable Field Assessment domain, required field and control, portal requirement and report deliverable has an explicit disposition"
+      - "The integrated lifecycle is traced from invitation to approved report delivery and remediation follow-up"
+      - "No readiness percentage without versioned acceptance criteria; the commercial gate stays an explicit founder decision"
 
 precedence:
   - level: 1

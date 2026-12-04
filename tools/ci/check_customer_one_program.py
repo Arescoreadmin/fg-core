@@ -14,6 +14,11 @@ requirement is unresolved, no hidden scope exclusion, no security waiver
 through prioritization, no invented findings before the audit, and a single
 canonical execution state.
 
+FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 adds: a gap is AUTHORIZED only while its
+directive is in next_sequence, and the program's proposed implementation
+roadmap (planning only) agrees with the authority, has known and acyclic
+dependencies, and places every gap.
+
 --next prints the deterministically selected next directive as a PROPOSAL for
 founder approval. It never creates a branch, PR or authorization.
 
@@ -332,6 +337,13 @@ def validate(
                 f"{gid}: not-applicable disposition requires an applicability rule (applicable_scope)"
             )
 
+        if st == "AUTHORIZED" and g.get("assigned_directive") not in (
+            ids.get("next_sequence", set()) | ids.get("completed", set())
+        ):
+            e(
+                f"{gid}: AUTHORIZED but assigned_directive {g.get('assigned_directive')!r} is not in roadmap_authority.yaml next_sequence"
+            )
+
     cyc = _cycle(
         {
             g.get("id"): [d for d in g.get("dependencies", []) or [] if d in gap_ids]
@@ -340,6 +352,7 @@ def validate(
     )
     if cyc:
         e("register: gap dependency cycle " + " -> ".join(cyc))
+    _validate_roadmap(program, gaps, ids, e)
 
     for section, rows in cov.items():
         for row in rows or []:
@@ -409,6 +422,71 @@ def validate(
     ):
         e("program: readiness values reported before assessment")
     return errs
+
+
+def _validate_roadmap(
+    program: dict, gaps: list[dict], ids: dict[str, set[str]], e: Any
+) -> None:
+    """Proposed implementation roadmap: planning only, never authorization."""
+    rm = program.get("implementation_roadmap")
+    if rm is None:
+        return
+    authorized = ids.get("next_sequence", set()) | ids.get("completed", set())
+    gap_by_id: dict[str, dict] = {str(g.get("id")): g for g in gaps}
+    decisions = {d.get("id") for d in rm.get("founder_decisions", []) or []}
+    directives = rm.get("proposed_directives", []) or []
+    refs = [d.get("ref") for d in directives]
+    for dup in sorted({r for r in refs if refs.count(r) > 1}):
+        e(f"roadmap: duplicate directive ref {dup}")
+    planned: set[str] = set()
+    for d in directives:
+        ref, did = d.get("ref"), d.get("id")
+        if (d.get("status") == "AUTHORIZED") != (did in authorized):
+            e(
+                f"roadmap: {ref} {did} status {d.get('status')} disagrees with roadmap_authority.yaml (authorized only through next_sequence)"
+            )
+        for dep in d.get("depends_on", []) or []:
+            if dep not in refs:
+                e(f"roadmap: {ref} depends on unknown directive {dep}")
+        for fd in d.get("founder_decisions", []) or []:
+            if fd not in decisions:
+                e(f"roadmap: {ref} references unknown founder decision {fd}")
+        if _empty(d.get("source_gaps")):
+            e(f"roadmap: {ref} has no source gap")
+        for gid in d.get("source_gaps", []) or []:
+            if gid not in gap_by_id:
+                e(f"roadmap: {ref} references unknown gap {gid}")
+            elif _empty(gap_by_id[gid].get("acceptance_criteria")):
+                e(f"roadmap: {ref} source gap {gid} has no acceptance criteria")
+            planned.add(gid)
+    cyc = _cycle(
+        {d.get("ref"): list(d.get("depends_on", []) or []) for d in directives}
+    )
+    if cyc:
+        e("roadmap: directive dependency cycle " + " -> ".join(cyc))
+    for item in rm.get("operational_items", []) or []:
+        if item.get("id") not in _authority_sections(ids, "blocked", "next_sequence"):
+            e(
+                f"roadmap: operational item {item.get('id')} must be registered in roadmap_authority.yaml"
+            )
+        planned.update(item.get("source_gaps", []) or [])
+    for item in rm.get("authority_work", []) or []:
+        planned.update(item.get("source_gaps", []) or [])
+    for item in rm.get("founder_only_gaps", []) or []:
+        planned.add(item.get("gap"))
+    for item in rm.get("unscheduled_gaps", []) or []:
+        g = gap_by_id.get(item.get("gap"), {})
+        if g.get("priority") in {"P0", "P1"} and _empty(g.get("founder_decision_ref")):
+            e(
+                f"roadmap: mandatory gap {item.get('gap')} left unscheduled without a founder decision"
+            )
+        planned.add(item.get("gap"))
+    for gid in sorted(set(gap_by_id) - planned):
+        e(f"roadmap: gap {gid} is not placed in the implementation roadmap")
+
+
+def _authority_sections(ids: dict[str, set[str]], *sections: str) -> set[str]:
+    return set().union(*(ids.get(s, set()) for s in sections))
 
 
 _RANK = {p: i for i, p in enumerate(PRIORITIES)}

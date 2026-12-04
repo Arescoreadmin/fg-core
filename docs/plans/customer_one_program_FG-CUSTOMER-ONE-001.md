@@ -100,14 +100,23 @@ C1-03 ─▶ C1-07 Ops/recovery ─────┘                C1-01 ──�
 | 2026-12-03 | Consolidate the suggested nine artifacts into the existing Level-2 authority plus one program file, one register and two documents (no competing roadmap) | Engineering (directive §19 permits consolidation) | this PR |
 | 2026-12-03 | `EXECUTION_STATE.json` stays Level-5 historical (stale since 2026-07-15); not used as program state | Engineering (precedence model) | `roadmap_authority.yaml` precedence |
 | 2026-12-03 | Commercial gate `NO_GO` until the audit, C1-01 and C1-09 | Program rule | program file |
+| 2026-12-03 | C1-02 audit received (D-9); independent acceptance recorded separately as NOT_STARTED | Founder (directive FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001); effective on merge | `docs/plans/FG_C1_AUDIT_ACCEPTANCE_AUTHORITY_001.md` §2 |
+| 2026-12-03 | Move merged MSP-003, MSP-007, FG-ASSESSMENT-CONNECTOR-RLS-001 and the audit to `completed` without claiming acceptance (D-8) | Founder directive; effective on merge | same, §3 |
+| 2026-12-03 | Authorize FG-C1-PORTAL-RELEASE-BOUNDARY-001 (C1-GAP-0002, P0) as the first engineering directive | Founder directive §7; effective on merge | `roadmap_authority.yaml` `next_sequence` |
+| 2026-12-03 | Full north star remains the destination; reduced offering is an option only by D-1; pricing not locked; ACCEPT-001 vs OFFER A unresolved (D-2), stricter rule governs | Founder directive §3, §5 | program `commercial_scope`, `planning_reconciliation` |
+| 2026-12-03 | Register C1-GAP-0027 (domain assessment methods, P1) and proposed I-11 | Engineering (R-5, from audit evidence) | gap register |
 
 ## 6. Handoff
 
+Updated by FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 (C1-03). The C1-02 audit is complete, and its record is in `roadmap_authority.yaml` `completed`.
+
 The next session should:
 
-1. **Check authorization.** Run `python tools/ci/check_customer_one_roadmap.py --work-item FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001`. It must exit 0 on `main`.
-2. **Execute the audit** per `docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001.md`, populating the gap register.
+1. **Check authorization.** Run `python tools/ci/check_customer_one_roadmap.py --work-item FG-C1-PORTAL-RELEASE-BOUNDARY-001`. It must exit 0 on `main`, which is true only after this reconciliation is merged.
+2. **Implement within the entry's scope.** Satisfy the entry's acceptance list, the register's C1-GAP-0002 criteria and the shared contract (`implementation_roadmap.contract`). Include the not-standalone declaration.
 3. **Validate.** `python tools/ci/check_customer_one_program.py --base origin/main` must pass.
-4. **Propose next work.** Generate the proposal with `--next` and present it to the founder. Do not create implementation PRs until items are in `next_sequence`.
+4. **Propose next work.** Run `--next` and present the result to the founder. Every other proposed directive needs its own founder-approved `next_sequence` entry.
+
+Founder decisions D-1 to D-4, D-6, D-7 and D-10 remain open (see the program's `implementation_roadmap.founder_decisions`).
 
 Open security programs stay in force and are not waived by this program: release authority (Stage C), deployment containment, production schema reconciliation, billing and subscription RLS, SECURITY DEFINER remediation, actor attribution, and the FG_RESULT_TRUTH_GATE production gates.

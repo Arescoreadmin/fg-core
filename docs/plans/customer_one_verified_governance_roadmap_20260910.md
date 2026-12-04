@@ -397,3 +397,29 @@ If you believe a new capability must enter the critical path, follow this proces
 
 **Proposed next work** (`check_customer_one_program.py --next`, proposal only):
 1. FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001. (FG-RELEASE-GATE-REPAIR-001A, #957, merged as `fead993e9`; no emergency repair is in flight.)
+
+**Reconciled 2026-12-03 (HEAD 53f9b93b9 — FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001, phase C1-03).** Effective only on the founder-approved merge. Full record: `docs/plans/FG_C1_AUDIT_ACCEPTANCE_AUTHORITY_001.md`.
+
+**Queue reconciliation:**
+- The executed C1-02 audit (#959, `53f9b93b9`) moves to `completed`. Founder receipt is RECEIVED; independent acceptance is NOT_STARTED and recorded separately.
+- MSP-003 (#877, #878), MSP-007 (#892) and FG-ASSESSMENT-CONNECTOR-RLS-001 (#927, #929) move to `completed`. Their merges were verified on main; none has independent or production acceptance evidence.
+- FG-C1-PORTAL-RELEASE-BOUNDARY-001 (C1-GAP-0002, P0) enters `next_sequence`.
+- The C1-01 production operations (FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001, FG-C1-PRODUCTION-VAULT-TRANSIT-001) are registered as `blocked`, NOT_AUTHORIZED.
+
+**Planning, held in the program file only:**
+- The other proposed C1 directives (I-2…I-11, V-1…V-3), with dependencies, source gaps, effort and commercial milestones. They authorize nothing.
+- The report excellence contract (RX-01…RX-14).
+- Six planning reconciliations (R-1…R-6). The gap register gains C1-GAP-0027 (P1) from the audit's own evidence; no audit gap is removed or reprioritized.
+
+**What it does not change:**
+- `active_objective`, including its `immediate_prerequisite` CUSTOMER-ZERO-ACCEPT-001. The conflict with the OFFER A exemption in §9 above is unresolved (founder decision D-2), so the stricter rule governs.
+- The four production gates.
+- CUSTOMER-ZERO-TRUST-003 and ACCEPT-001, both blocked.
+- L14.
+- The release-authority program.
+- Any security requirement.
+
+The commercial gate stays NO_GO.
+
+**Proposed next work** (`check_customer_one_program.py --next`, proposal only):
+1. FG-C1-PORTAL-RELEASE-BOUNDARY-001. Authorized on merge; no emergency repair is in flight.

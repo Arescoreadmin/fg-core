@@ -1,4 +1,7 @@
-"""FG-CUSTOMER-ONE-ROADMAP-001: program integrity validator and next-work selection."""
+"""FG-CUSTOMER-ONE-ROADMAP-001: program integrity validator and next-work selection.
+
+Extended by FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 (C1-03 reconciliation).
+"""
 
 from __future__ import annotations
 
@@ -66,6 +69,9 @@ def _audited(*gaps: dict) -> tuple[dict, dict, dict]:
     register = copy.deepcopy(register)
     register["audit_status"] = "AUDITED"
     register["gaps"] = list(gaps)
+    # The canonical roadmap places the canonical gaps; synthetic registers have none.
+    program = copy.deepcopy(program)
+    program.pop("implementation_roadmap", None)
     return program, register, authority
 
 
@@ -86,14 +92,20 @@ def test_canonical_program_register_and_authority_validate() -> None:
     assert _errs(*_load()) == []
 
 
-def test_canonical_register_is_audited_unauthorized_and_no_go() -> None:
-    """FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001 populated the register:
-    findings are triaged only (never authorized or accepted by the audit),
-    every contract item is dispositioned, and the gate stays NO_GO."""
+def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
+    """The C1-02 audit populated the register and C1-03
+    (FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001) reconciled it: only the gap whose
+    directive is in next_sequence is AUTHORIZED, nothing is accepted, every
+    contract item stays dispositioned, and the gate stays NO_GO."""
     program, register, authority = _load()
     assert register["audit_status"] == "AUDITED"
     assert register["gaps"] and register["capability_matrix"]
-    assert {g["status"] for g in register["gaps"]} <= {"DISCOVERED", "TRIAGED"}
+    by_status: dict[str, set[str]] = {}
+    for g in register["gaps"]:
+        by_status.setdefault(g["status"], set()).add(g["id"])
+    assert set(by_status) <= {"TRIAGED", "AUTHORIZED", "PR_OPEN"}
+    assert by_status["AUTHORIZED"] == {"C1-GAP-0002"}
+    assert by_status.get("PR_OPEN", set()) <= {"C1-GAP-0023"}
     assert all(
         g["independent_acceptance_status"] == "NOT_STARTED" for g in register["gaps"]
     )
@@ -103,18 +115,118 @@ def test_canonical_register_is_audited_unauthorized_and_no_go() -> None:
     assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
 
 
-def test_master_audit_is_registered_but_effective_only_on_merge() -> None:
+def test_audit_baseline_is_preserved_by_reconciliation() -> None:
+    """No audit gap disappears or is reprioritized; C1-03 only adds C1-GAP-0027."""
+    _, register, _ = _load()
+    gaps = {g["id"]: g for g in register["gaps"]}
+    assert {f"C1-GAP-{n:04d}" for n in range(1, 27)} <= set(gaps)
+    assert set(gaps) - {f"C1-GAP-{n:04d}" for n in range(1, 27)} == {"C1-GAP-0027"}
+    assert register["retired_gaps"] == []
+    audit_priorities = [gaps[f"C1-GAP-{n:04d}"]["priority"] for n in range(1, 27)]
+    assert {p: audit_priorities.count(p) for p in set(audit_priorities)} == {
+        "P0": 5,
+        "P1": 15,
+        "P2": 4,
+        "P3": 2,
+    }
+    assert gaps["C1-GAP-0027"]["priority"] == "P1"
+    assert gaps["C1-GAP-0027"]["dependencies"] == ["C1-GAP-0011"]
+    assert register["audit_baseline"]["commit"].startswith("803771b3d")
+
+
+def test_executed_audit_is_completed_with_receipt_separate_from_acceptance() -> None:
+    program, _, authority = _load()
+    audit_id = "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001"
+    assert audit_id not in {e["id"] for e in authority["next_sequence"]}
+    entry = next(e for e in authority["completed"] if e["id"] == audit_id)
+    assert entry["prs"] == ["#959"]
+    assert entry["merged_sha"] == "53f9b93b99e67692b06930d739ecd1bbe65642f1"
+    assert entry["final_pr_head"] == "016ce61dae7f30e9d44d43a17acd29ac78b703a5"
+    assert entry["source_tree"] == "7913de9b255a9e0859663cd286ab073298782805"
+    assert entry["founder_receipt"] == "RECEIVED"
+    assert entry["independent_acceptance"] == "NOT_STARTED"
+    assert "Effective only on" in entry["authorized_by"]
+    assert "Does NOT authorize implementation" in entry["scope"]
+    phases = {p["id"]: p for p in program["phases"]}
+    assert phases["C1-02"]["state"] == "COMPLETE"  # completion rule: founder receipt
+    assert phases["C1-02"]["founder_receipt"] == "RECEIVED"
+    assert phases["C1-02"]["independent_acceptance"] == "NOT_STARTED"
+    assert phases["C1-03"]["state"] == "IN_PROGRESS"
+
+
+def test_merged_next_items_are_reconciled_without_claiming_acceptance() -> None:
     _, _, authority = _load()
+    assert [e["id"] for e in authority["next_sequence"]] == [
+        "CUSTOMER-ZERO-RUN3-HUMAN-COST-REVIEW-001",
+        "L14",
+        "FG-C1-PORTAL-RELEASE-BOUNDARY-001",
+    ]
+    completed = {e["id"]: e for e in authority["completed"]}
+    for item, prs, sha in (
+        ("MSP-003", ["#877", "#878"], "f0e1533f0"),
+        ("MSP-007", ["#892"], "0cf8955e8"),
+        ("FG-ASSESSMENT-CONNECTOR-RLS-001", ["#927", "#929"], "bfbb74ad7"),
+    ):
+        entry = completed[item]
+        assert entry["prs"] == prs and entry["merged_sha"].startswith(sha)
+        assert entry["independent_acceptance"] == "NOT_EVIDENCED"
+        assert entry["production_acceptance"] == "NOT_EVIDENCED"
+        assert "authorized_by" in entry and "scope" in entry  # history kept
+
+
+def test_first_engineering_authorization_is_bounded() -> None:
+    program, _, authority = _load()
     entry = next(
         e
         for e in authority["next_sequence"]
-        if e["id"] == "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001"
+        if e["id"] == "FG-C1-PORTAL-RELEASE-BOUNDARY-001"
     )
+    assert entry["source_gaps"] == ["C1-GAP-0002"] and entry["milestone"] == "C1-05"
+    assert entry["priority"].startswith("P0")
     assert "Effective only on" in entry["authorized_by"]
-    assert (
-        "revenue repository" in entry["scope"]
-        and "Does NOT authorize implementation" in entry["scope"]
-    )
+    assert "This subsystem is NOT standalone." in entry["architecture_declaration"]
+    for kept in (
+        "draft review policy",
+        "tenant and engagement isolation",
+        "independent report QA",
+        "provenance",
+        "governed delivery",
+        "customer identity",
+    ):
+        assert kept in entry["scope"]
+    assert "Does NOT authorize portal" in entry["scope"]
+    authorized = {e["id"] for e in authority["next_sequence"]}
+    proposed = program["implementation_roadmap"]["proposed_directives"]
+    assert {d["id"] for d in proposed} & authorized == {
+        "FG-C1-PORTAL-RELEASE-BOUNDARY-001"
+    }
+
+
+def test_production_blockers_are_preserved() -> None:
+    program, register, authority = _load()
+    gaps = {g["id"]: g for g in register["gaps"]}
+    for gid, op in (
+        ("C1-GAP-0013", "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"),
+        ("C1-GAP-0014", "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"),
+        ("C1-GAP-0015", "FG-C1-PRODUCTION-VAULT-TRANSIT-001"),
+    ):
+        g = gaps[gid]
+        assert g["priority"] == "P0" and g["status"] == "TRIAGED"
+        assert g["dependencies"] == [op]
+    assert gaps["C1-GAP-0013"]["security_blocker"] is True
+    assert gaps["C1-GAP-0014"]["security_blocker"] is True
+    blocked = {e["id"] for e in authority["blocked"]}
+    assert {
+        "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
+        "FG-C1-PRODUCTION-VAULT-TRANSIT-001",
+        "CUSTOMER-ZERO-TRUST-003",
+        "CUSTOMER-ZERO-ACCEPT-001",
+    } <= blocked
+    objective = authority["active_objective"]
+    assert objective["immediate_prerequisite"] == "CUSTOMER-ZERO-ACCEPT-001"
+    assert len(objective["required_gates"]) == 4
+    phases = {p["id"]: p for p in program["phases"]}
+    assert phases["C1-01"]["state"] == "BLOCKED"
 
 
 def test_existing_authority_items_are_preserved() -> None:
@@ -202,12 +314,12 @@ def test_phase_dependency_cycle_is_refused() -> None:
 def test_phase_completion_needs_evidence_and_completed_dependencies() -> None:
     program, register, authority = _load()
     program = copy.deepcopy(program)
-    p = next(p for p in program["phases"] if p["id"] == "C1-03")
+    p = next(p for p in program["phases"] if p["id"] == "C1-04")
     p["state"] = "COMPLETE"
     p.pop("evidence", None)
     errs = _errs(program, register, authority)
-    assert _has(errs, "C1-03 is COMPLETE without evidence") and _has(
-        errs, "dependency C1-02 is not complete"
+    assert _has(errs, "C1-04 is COMPLETE without evidence") and _has(
+        errs, "dependency C1-03 is not complete"
     )
 
 
@@ -345,11 +457,10 @@ def test_no_competing_execution_state_and_authority_binding_required() -> None:
     program, register, authority = _load()
     authority = copy.deepcopy(authority)
     authority.pop("customer_one_program")
-    authority["next_sequence"] = [
-        e
-        for e in authority["next_sequence"]
-        if e["id"] != program["audit"]["directive"]
-    ]
+    for section in ("next_sequence", "completed"):
+        authority[section] = [
+            e for e in authority[section] if e["id"] != program["audit"]["directive"]
+        ]
     errs = _errs(program, register, authority)
     assert _has(errs, "must reference the program") and _has(errs, "master audit")
 
@@ -369,10 +480,56 @@ def test_vocabularies_are_fixed() -> None:
 # -------------------------------------------------------- next-work selection
 
 
-def test_selection_on_canonical_state_proposes_the_master_audit() -> None:
+def test_selection_on_canonical_state_proposes_the_portal_release_boundary() -> None:
     proposals = cp.select_next(*_load())
-    assert proposals[0]["kind"] == "AUDIT"
-    assert proposals[0]["id"] == "FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001"
+    assert all(p["kind"] != "AUDIT" for p in proposals)  # executed audit not reselected
+    assert proposals[0]["id"] == "FG-C1-PORTAL-RELEASE-BOUNDARY-001"
+    assert proposals[0]["source_gaps"] == ["C1-GAP-0002"]
+    picked = {g for p in proposals for g in p["source_gaps"]}
+    # production operations wait for founder authorization, not engineering
+    assert not picked & {"C1-GAP-0013", "C1-GAP-0014", "C1-GAP-0015"}
+    assert "C1-GAP-0023" not in picked  # reconciliation PR open
+
+
+def test_roadmap_status_must_match_the_authority() -> None:
+    program, register, authority = _load()
+    bad = copy.deepcopy(program)
+    i2 = next(
+        d
+        for d in bad["implementation_roadmap"]["proposed_directives"]
+        if d["ref"] == "I-2"
+    )
+    i2["status"] = "AUTHORIZED"
+    assert _has(_errs(bad, register, authority), "I-2")
+    bad = copy.deepcopy(program)
+    bad["implementation_roadmap"]["proposed_directives"][0]["status"] = "PROPOSED"
+    assert _has(_errs(bad, register, authority), "disagrees with roadmap_authority")
+    reg = copy.deepcopy(register)
+    next(g for g in reg["gaps"] if g["id"] == "C1-GAP-0001")["status"] = "AUTHORIZED"
+    assert _has(_errs(program, reg, authority), "C1-GAP-0001: AUTHORIZED")
+
+
+def test_roadmap_rejects_cycles_unknown_references_and_unplaced_gaps() -> None:
+    program, register, authority = _load()
+    bad = copy.deepcopy(program)
+    ds = {d["ref"]: d for d in bad["implementation_roadmap"]["proposed_directives"]}
+    ds["I-1"]["depends_on"] = ["I-3"]
+    assert _has(_errs(bad, register, authority), "directive dependency cycle")
+    bad = copy.deepcopy(program)
+    rm = bad["implementation_roadmap"]
+    rm["proposed_directives"] = [
+        d for d in rm["proposed_directives"] if d["ref"] != "I-9"
+    ]
+    errs = _errs(bad, register, authority)
+    assert _has(errs, "gap C1-GAP-0011 is not placed") and _has(
+        errs, "unknown directive I-9"
+    )
+    bad = copy.deepcopy(program)
+    bad["implementation_roadmap"]["unscheduled_gaps"].append({"gap": "C1-GAP-0004"})
+    assert _has(_errs(bad, register, authority), "left unscheduled")
+    bad = copy.deepcopy(program)
+    bad["implementation_roadmap"]["operational_items"][0]["id"] = "FG-UNREGISTERED"
+    assert _has(_errs(bad, register, authority), "must be registered")
 
 
 def test_selection_puts_in_flight_emergency_repairs_first() -> None:
@@ -383,6 +540,15 @@ def test_selection_puts_in_flight_emergency_repairs_first() -> None:
     program["selection"]["active_emergency_repairs"] = [
         {"id": "FG-TEST-REPAIR", "pr": "#1"}
     ]
+    kinds = [p["kind"] for p in cp.select_next(program, register, authority)]
+    assert kinds == ["EMERGENCY_REPAIR", "GAP"]  # canonical audit is completed
+    # Ordering while an audit is still open (pre-completion state).
+    authority = copy.deepcopy(authority)
+    audit = next(
+        e for e in authority["completed"] if e["id"] == program["audit"]["directive"]
+    )
+    authority["completed"].remove(audit)
+    authority["next_sequence"].append(audit)
     kinds = [p["kind"] for p in cp.select_next(program, register, authority)]
     assert kinds == ["EMERGENCY_REPAIR", "AUDIT", "GAP"]
     authority = copy.deepcopy(authority)
@@ -441,17 +607,17 @@ def test_selection_never_picks_blocked_or_completed_work() -> None:
 
 def test_selection_drops_the_audit_once_completed() -> None:
     program, register, authority = _load()
-    authority = copy.deepcopy(authority)
-    audit = next(
-        e
-        for e in authority["next_sequence"]
-        if e["id"] == program["audit"]["directive"]
-    )
-    authority["next_sequence"].remove(audit)
-    authority["completed"].append({"id": audit["id"], "prs": ["#0"]})
     assert all(
         p["kind"] != "AUDIT" for p in cp.select_next(program, register, authority)
     )
+    # Before completion (audit still in next_sequence) it was proposed first.
+    authority = copy.deepcopy(authority)
+    audit = next(
+        e for e in authority["completed"] if e["id"] == program["audit"]["directive"]
+    )
+    authority["completed"].remove(audit)
+    authority["next_sequence"].append(audit)
+    assert cp.select_next(program, register, authority)[0]["kind"] == "AUDIT"
 
 
 # -------------------------------------------------------------------- CLI
