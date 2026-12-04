@@ -1,3 +1,18 @@
+## chore(roadmap): FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 — reconcile the Customer One audit with the roadmap authority
+
+- **Authorization:** `check_customer_one_roadmap.py --work-item FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001` → BLOCKED (fail-closed: unlisted). Prepared under the plan's §8 authority-change process, like #958; effective only on the founder-approved merge. Authority and roadmap only: no runtime, migration or workflow change, and no production access.
+- **Authority (`customer_one/roadmap_authority.yaml`):**
+  - Moved the executed audit (#959) and the merged MSP-003, MSP-007 and FG-ASSESSMENT-CONNECTOR-RLS-001 entries from `next_sequence` to `completed`. Text is kept verbatim except `status: NEXT`.
+  - Merges were verified through the GitHub compare API because the local clone is shallow. No independent or production acceptance is claimed.
+  - Added FG-C1-PORTAL-RELEASE-BOUNDARY-001 (C1-GAP-0002, P0) to `next_sequence`.
+  - Registered the two C1-01 production operations as `blocked`.
+- **Program and register:**
+  - C1-02 COMPLETE (founder receipt), with independent acceptance NOT_STARTED; C1-03 IN_PROGRESS.
+  - Commercial scope, planning reconciliations R-1…R-6, the proposed implementation roadmap (I-1…I-11, V-1…V-3) and the report excellence contract RX-01…RX-14.
+  - Register: C1-GAP-0027 added. Directive mapping recorded. C1-GAP-0002 AUTHORIZED. C1-GAP-0013, 0014 and 0015 now depend on the blocked operations; they stay P0 and open. C1-GAP-0023 PR_OPEN.
+- **Validator:** a gap can be AUTHORIZED only while its directive is in `next_sequence`. The proposed roadmap must agree with the authority, use known and acyclic references, and place every gap. Tests in `tests/tools/test_customer_one_program.py` cover these rules and the reconciled state.
+- **Not done:** no gap implemented, no founder decision taken on the founder's behalf, no pricing, offer or ACCEPT-001 change.
+
 ## audit(customer-one): FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001 — first-client commercial acceptance audit results
 
 - **Authorization:** `check_customer_one_roadmap.py --work-item FG-FIRST-CLIENT-COMMERCIAL-ACCEPTANCE-AUDIT-001` → AUTHORIZED (in `next_sequence` since #958, `803771b3d`). Audit records only: no runtime, migration, workflow or authority change. Nothing proposed here is authorized.
