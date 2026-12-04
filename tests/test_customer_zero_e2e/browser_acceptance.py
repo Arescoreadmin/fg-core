@@ -280,9 +280,36 @@ def _seed_released_engagement(app: Any, assessor: Any) -> dict[str, Any]:
     }
 
 
-async def _cdp(ws_url: str, steps: list[dict[str, Any]], out: Path) -> dict[str, Any]:
+_SECRET_SLOT = "__FG_GRANT_SECRET_{}__"
+
+
+def _login_js(slot: str) -> str:
+    """Grant login expression with a placeholder; the secret itself is never
+    part of ``steps`` (which feed the persisted log).  ``_cdp`` substitutes it
+    only for the CDP call."""
+    return (
+        "fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},"
+        f"body:JSON.stringify({{password:{json.dumps(_SECRET_SLOT.format(slot))}}})}})"
+        ".then(r=>r.status)"
+    )
+
+
+def _fill_secrets(expr: str, grant_secrets: dict[str, str] | None) -> str:
+    for slot, value in (grant_secrets or {}).items():
+        expr = expr.replace(_SECRET_SLOT.format(slot), value)
+    return expr
+
+
+async def _cdp(
+    ws_url: str,
+    steps: list[dict[str, Any]],
+    out: Path,
+    grant_secrets: dict[str, str] | None = None,
+) -> dict[str, Any]:
     """Drive Chromium over CDP.  A reader task records console messages,
-    uncaught exceptions and every network response while steps run."""
+    uncaught exceptions and every network response while steps run.
+    ``grant_secrets`` fills login placeholders at call time and is never
+    recorded."""
     import websockets
 
     console: list[dict[str, Any]] = []
@@ -388,7 +415,7 @@ async def _cdp(ws_url: str, steps: list[dict[str, Any]], out: Path) -> dict[str,
                 r = await call(
                     "Runtime.evaluate",
                     {
-                        "expression": step["js"],
+                        "expression": _fill_secrets(step["js"], grant_secrets),
                         "awaitPromise": True,
                         "returnByValue": True,
                     },
@@ -992,11 +1019,7 @@ def main() -> int:
             ids["other_engagement_id"],
             ids["report_version"],
         )
-        login_js = (
-            "fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},"
-            f"body:JSON.stringify({{password:{json.dumps(ids['grant_secret'])}}})}})"
-            ".then(r=>r.status)"
-        )
+        login_js = _login_js("grant")
         api = f"{portal}/api/core"
 
         def fetch_js(path: str, method: str = "GET", body: str | None = None) -> str:
@@ -1081,11 +1104,7 @@ def main() -> int:
             page("login_permitted_page", "/login"),
             {
                 "name": "login_permitted_draft",
-                "js": (
-                    "fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},"
-                    f"body:JSON.stringify({{password:{json.dumps(ids['permitted_grant_secret'])}}})}})"
-                    ".then(r=>r.status)"
-                ),
+                "js": _login_js("permitted"),
             },
             {
                 "name": "api_allowed_draft_report",
@@ -1113,11 +1132,7 @@ def main() -> int:
             },
             {
                 "name": "login_released",
-                "js": (
-                    "fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},"
-                    f"body:JSON.stringify({{password:{json.dumps(ids['released_grant_secret'])}}})}})"
-                    ".then(r=>r.status)"
-                ),
+                "js": _login_js("released"),
             },
             page("released_dashboard", f"/dashboard?e={ids['released_engagement_id']}"),
             page("released_findings", f"/findings?e={ids['released_engagement_id']}"),
@@ -1134,7 +1149,18 @@ def main() -> int:
                 ),
             },
         ]
-        cdp = asyncio.run(_cdp(ws_url, steps, out))
+        cdp = asyncio.run(
+            _cdp(
+                ws_url,
+                steps,
+                out,
+                grant_secrets={
+                    "grant": ids["grant_secret"],
+                    "permitted": ids["permitted_grant_secret"],
+                    "released": ids["released_grant_secret"],
+                },
+            )
+        )
         log["steps"] = cdp["steps"]
         log["console"] = cdp["console"]
         log["network"] = cdp["network"]

@@ -26825,3 +26825,4 @@ qualification, or governed-delivery semantics changed. Focused proof is in
   - No migration and no contract or schema change.
   - CI workflow: one test module added to both PostgreSQL steps.
   - Independent acceptance PENDING. The gap is not closed.
+- **CodeQL follow-up (#961):** CodeQL flagged `py/clear-text-storage-sensitive-data` (high) because the grant secrets used in the browser harness's login JavaScript flowed into `steps` and then into the persisted `browser_acceptance.json`. Login steps now carry a placeholder (`_login_js`). `_cdp` substitutes the secret only for the CDP call (`_fill_secrets`), so it is never recorded. `test_grant_secrets_never_enter_recorded_steps` pins this. The written evidence contained no secret values before or after the fix. Real-browser run: 12/12 PASS.

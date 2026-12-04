@@ -96,3 +96,16 @@ def test_cz16b_missing_observations_are_not_tested(tmp_path: Path) -> None:
         tmp_path,
     )
     assert entry["status"] == "NOT_TESTED"
+
+
+def test_grant_secrets_never_enter_recorded_steps() -> None:
+    """FG-C1-PORTAL-RELEASE-BOUNDARY-001: login steps carry a placeholder; the
+    secret is substituted only for the CDP call, so the persisted browser log
+    (built from ``steps``) cannot contain it."""
+    secret = "fg-test-grant-secret-value"
+    expr = B._login_js("released")
+    assert secret not in expr
+    assert B._SECRET_SLOT.format("released") in expr
+    filled = B._fill_secrets(expr, {"released": secret})
+    assert secret in filled and B._SECRET_SLOT.format("released") not in filled
+    assert B._fill_secrets(expr, None) == expr
