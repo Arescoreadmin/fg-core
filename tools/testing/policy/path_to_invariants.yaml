@@ -29,3 +29,9 @@ migrations/postgres/0214_release_authority.sql:
   - "INV-RELEASE-AUTHORITY-001"
 tools/ci/check_pg_proof_junit.py:
   - "INV-RELEASE-TRUST-CONTINUITY-001"
+services/field_assessment/customer_disclosure.py:
+  - "INV-DISCLOSURE-001"
+api/middleware/portal_scope.py:
+  - "INV-DISCLOSURE-001"
+apps/portal/lib/coreDisclosureAllowlist.ts:
+  - "INV-DISCLOSURE-001"

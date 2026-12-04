@@ -26793,3 +26793,35 @@ qualification, or governed-delivery semantics changed. Focused proof is in
 - **Held (unchanged):** `ecdsa==0` constraint block; FastAPI 0.165 and ruff 0.17 (separate upgrade work); `@vercel/blob` pinned at 2.4.0; tailwindcss 4, tailwind-merge 3 (requires Tailwind 4), eslint 10 (framework migrations); @types/node 26 (CI and runtime use Node 20).
 - **Not included (CI configuration, founder decision):** #907 hashicorp/setup-terraform v4, #909 actions/setup-node v7, #910 docker/login-action v4.
 - **Scope:** requirement pins, three frontend manifests + lockfiles, ROADMAP, this log, regenerated offline evidence. No application code, contracts, schemas, migrations or workflows changed.
+
+## feat(portal): FG-C1-PORTAL-RELEASE-BOUNDARY-001 — canonical release-controlled customer disclosure (C1-GAP-0002)
+
+- **Work item:** FG-C1-PORTAL-RELEASE-BOUNDARY-001 (I-1, C1-05, P0). Baseline `ba0ee590f`. Branch `feat/fg-c1-portal-release-boundary-001`.
+- **Reproduced (baseline):** a grant-bound portal session before any QA got 200 on 49 engagement GET routes. These included 14 unreleased findings, summary aggregates, audit events (`actor`, `reason_code`), scan jobs, governance decisions, exceptions, risk acceptances and portal grants. `assessor_id` was exposed.
+- **Root cause:**
+  - Portal scope enforcement bound tenant and engagement only, with no sub-resource authorization.
+  - The BFF prefix-forwarded every GET under `field-assessment/engagements`.
+  - Only report-content handlers applied `draft_access_decision`.
+- **Changes:**
+  - `services/field_assessment/customer_disclosure.py` adds the route registry, fail-closed classifier, snapshot chooser and allowlisted DTO projections.
+  - The middleware route gate returns 403 `PORTAL_DISCLOSURE_DENIED` before any session work and forces `no-store` on portal responses.
+  - Portal-origin branches serve engagement list/detail, summary, findings, finding detail and remediation roadmap from the chosen report snapshot. Verify now enforces draft access.
+  - The BFF forwards an exact template allowlist, with a parity test.
+  - The UI gains disclosure states.
+  - Disclosure decisions are recorded in the ledger as `portal.disclosure_decided`. Route denials are telemetry.
+  - Invariant INV-DISCLOSURE-001 is registered.
+  - A PG16/PG18 runtime test is added to the CI PostgreSQL lane (CI workflow change).
+- **Tests:**
+  - New SQLite boundary suite and parity suite.
+  - PG runtime suite on a restricted role: PG16 5/5 and PG18 5/5.
+  - Portal node tests 86/86.
+  - The mutation campaign results are in the evidence.
+- **Pre-existing findings (not fixed):**
+  - On PostgreSQL, `governance_reports.report_json` is `json` (ORM `create_all`) rather than the migration's JSONB, so the 0083 immutability trigger breaks every UPDATE of a finalized report.
+  - Engagement PATCH and version creation return 500 under forced RLS.
+  - Legacy grant sessions never validate on PostgreSQL.
+  - No canonical post-approval withdrawal exists.
+- **Scope:**
+  - No migration and no contract or schema change.
+  - CI workflow: one test module added to both PostgreSQL steps.
+  - Independent acceptance PENDING. The gap is not closed.

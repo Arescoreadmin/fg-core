@@ -1522,6 +1522,18 @@ def list_engagements_route(
             total = db.execute(count_stmt).scalar_one()
     else:
         total = db.execute(count_stmt).scalar_one()
+    if _is_portal_origin(request):
+        from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+            project_engagement,
+        )
+
+        return _customer_json(
+            {
+                "items": [project_engagement(r) for r in rows],
+                "cursor": next_cursor,
+                "total_count": total,
+            }
+        )
     return EngagementListResponse(
         items=[_engagement_to_response(r) for r in rows],
         cursor=next_cursor,
@@ -1693,6 +1705,12 @@ def get_engagement_route(
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
         )
+    if _is_portal_origin(request):
+        from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+            project_engagement,
+        )
+
+        return _customer_json(project_engagement(eng))
     return _engagement_to_response(eng)
 
 
@@ -2680,10 +2698,42 @@ def list_findings_route(
 ) -> FindingListResponse:
     tenant_id = _resolve_caller_tenant(request, actor_ctx)
     try:
-        get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
+        eng = get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
     except EngagementNotFound as exc:
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
+        )
+    if _is_portal_origin(request):
+        from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+            disclosure_block,
+            project_findings,
+        )
+
+        decision = _customer_disclosure_snapshot(
+            db, actor_ctx=actor_ctx, tenant_id=tenant_id, engagement=eng
+        )
+        items = (
+            project_findings(
+                decision.record,
+                engagement_id=engagement_id,
+                severity=severity,
+                status=finding_status,
+            )
+            if decision.disclosed
+            else []
+        )
+        return _customer_disclosure_response(
+            db,
+            request=request,
+            actor_ctx=actor_ctx,
+            engagement=eng,
+            decision=decision,
+            route="findings",
+            body={
+                "items": items[offset : offset + limit],
+                "total_count": len(items),
+                "disclosure": disclosure_block(decision),
+            },
         )
     rows = list_findings(
         db,
@@ -2723,10 +2773,61 @@ def get_finding_route(
 ) -> FindingResponse:
     tenant_id = _resolve_caller_tenant(request, actor_ctx)
     try:
-        get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
+        eng = get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
     except EngagementNotFound as exc:
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
+        )
+    if _is_portal_origin(request):
+        from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+            disclosure_block,
+            project_finding,
+            snapshot_findings,
+        )
+
+        decision = _customer_disclosure_snapshot(
+            db, actor_ctx=actor_ctx, tenant_id=tenant_id, engagement=eng
+        )
+        match = next(
+            (
+                f
+                for f in (
+                    snapshot_findings(decision.record) if decision.disclosed else []
+                )
+                if f.get("id") == finding_id
+            ),
+            None,
+        )
+        if match is None:
+            # Unreleased and nonexistent findings are indistinguishable.
+            return _customer_disclosure_response(
+                db,
+                request=request,
+                actor_ctx=actor_ctx,
+                engagement=eng,
+                decision=decision,
+                route="finding",
+                status_code=404,
+                body={
+                    "detail": {
+                        "code": "FINDING_NOT_FOUND",
+                        "message": "Finding not found.",
+                    },
+                    "code": "FINDING_NOT_FOUND",
+                },
+            )
+        body = project_finding(
+            match, engagement_id=engagement_id, record=decision.record
+        )
+        body["disclosure"] = disclosure_block(decision)
+        return _customer_disclosure_response(
+            db,
+            request=request,
+            actor_ctx=actor_ctx,
+            engagement=eng,
+            decision=decision,
+            route="finding",
+            body=body,
         )
     try:
         finding = get_finding(
@@ -3190,6 +3291,25 @@ def get_engagement_summary_route(
     except EngagementNotFound as exc:
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
+        )
+    if _is_portal_origin(request):
+        from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+            project_summary,
+        )
+
+        decision = _customer_disclosure_snapshot(
+            db, actor_ctx=actor_ctx, tenant_id=tenant_id, engagement=eng
+        )
+        body = project_summary(decision, engagement=eng)
+        body["tenant_id"] = tenant_id
+        return _customer_disclosure_response(
+            db,
+            request=request,
+            actor_ctx=actor_ctx,
+            engagement=eng,
+            decision=decision,
+            route="summary",
+            body=body,
         )
 
     total_scan_results = db.execute(
@@ -12727,6 +12847,110 @@ def _is_portal_origin(request: Request) -> bool:
     )
 
 
+_DISCLOSURE_SNAPSHOT_SCAN_LIMIT = 25
+
+
+def _customer_disclosure_snapshot(
+    db: Session,
+    *,
+    actor_ctx: ActorContext,
+    tenant_id: str,
+    engagement: Any,
+) -> Any:
+    """FG-C1-PORTAL-RELEASE-BOUNDARY-001: the one report snapshot a portal
+    customer may see, chosen from canonical report state only."""
+    from services.field_assessment.assessment_assurance import (  # noqa: PLC0415
+        draft_access_decision,
+    )
+    from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+        choose_disclosure_snapshot,
+    )
+
+    records = (
+        db.execute(
+            select(GovernanceReportRecord)
+            .where(
+                GovernanceReportRecord.tenant_id == tenant_id,
+                GovernanceReportRecord.engagement_id == engagement.id,
+            )
+            .order_by(GovernanceReportRecord.version.desc())
+            .limit(_DISCLOSURE_SNAPSHOT_SCAN_LIMIT)
+        )
+        .scalars()
+        .all()
+    )
+    return choose_disclosure_snapshot(
+        records,
+        state_of=lambda rec: _authoritative_report_state(
+            db, tenant_id=tenant_id, engagement_id=engagement.id, record=rec
+        )[0].get("state"),
+        draft_access=lambda report_state: draft_access_decision(
+            actor_permissions=actor_ctx.permissions,
+            portal_origin=True,
+            engagement_metadata=getattr(engagement, "engagement_metadata", None),
+            report_state=report_state,
+        ),
+    )
+
+
+def _customer_disclosure_response(
+    db: Session,
+    *,
+    request: Request,
+    actor_ctx: ActorContext,
+    engagement: Any,
+    decision: Any,
+    route: str,
+    body: Any,
+    status_code: int = 200,
+) -> Any:
+    """Record the disclosure decision in the engagement ledger, then return
+    the already-projected customer body (no-store)."""
+    from fastapi.responses import JSONResponse  # noqa: PLC0415
+
+    from api.db import set_tenant_context  # noqa: PLC0415
+
+    rec = decision.record
+    emit_engagement_audit_event(
+        db,
+        tenant_id=str(engagement.tenant_id),
+        engagement_id=engagement.id,
+        event_type="portal.disclosure_decided",
+        actor=(actor_ctx.subject or "anonymous")[:128],
+        reason_code=decision.reason_code,
+        payload={
+            "route": route,
+            "disclosure_state": decision.state,
+            "report_id": getattr(rec, "id", None),
+            "report_version": getattr(rec, "version", None),
+            "report_state": decision.report_state,
+            "evaluated_versions": list(decision.evaluated_versions),
+            "portal_origin": True,
+            "correlation_id": _request_correlation_id(request),
+        },
+        entity_type="engagement",
+        entity_id=engagement.id,
+        actor_type=_actor_type_from_context(actor_ctx),
+    )
+    _bound_tenant = str(engagement.tenant_id)
+    db.commit()
+    set_tenant_context(db, _bound_tenant)
+    return JSONResponse(
+        body,
+        status_code=status_code,
+        headers={
+            "Cache-Control": "no-store",
+            "X-FG-Disclosure-State": decision.state,
+        },
+    )
+
+
+def _customer_json(body: Any) -> Any:
+    from fastapi.responses import JSONResponse  # noqa: PLC0415
+
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+
 def _authoritative_report_state(
     db: Session, *, tenant_id: str, engagement_id: str, record: Any
 ) -> tuple[dict[str, Any], Any]:
@@ -13141,7 +13365,7 @@ def verify_engagement_report_route(
     tenant_id = _resolve_caller_tenant(request, actor_ctx)
 
     try:
-        get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
+        eng = get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
     except EngagementNotFound as exc:
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
@@ -13154,6 +13378,21 @@ def verify_engagement_report_route(
         raise HTTPException(
             status_code=404,
             detail=api_error("REPORT_VERSION_NOT_FOUND", "Report version not found."),
+        )
+    if _is_portal_origin(request):
+        # FG-C1-PORTAL-RELEASE-BOUNDARY-001: a customer may verify only a
+        # version the canonical draft-access policy lets them read.
+        _verify_state, _ = _authoritative_report_state(
+            db, tenant_id=tenant_id, engagement_id=engagement_id, record=record
+        )
+        _enforce_report_content_access(
+            db,
+            request=request,
+            actor_ctx=actor_ctx,
+            engagement=eng,
+            record=record,
+            report_state=_verify_state,
+            channel="verify",
         )
 
     now = __import__(
@@ -14159,10 +14398,27 @@ def get_remediation_roadmap(
 
     tenant_id = _resolve_caller_tenant(request, actor_ctx)
     try:
-        get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
+        eng = get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
     except EngagementNotFound as exc:
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
+        )
+    if _is_portal_origin(request):
+        from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+            project_remediation_roadmap,
+        )
+
+        decision = _customer_disclosure_snapshot(
+            db, actor_ctx=actor_ctx, tenant_id=tenant_id, engagement=eng
+        )
+        return _customer_disclosure_response(
+            db,
+            request=request,
+            actor_ctx=actor_ctx,
+            engagement=eng,
+            decision=decision,
+            route="remediation-roadmap",
+            body=project_remediation_roadmap(decision, engagement_id=engagement_id),
         )
 
     # All open or in-progress findings for this engagement.

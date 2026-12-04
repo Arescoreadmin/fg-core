@@ -2,7 +2,8 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { portalApi, PortalApiError, type AuditEvent } from '@/lib/portalApi';
+import { isDisclosureWithheld, portalApi, PortalApiError, type AuditEvent } from '@/lib/portalApi';
+import { WithheldNotice } from '@/components/portal/DisclosureNotice';
 import { getStoredEngagementId } from '@/lib/engagementStore';
 import CustomerTrustTimeline, { type CustomerTimelineEvent, type CustomerTimelineEventType } from '@/components/portal/CustomerTrustTimeline';
 
@@ -59,6 +60,7 @@ function TimelinePageInner() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | undefined>();
+  const [withheld, setWithheld] = useState(false);
 
   useEffect(() => {
     if (!engagementId) return;
@@ -76,6 +78,8 @@ function TimelinePageInner() {
       .catch((e) => {
         if (e instanceof PortalApiError && e.status === 404) {
           setEvents([]);
+        } else if (isDisclosureWithheld(e)) {
+          setWithheld(true);
         } else {
           setError('Failed to load timeline data.');
         }
@@ -96,7 +100,11 @@ function TimelinePageInner() {
         </div>
       )}
 
-      <CustomerTrustTimeline events={events} loading={loading} lastUpdated={lastUpdated} />
+      {withheld ? (
+        <WithheldNotice what="The internal engagement activity log" />
+      ) : (
+        <CustomerTrustTimeline events={events} loading={loading} lastUpdated={lastUpdated} />
+      )}
     </div>
   );
 }

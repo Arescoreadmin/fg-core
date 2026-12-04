@@ -9518,3 +9518,25 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - In a mutation check, all 10 deliberate breakages were detected.
 
 **No migration, no runtime change, no workflow change.** Effective only on the founder-approved merge.
+
+## 2026-12-04 - feat(portal): canonical release-controlled customer disclosure (FG-C1-PORTAL-RELEASE-BOUNDARY-001)
+
+**Scope:**
+- `api/middleware/portal_scope.py` (critical) adds a fail-closed disclosure route gate for portal-origin requests under `/field-assessment/engagements`:
+  - Unregistered or operator-only routes return 403 `PORTAL_DISCLOSURE_DENIED` before session work.
+  - `Cache-Control: no-store` is forced on every portal-origin response.
+  - Session, engagement-binding and membership logic is unchanged.
+- `services/field_assessment/customer_disclosure.py` is the new canonical customer disclosure authority.
+- `api/field_assessment.py` portal-origin branches project from one report snapshot chosen from canonical report state (`_authoritative_report_state`, `draft_access_decision`). Report verify enforces draft access.
+- The portal BFF uses an exact allowlist with a parity test.
+- `.github/workflows/ci.yml` adds `tests/test_customer_disclosure_runtime_postgres.py` to both PostgreSQL proof steps (PG16 and PG18). Invariant INV-DISCLOSURE-001 is registered.
+
+**Security effect:** narrows customer access only.
+- Operator (non-portal) behaviour is unchanged.
+- No new write path and no permission widening.
+- No migration.
+
+**Not established:**
+- Independent acceptance (PENDING).
+- Production behaviour.
+- Commercial gate remains NO_GO.

@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { portalApi, PortalApiError, type VerificationBundle } from '@/lib/portalApi';
+import { isDisclosureWithheld, portalApi, PortalApiError, type VerificationBundle } from '@/lib/portalApi';
 import { getStoredEngagementId } from '@/lib/engagementStore';
 import TrustVerificationCenter, { type TrustVerificationData } from '@/components/portal/TrustVerificationCenter';
 
@@ -44,6 +44,9 @@ function TrustPageInner() {
       .catch((e) => {
         if (e instanceof PortalApiError && e.status === 404) {
           setData(null);
+        } else if (isDisclosureWithheld(e)) {
+          setData(null);
+          setError('Operator verification bundles are not shared in the client portal. Use Reports to verify the signature of your released report.');
         } else {
           setError('Failed to load trust verification data.');
         }

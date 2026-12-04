@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { portalApi, PortalApiError } from '@/lib/portalApi';
+import { isDisclosureWithheld, portalApi, PortalApiError } from '@/lib/portalApi';
 import { getStoredEngagementId } from '@/lib/engagementStore';
 import NotificationCenter, { type PortalNotification, type NotificationType } from '@/components/portal/NotificationCenter';
 
@@ -76,7 +76,8 @@ function NotificationsPageInner() {
         setLastUpdated(new Date().toISOString());
       })
       .catch((e) => {
-        if (e instanceof PortalApiError && e.status === 404) {
+        if (e instanceof PortalApiError && e.status === 404 || isDisclosureWithheld(e)) {
+          // Internal activity events are operator-only; show no notifications.
           setNotifications([]);
         } else {
           setError('Failed to load notifications.');

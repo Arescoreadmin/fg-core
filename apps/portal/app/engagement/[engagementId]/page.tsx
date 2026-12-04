@@ -174,7 +174,7 @@ function VerificationBundleCard({ engagementId }: { engagementId: string }) {
     return (
       <div className="rounded border border-border bg-surface p-4">
         <h3 className="text-sm font-medium text-foreground mb-1">Verification Bundle</h3>
-        <p className="text-xs text-muted">No verification bundle available yet.</p>
+        <p className="text-xs text-muted">Verification bundles are prepared for the assessment team. Verify your released report from Reports.</p>
       </div>
     );
   }
@@ -260,7 +260,7 @@ function OverviewTab({
             { label: 'Domain', value: engagement.client_domain ?? '—' },
             { label: 'Type', value: engagement.assessment_type.replace(/_/g, ' ').toUpperCase() },
             { label: 'Status', value: <StatusBadge status={engagement.status} /> },
-            { label: 'Assessor', value: engagement.assessor_id },
+            { label: 'Assessor', value: engagement.assessor_id ?? 'Your assessment team' },
             { label: 'Scheduled', value: fmtDate(engagement.scheduled_date) },
             { label: 'Created', value: fmtDate(engagement.created_at) },
             { label: 'Updated', value: fmtDate(engagement.updated_at) },
@@ -936,7 +936,7 @@ function AiGovernancePortalTab({ engagementId }: { engagementId: string }) {
   useEffect(() => {
     setRecords((s) => ({ ...s, loading: true }));
     fetch(`/api/core/field-assessment/engagements/${engagementId}/ai-vendor-governance`)
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status === 403 ? 'AI governance records are not shared in the client portal.' : `HTTP ${r.status}`))))
       .then((data) => setRecords({ data, loading: false, error: null }))
       .catch((e) => setRecords({ data: null, loading: false, error: String(e) }));
   }, [engagementId]);
@@ -945,7 +945,7 @@ function AiGovernancePortalTab({ engagementId }: { engagementId: string }) {
     if (view !== 'decisions') return;
     setDecisions((s) => ({ ...s, loading: true }));
     fetch(`/api/core/field-assessment/engagements/${engagementId}/ai-vendor-governance/decisions`)
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status === 403 ? 'AI governance decisions are not shared in the client portal.' : `HTTP ${r.status}`))))
       .then((data) => setDecisions({ data, loading: false, error: null }))
       .catch((e) => setDecisions({ data: null, loading: false, error: String(e) }));
   }, [engagementId, view]);

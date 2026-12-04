@@ -8,6 +8,7 @@ import {
 } from '@/lib/session';
 import { getRedisClient } from '@/lib/redis';
 import { getPortalTenantApiKey } from '@/lib/tenant-registry';
+import { isEngagementPath, isEngagementRouteAllowed } from '@/lib/coreDisclosureAllowlist';
 
 const CORE_API_URL = (process.env.CORE_API_URL || 'http://localhost:8000').replace(/\/$/, '');
 const CORE_API_KEY = process.env.CORE_API_KEY;
@@ -101,11 +102,13 @@ const RELAYED_RESPONSE_HEADERS = [
   'x-manifest-hash',
   'x-report-id',
   'x-report-version',
+  'x-fg-disclosure-state',
 ] as const;
 
 const PROXY_RULES: Array<{ prefix: string; methods: ReadonlySet<string> }> = [
   { prefix: 'governance/assets', methods: new Set(['GET', 'HEAD']) },
-  { prefix: 'field-assessment/engagements', methods: new Set(['GET', 'HEAD']) },
+  // field-assessment/engagements is NOT prefix-forwarded: exact templates
+  // only, from lib/coreDisclosureAllowlist.ts (FG-C1-PORTAL-RELEASE-BOUNDARY-001).
   { prefix: 'ui/ai/chat', methods: new Set(['POST']) },
   { prefix: 'portal', methods: new Set(['GET', 'HEAD']) },
 ];
@@ -119,19 +122,12 @@ const PORTAL_WRITE_PATTERNS: Array<{ pattern: RegExp; methods: ReadonlySet<strin
     pattern: /^governance\/assets\/[^/]+\/attestations$/,
     methods: new Set(['GET', 'POST', 'HEAD']),
   },
-  {
-    // POST field-assessment/engagements/{id}/reports/{version}/verify
-    pattern: /^field-assessment\/engagements\/[^/]+\/reports\/\d+\/verify$/,
-    methods: new Set(['POST']),
-  },
-  {
-    // PATCH field-assessment/engagements/{id}/findings/{findingId} — close-loop status update
-    pattern: /^field-assessment\/engagements\/[^/]+\/findings\/[^/]+$/,
-    methods: new Set(['GET', 'PATCH', 'HEAD']),
-  },
 ];
 
 function isPortalPathAllowed(path: string[], method: string): boolean {
+  // Engagement routes: exact customer-disclosure allowlist (report verify is
+  // listed there; finding PATCH is not — core denies customer finding edits).
+  if (isEngagementPath(path)) return isEngagementRouteAllowed(path, method);
   const joined = path.join('/');
   for (const { pattern, methods } of PORTAL_WRITE_PATTERNS) {
     if (pattern.test(joined)) return methods.has(method);
@@ -186,6 +182,18 @@ async function proxyToCore(
   requestId: string,
 ): Promise<NextResponse> {
   if (!isPortalPathAllowed(path, request.method)) {
+    if (isEngagementPath(path)) {
+      // Same contract as core's disclosure gate so the UI can show a
+      // neutral "not shared in the client portal" state.
+      return NextResponse.json(
+        {
+          detail: 'This information is not available in the client portal.',
+          code: 'PORTAL_DISCLOSURE_DENIED',
+          request_id: requestId,
+        },
+        { status: 403, headers: { 'Cache-Control': 'no-store', 'x-request-id': requestId } },
+      );
+    }
     return jsonError('Route/method is not permitted by portal policy', 403, requestId);
   }
 

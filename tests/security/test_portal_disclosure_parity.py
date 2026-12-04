@@ -1,0 +1,85 @@
+"""FG-C1-PORTAL-RELEASE-BOUNDARY-001 — core/BFF disclosure allowlist parity.
+
+This subsystem is NOT standalone. It is a tenant-scoped component of the Field Assessment Engagement Substrate.
+
+The portal BFF's engagement allowlist (apps/portal/lib/coreDisclosureAllowlist.ts)
+must equal the core customer disclosure registry, and every registry entry
+must name a real application route.  Any drift fails the build.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from services.field_assessment import customer_disclosure as CD
+
+ROOT = Path(__file__).resolve().parents[2]
+BFF_ALLOWLIST = ROOT / "apps/portal/lib/coreDisclosureAllowlist.ts"
+BFF_PROXY = ROOT / "apps/portal/app/api/core/[...path]/route.ts"
+_ENTRY = re.compile(r"\{\s*method:\s*'([A-Z]+)',\s*template:\s*'([^']+)'\s*\}")
+
+
+def _bff_entries() -> set[tuple[str, str]]:
+    src = BFF_ALLOWLIST.read_text(encoding="utf-8")
+    out = {(m, t) for m, t in _ENTRY.findall(src)}
+    assert out, "no allowlist entries parsed"
+    return out
+
+
+def _core_entries() -> set[tuple[str, str]]:
+    prefix = CD.ENGAGEMENT_PREFIX.lstrip("/")
+    return {
+        (m, prefix + e.template)
+        for e in CD.CUSTOMER_ROUTE_REGISTRY
+        for m in e.methods
+        if m != "HEAD"
+    }
+
+
+def test_bff_allowlist_equals_core_customer_registry():
+    assert _bff_entries() == _core_entries()
+
+
+def test_bff_allowlist_contains_no_operator_or_denied_route():
+    for method, template in _bff_entries():
+        cls = CD.classify_route_template(method, "/" + template)
+        assert cls in CD.CUSTOMER_VISIBLE_CLASSES, (method, template, cls)
+
+
+def test_bff_never_prefix_forwards_engagement_routes():
+    src = BFF_PROXY.read_text(encoding="utf-8")
+    assert "prefix: 'field-assessment/engagements'" not in src
+    assert "isEngagementRouteAllowed(path, method)" in src
+
+
+def test_core_registry_templates_are_real_routes():
+    from api.main import build_app
+
+    app = build_app(auth_enabled=True)
+    real = set()
+    for r in app.routes:
+        p = getattr(r, "path", "")
+        if p.startswith(CD.ENGAGEMENT_PREFIX):
+            for m in getattr(r, "methods", None) or ():
+                real.add((m, CD._normalize_template(p[len(CD.ENGAGEMENT_PREFIX) :])))
+    for e in CD.CUSTOMER_ROUTE_REGISTRY + CD.CUSTOMER_DENIED_ACTIONS:
+        for m in e.methods - {"HEAD"}:
+            assert (m, CD._normalize_template(e.template)) in real, (m, e.template)
+
+
+def test_inventory_classifies_every_engagement_route():
+    from api.main import build_app
+
+    rows = CD.route_inventory(build_app(auth_enabled=True).routes)
+    assert len(rows) > 150
+    classes = {r["classification"] for r in rows}
+    assert classes <= {
+        CD.CUSTOMER_SAFE_PRE_RELEASE,
+        CD.RELEASED_SNAPSHOT_ONLY,
+        CD.AUTHORIZED_DRAFT_REVIEW_ONLY,
+        CD.OPERATOR_ONLY,
+        CD.DENIED,
+    }
+    visible = [r for r in rows if r["classification"] in CD.CUSTOMER_VISIBLE_CLASSES]
+    assert len(visible) == len(_core_entries())

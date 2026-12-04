@@ -165,8 +165,8 @@
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-PORTAL-RELEASE-BOUNDARY-001",
       "assigned_pr": null,
-      "status": "AUTHORIZED",
-      "independent_acceptance_status": "NOT_STARTED",
+      "status": "PR_OPEN",
+      "independent_acceptance_status": "PENDING",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
       "owner": "Engineering (founder authorizes)",
@@ -221,7 +221,20 @@
       ],
       "production_acceptance_status": "NOT_STARTED",
       "remaining_limitations": [
-        "Production BFF credential permissions are NOT_VERIFIED (see C1-GAP-0005)"
+        "Production BFF credential permissions are NOT_VERIFIED (see C1-GAP-0005)",
+        "Author validation only; independent acceptance PENDING; production acceptance not established; gap not closed",
+        "No canonical post-approval release withdrawal; a release lapses only when FINAL is lost through an evidence or provenance change",
+        "Positive FINAL paths use the test qualification helper (C1-GAP-0012); no live signed qualification in synthetic runs",
+        "Pre-existing PostgreSQL defects found, not fixed: governance_reports.report_json json/jsonb drift breaks finalized-report UPDATE; engagement PATCH and version creation 500 under forced RLS; legacy grant sessions do not validate on PostgreSQL",
+        "Observations, scan results, evidence and questionnaires are withheld from portal origin pending reviewed projections (I-7)"
+      ],
+      "implementation_evidence": [
+        "services/field_assessment/customer_disclosure.py (registry, classifier, snapshot chooser, projections)",
+        "tests/test_assessment_assurance/test_customer_disclosure_boundary.py",
+        "tests/security/test_portal_disclosure_parity.py",
+        "tests/test_customer_disclosure_runtime_postgres.py (PG16/PG18 CI lane)",
+        "docs/architecture/customer_disclosure_authority.md",
+        "~/Projects/frostgate-audits/FG-C1-PORTAL-RELEASE-BOUNDARY-001/20261204T152218Z (local evidence archive, SHA256SUMS)"
       ]
     },
     {

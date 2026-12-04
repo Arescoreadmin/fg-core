@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import DisclosureNotice from '@/components/portal/DisclosureNotice';
 import {
   portalApi,
   PortalApiError,
@@ -586,7 +587,9 @@ function RemediationPageInner() {
         </div>
       )}
 
-      {!loading && !error && roadmap && roadmap.total_open_findings === 0 && (
+      {!loading && !error && roadmap && <DisclosureNotice disclosure={roadmap.disclosure} />}
+
+      {!loading && !error && roadmap && roadmap.total_open_findings === 0 && roadmap.disclosure?.state !== 'NOT_RELEASED' && (
         <div className="rounded border border-border bg-surface-2 p-6 text-center space-y-1">
           <p className="text-sm font-semibold text-foreground">No open findings</p>
           <p className="text-xs text-muted">

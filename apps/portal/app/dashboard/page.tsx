@@ -52,7 +52,7 @@ function buildDashboardCards(counts: EngagementCounts): DashboardCard[] {
     {
       id: 'normalized-findings',
       title: 'Total Findings',
-      status: 'active',
+      status: counts.normalized_findings === null ? 'draft' : 'active',
       value: counts.normalized_findings,
       lastUpdated: null,
       confidence: null,
