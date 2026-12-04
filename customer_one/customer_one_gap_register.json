@@ -164,7 +164,7 @@
     {
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-PORTAL-RELEASE-BOUNDARY-001",
-      "assigned_pr": null,
+      "assigned_pr": "#961",
       "status": "PR_OPEN",
       "independent_acceptance_status": "PENDING",
       "independent_acceptance_evidence": [],
