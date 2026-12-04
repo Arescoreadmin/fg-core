@@ -270,7 +270,7 @@ function FindingsPageInner() {
             (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9),
         );
         setFindings(sorted);
-        setTotal(result.total_count);
+        setTotal(result.total_count ?? 0); // null = withheld; count text is hidden
         setDisclosure(result.disclosure);
       } catch (e) {
         if (e instanceof PortalApiError && e.status === 404) {

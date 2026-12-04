@@ -194,10 +194,14 @@ reason code and correlation id. They never carry content.
 ## 7. Performance
 
 The evidence `13_performance/` holds the measured costs. Snapshot selection
-evaluates at most `_DISCLOSURE_SNAPSHOT_SCAN_LIMIT` (25) versions. Only
-QA-approved versions are evaluated for FINAL, because FINAL requires QA
-approval (`evaluate_report_state`). Per-request cost is one canonical state
-evaluation per evaluated version, plus one audit write.
+is not truncated (hardening H-05). It runs two ordered id-only queries, one
+over QA-approved versions and one over all versions. Both are ordered by
+`version DESC, id DESC`; `version` is unique per tenant and engagement
+(`uq_governance_reports_tenant_engagement_version`), which also serves the
+ordering. Records are loaded lazily, and evaluation stops at the first
+decisive version. Only QA-approved versions are evaluated for FINAL, because
+FINAL requires QA approval (`evaluate_report_state`). Per-request cost is one
+canonical state evaluation per evaluated version, plus one audit write.
 
 Measured locally with SQLite through the in-process test client (514 findings in
 the released snapshot, 7 report versions, 30 samples each). These figures show
@@ -235,32 +239,39 @@ To make a new engagement sub-resource customer-visible:
 
 Skipping step 1 leaves the route denied. Skipping step 3 fails the parity test.
 
-## 9. Known limitations and pre-existing findings (not fixed here)
+## 9. Known limitations and pre-existing findings
 
-- **No canonical withdrawal.** QA rejection of an approved report returns
-  409. Disclosure of a released version stops only when the canonical state
-  stops being FINAL, for example after an evidence change.
-- **Qualification is injected in tests.** FINAL-path tests run QA
-  approval through the real independent-QA routes. The QUALIFIED decision
-  uses the existing `tests.test_governed_delivery._inject_qualification`
-  helper, because production qualification needs production gates
-  (C1-GAP-0012).
-- **PostgreSQL (pre-existing, outside this change):**
-  1. `governance_reports.report_json` is created as `json` by ORM
-     `create_all`, while migration 0055 declares `JSONB`. The 0083
-     immutability trigger then raises `operator does not exist: json = json`
-     on every UPDATE of a finalised report, so QA approval returns 500.
-     The production column type is NOT_VERIFIED.
-  2. `PATCH /field-assessment/engagements/{id}` returns 500 under forced
-     RLS (post-commit refresh).
-  3. Report version creation returns 500 on the restricted role.
-  4. Legacy grant sessions never validate on PostgreSQL: the middleware
-     reads FORCE-RLS `portal_grant_sessions` without a tenant binding.
-     Production uses pnu1 named-user sessions, which work.
-
-  The PG runtime test documents each workaround.
+- **No canonical withdrawal (C1-GAP-0031, proposed I-13).** QA rejection of
+  an approved report returns 409, and version supersession does not change
+  FINAL. Today's containment is revoking the customer's grant, named-user
+  membership or session. That stops every customer route on the next request
+  of an existing session (hardening H-03, executed). Content that was already
+  downloaded or rendered cannot be withdrawn.
+- **Qualification is injected in tests.** FINAL-path tests run QA approval
+  and version approval through the real routes. The QUALIFIED decision uses
+  the existing `tests.test_governed_delivery._inject_qualification` helper,
+  because production qualification needs production gates (C1-GAP-0012).
+- **PostgreSQL (hardening H-04).** Each item below was reproduced with the
+  canonical `construct_schema` on baseline `ba0ee590f` and on the PR head,
+  on PostgreSQL 16 and 18, on the restricted role:
+  1. `governance_reports.report_json` is `json`, because ORM `create_all`
+     runs before migration 0055 (JSONB). The 0083 trigger then raises
+     `json = json` on every UPDATE of a finalized report, so QA approval
+     returns 500. Pre-existing; proposed separately (C1-GAP-0028, I-12)
+     because it needs a governed migration. The PG runtime test aligns the
+     column. The production column type is NOT_VERIFIED.
+  2. Post-commit refresh without tenant re-binding returns 500 under forced
+     RLS. **Fixed here** for the four release-path routes: engagement PATCH,
+     version create, submit-for-review and approve. Fifteen other routes are
+     proposed separately (C1-GAP-0029).
+  3. Legacy grant sessions never validate on PostgreSQL, and core does not
+     enforce their retirement (the BFF disables grant login in production).
+     This fails closed. Proposed separately (C1-GAP-0030).
 - Observations, scan results, evidence links and documents are withheld,
   not projected (§3).
+- **Non-engagement portal surfaces** (`portal/*` and `governance/assets/*`)
+  are BFF prefix-forwarded and are outside the engagement registry. Before
+  release, the hardening probe found no finding or report data in them.
 
 ## 10. Independent validation guide
 
@@ -270,6 +281,8 @@ From a clean checkout of the PR head:
 make venv
 .venv/bin/python -m pytest -q tests/test_assessment_assurance/test_customer_disclosure_boundary.py
 .venv/bin/python -m pytest -q tests/security/test_portal_disclosure_parity.py
+.venv/bin/python -m pytest -q tests/test_assessment_assurance/test_customer_disclosure_hardening.py  # H-01..H-06
+make fg-contract   # customer schemas in contracts/core/openapi.json
 .venv/bin/python -m pytest -q tests/test_assessment_assurance tests/test_customer_zero_e2e
 (cd apps/portal && node --test tests/*.test.js)
 # PostgreSQL 16 and 18 (disposable local database, superuser DSN):
@@ -301,3 +314,109 @@ Then run it on the PR head and compare.
   chosen under D-1 needs its own registry entry, a customer-owned DTO
   (no assessor scoring or notes), and tests proving inputs never become
   customer-visible findings before release.
+
+## 12. Credential and origin model (hardening H-01)
+
+Credential classes:
+
+| Credential | What it is |
+| --- | --- |
+| Operator API keys | Tenant-bound `fgk.` credentials with governance scopes. |
+| Portal BFF credential | A tenant-bound credential held only server-side by the portal BFF (`CORE_API_KEY`, never `NEXT_PUBLIC_*`). It carries the scope **`portal:bff`**. |
+| Customer sessions | Grant sessions and pnu1 named-user sessions. Neither is a credential: each is valid only together with the BFF credential and the portal origin, and is validated server-side against grants or memberships. |
+
+Rules, enforced in `PortalClientScopeMiddleware` before any handler:
+
+1. `X-Portal-Source` must be absent or exactly one `client-portal`. Any
+   other value or duplicate is ambiguous and returns 403
+   `PORTAL_ORIGIN_INVALID`.
+2. A `portal:bff` credential without the portal origin may reach only the
+   BFF bootstrap endpoints: `POST /portal/authenticate`,
+   `POST /portal/named-users/enroll`, `POST /ingest/assessment/orgs` and
+   `POST /ingest/assessment/{id}/checkout`. Anything else returns 403
+   `PORTAL_ORIGIN_REQUIRED`. Handlers also treat a `portal:bff` credential
+   as portal origin (`_is_portal_origin`).
+3. Origin metadata only ever restricts. An operator credential with the
+   portal origin but no customer session is denied. Without the origin it
+   keeps its operator view.
+
+**Production acceptance (NOT_VERIFIED; founder-authorized operation, outside
+I-1):**
+
+1. Re-issue the portal BFF credential with exactly the scopes
+   `governance:read` and `portal:bff`. Add `governance:write` only if a
+   bootstrap endpoint needs it, verified against the four endpoints above.
+2. Rotate `CORE_API_KEY` in the portal deployment.
+3. From a staging host, run the confusion matrix
+   (`test_customer_disclosure_hardening.py` cases: origin absent,
+   ambiguous or exact, with or without a session) against the deployed core,
+   using the new credential. Record that each operator route returns 403
+   without the origin.
+4. Revoke the old BFF credential.
+
+Until then, a production BFF key without `portal:bff` keeps operator-capable
+access when the origin header is absent. Exploiting that requires the
+server-side BFF secret (C1-GAP-0005).
+
+## 13. Report listings (hardening H-02)
+
+`GET /field-assessment/engagements/{id}/reports` and the portal workspace
+`GET /portal/engagement/reports` both serve portal-origin requests through
+`_customer_report_listing`. A version is listed only if the customer may open
+it: it is FINAL, or the canonical draft-access decision permits it (customer
+draft review, not REJECTED). Pagination and `total` count visible versions
+only, so later drafts, rejections and status changes are invisible.
+
+Each item is built by `project_report_listing_item`:
+
+- `report_state` is `{state, marking}`. `release_blockers` is never
+  serialized.
+- `compiled_by` and `qa_approved_by` are null.
+- `qa_approved_at` is present only for released versions.
+- `manifest_hash` is present for every listed version. It is the
+  verification reference of a version the customer may open; the download
+  carries the same value in `X-Manifest-Hash`, which is the #816
+  draft-review contract.
+
+The operator listing is unchanged.
+
+## 14. Customer contract (hardening H-06)
+
+Portal-origin bodies of the six customer routes are validated against strict
+models before they are returned: `CustomerEngagement`,
+`CustomerEngagementList`, `CustomerFinding`, `CustomerFindingList`,
+`CustomerSummary` and `CustomerRoadmap`, in
+`services/field_assessment/customer_disclosure.py`, with
+`extra="forbid"`. An unreviewed field fails closed rather than being
+serialized.
+
+These models are published in `contracts/core/openapi.json` as the
+alternative 200 schema of each route (`anyOf` with the operator model). They
+were regenerated with `make contract-authority-refresh`, an additive change.
+Withheld aggregates are `null`, never `0`. That covers `total_count`,
+`total_open_findings` and the summary counts. The portal types and pages
+render a withheld value as "—".
+
+### 13.1 Report documents
+
+`GET .../reports/{version}` and the JSON export return the signed report body
+(`report`, `signature`, `manifest_hash`, `section_hashes`) unchanged. Its
+integrity depends on the exact bytes, so it is not redacted. For portal origin,
+the unsigned `report_state` envelope is projected by `project_report_state`:
+
+- Kept: `state`, `marking`, `is_draft`, `access_basis`,
+  `signed_manifest_hash`, `production_qualified`, `limited_coverage`,
+  `qa_approved` and `qa_approved_at`.
+- Never serialized: reviewer identity, internal release blockers, QA
+  internals and provenance fingerprints.
+
+The PDF rendered for portal origin names the reviewer as "an independent QA
+reviewer". Release blockers of a draft are rendered as "not disclosed in the
+client portal", never as "None".
+
+**Decision for independent review:** the signed body itself carries opaque
+evidence references per finding (`evidence_ref_ids`, `evidence_envelope_id`,
+`source_attribution`). They are references to the customer's own engagement
+evidence, not actor identities or reason codes. Removing them would need a
+change to the signed deliverable contract (RX/I-10), not a response
+projection.

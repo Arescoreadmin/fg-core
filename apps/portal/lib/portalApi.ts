@@ -102,7 +102,8 @@ export interface FindingSummary {
 
 export interface FindingListResponse {
   items: FindingSummary[];
-  total_count: number;
+  /** null when nothing is disclosed (withheld is not zero). */
+  total_count: number | null;
   disclosure?: DisclosureInfo;
 }
 
@@ -288,7 +289,8 @@ export interface RemediationRoadmap {
   current_coverage_pct: number | null;
   projected_coverage_pct: number | null;
   phases: RemediationPhase[];
-  total_open_findings: number;
+  /** null when nothing is disclosed (withheld is not zero). */
+  total_open_findings: number | null;
   schema_version: string;
   disclosure?: DisclosureInfo;
 }

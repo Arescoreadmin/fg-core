@@ -122,7 +122,7 @@ function OverviewBanner({ roadmap }: { roadmap: RemediationRoadmap }) {
 
       <div className="flex flex-wrap gap-4 text-xs text-muted pt-1">
         <span>
-          <span className="font-semibold text-foreground">{totalFindings}</span> open findings
+          <span className="font-semibold text-foreground">{totalFindings ?? '—'}</span> open findings
         </span>
         {immediateCount > 0 && (
           <span className="text-red-300">
@@ -598,7 +598,7 @@ function RemediationPageInner() {
         </div>
       )}
 
-      {!loading && !error && roadmap && roadmap.total_open_findings > 0 && (
+      {!loading && !error && roadmap && (roadmap.total_open_findings ?? 0) > 0 && (
         <>
           <OverviewBanner roadmap={roadmap} />
 

@@ -9540,3 +9540,31 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - Independent acceptance (PENDING).
 - Production behaviour.
 - Commercial gate remains NO_GO.
+
+## 2026-12-04 - fix(portal): pre-merge hardening of the customer disclosure boundary (FG-C1-PORTAL-RELEASE-BOUNDARY-001, PR #961)
+
+**Scope:**
+- `api/middleware/portal_scope.py` (critical) binds origin metadata to the credential:
+  - `X-Portal-Source` must be absent or exactly one `client-portal`; anything else returns 403 `PORTAL_ORIGIN_INVALID`.
+  - A credential with the portal-bound scope `portal:bff` cannot act in operator mode. Without the portal origin it reaches only four BFF bootstrap endpoints; anything else returns 403 `PORTAL_ORIGIN_REQUIRED`.
+- `api/field_assessment.py`:
+  - `_is_portal_origin` treats `portal:bff` as portal origin.
+  - Snapshot selection is no longer truncated at 25 versions.
+  - Report listings for portal origin go through an explicit projection: visible versions only, no `release_blockers`.
+  - Portal bodies are validated against strict customer models.
+  - Withheld totals are `null`.
+  - Four release-path routes re-bind the tenant after commit (500 under forced RLS before).
+- `api/engagement_portal.py`: the portal workspace report listing uses the same customer projection.
+- Contract: `contracts/core/openapi.json` publishes seven customer schemas, regenerated with `make contract-authority-refresh`. This is an additive change.
+
+**Security effect:**
+- Origin headers only restrict.
+- The BFF credential is portal-bound in core.
+- Hidden report versions, internal release blockers and reviewer identities no longer reach customer listings.
+- A release can no longer be hidden by newer drafts.
+
+**Production:** the production BFF credential must be re-issued with `portal:bff` (NOT_VERIFIED; founder-authorized operation, C1-GAP-0005).
+
+**Pre-existing defects proposed separately:** C1-GAP-0028, 0029, 0030 and 0031.
+
+**No migration, no workflow change.**

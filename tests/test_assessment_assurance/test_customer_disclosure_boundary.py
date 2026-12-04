@@ -99,7 +99,7 @@ def _release_customer(release: dict[str, Any]) -> TestClient:
     author, eid = release["author"], release["eid"]
     grant = author.post(f"{BASE}/{eid}/portal-grants", json={"ttl_days": 14})
     assert grant.status_code in (200, 201), grant.text
-    bff_key = mint_key("governance:read", tenant_id=RELEASE_TENANT)
+    bff_key = mint_key("governance:read", "portal:bff", tenant_id=RELEASE_TENANT)
     bff = TestClient(author.app, headers={"X-API-Key": bff_key})
     session = bff.post(
         "/portal/authenticate", json={"secret": grant.json()["raw_secret"]}
@@ -169,7 +169,7 @@ def test_unreleased_findings_are_not_disclosed(platform, northstar):
     r = cust.get(f"{BASE}/{eid}/findings")
     assert r.status_code == 200
     body = r.json()
-    assert body["items"] == [] and body["total_count"] == 0
+    assert body["items"] == [] and body["total_count"] is None
     assert body["disclosure"]["state"] == "NOT_RELEASED"
     assert r.headers["cache-control"] == "no-store"
     assert r.headers["x-fg-disclosure-state"] == "NOT_RELEASED"
@@ -202,7 +202,7 @@ def test_unreleased_aggregates_are_not_disclosed(platform, northstar):
         assert s[k] is None, k
     assert s["findings_by_severity"] == {}
     road = cust.get(f"{BASE}/{eid}/remediation-roadmap").json()
-    assert road["phases"] == [] and road["total_open_findings"] == 0
+    assert road["phases"] == [] and road["total_open_findings"] is None
     assert road["disclosure"]["state"] == "NOT_RELEASED"
 
 
@@ -354,7 +354,7 @@ def test_query_and_header_injection_cannot_change_disclosure(platform, northstar
                 "X-FG-Operator": "true",
             },
         )
-        assert r.status_code == 200 and r.json()["total_count"] == 0, params
+        assert r.status_code == 200 and r.json()["total_count"] is None, params
 
 
 def test_operator_key_with_portal_marker_but_no_session_is_denied(platform, northstar):

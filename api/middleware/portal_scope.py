@@ -19,6 +19,13 @@ Security invariants:
   disclosure registry (services.field_assessment.customer_disclosure) before
   any session work.  Unregistered or operator-only routes are denied
   (403 PORTAL_DISCLOSURE_DENIED) — there is no permissive default.
+- Origin metadata only ever restricts (H-01): X-Portal-Source must be absent
+  or exactly one ``client-portal`` value; anything else (other value,
+  duplicates) is ambiguous and denied (403 PORTAL_ORIGIN_INVALID).  A
+  credential carrying the portal-bound scope ``portal:bff`` (the portal BFF
+  service identity) can never act in operator mode: without the portal
+  origin it may reach only the BFF bootstrap endpoints that run before a
+  customer session exists (403 PORTAL_ORIGIN_REQUIRED otherwise).
 """
 
 from __future__ import annotations
@@ -56,6 +63,28 @@ _PORTAL_SESSION_HEADER = "x-fg-portal-session"
 _MEMBERSHIP_ID_HEADER = "x-fg-membership-id"
 _MEMBERSHIP_VERSION_HEADER = "x-fg-membership-version"
 
+# FG-C1-PORTAL-RELEASE-BOUNDARY-001 (H-01): scope that binds a credential to
+# portal (customer-bound) use.  Granted only to the portal BFF credential.
+PORTAL_BFF_SCOPE = "portal:bff"
+# Core endpoints the BFF calls before any customer session exists (login,
+# named-user enrolment, self-serve assessment purchase).  Exact method + path.
+_PORTAL_BFF_BOOTSTRAP: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("POST", re.compile(r"^/portal/authenticate$")),
+    ("POST", re.compile(r"^/portal/named-users/enroll$")),
+    ("POST", re.compile(r"^/ingest/assessment/orgs$")),
+    ("POST", re.compile(r"^/ingest/assessment/[A-Za-z0-9_-]{1,128}/checkout$")),
+)
+
+
+def _credential_scopes(request: Request) -> set[str]:
+    auth = getattr(getattr(request, "state", None), "auth", None)
+    return set(getattr(auth, "scopes", None) or ())
+
+
+def _is_bff_bootstrap(method: str, path: str) -> bool:
+    return any(m == method and rx.match(path) for m, rx in _PORTAL_BFF_BOOTSTRAP)
+
+
 _NAMED_USER_VERSION_SQL = text(
     """
     SELECT membership_version, active
@@ -84,13 +113,42 @@ class PortalClientScopeMiddleware(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        if request.headers.get(_PORTAL_SOURCE_HEADER) != _PORTAL_SOURCE_VALUE:
+        sources = request.headers.getlist(_PORTAL_SOURCE_HEADER)
+        path = request.scope.get("path", "")
+        if sources and sources != [_PORTAL_SOURCE_VALUE]:
+            return self._origin_denied(request, path, "PORTAL_ORIGIN_INVALID")
+        if not sources:
+            if PORTAL_BFF_SCOPE in _credential_scopes(
+                request
+            ) and not _is_bff_bootstrap(request.method, path):
+                return self._origin_denied(request, path, "PORTAL_ORIGIN_REQUIRED")
             return await call_next(request)
         response = await self._dispatch_portal(request, call_next)
         # FG-C1-PORTAL-RELEASE-BOUNDARY-001: customer-facing responses are
         # never cacheable by browsers or intermediaries, whatever the handler.
         response.headers["Cache-Control"] = "no-store"
         return response
+
+    @staticmethod
+    def _origin_denied(request: Request, path: str, code: str) -> Response:
+        log.warning(
+            "portal_origin_denied",
+            extra={
+                "event": "portal.origin_denied",
+                "reason_code": code,
+                "method": request.method,
+                "path_prefix": "/".join(path.split("/")[:3])[:64],
+                "request_id": request.headers.get("x-request-id", "")[:64],
+            },
+        )
+        return JSONResponse(
+            {
+                "detail": "This request is not permitted for this credential.",
+                "code": code,
+            },
+            status_code=403,
+            headers={"Cache-Control": "no-store"},
+        )
 
     async def _dispatch_portal(self, request: Request, call_next: Callable) -> Response:
 

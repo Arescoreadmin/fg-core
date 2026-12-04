@@ -354,3 +354,5 @@
       lane: "migrations-replay"
     - test_nodeid: "tests/test_customer_disclosure_runtime_postgres.py::test_cross_tenant_isolation_under_rls"
       lane: "migrations-replay"
+    - test_nodeid: "tests/test_customer_disclosure_runtime_postgres.py::test_listing_and_credential_binding_under_rls"
+      lane: "migrations-replay"

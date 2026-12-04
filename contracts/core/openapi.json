@@ -13321,6 +13321,659 @@
         "title": "CustomerAuthorizationRequestBody",
         "type": "object"
       },
+      "CustomerDisclosure": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "title": "Basis",
+            "type": "string"
+          },
+          "is_draft": {
+            "title": "Is Draft",
+            "type": "boolean"
+          },
+          "report_generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Generated At"
+          },
+          "report_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Version"
+          },
+          "state": {
+            "enum": [
+              "RELEASED",
+              "DRAFT_REVIEW",
+              "NOT_RELEASED"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "basis",
+          "report_version",
+          "report_generated_at",
+          "is_draft"
+        ],
+        "title": "CustomerDisclosure",
+        "type": "object"
+      },
+      "CustomerEngagement": {
+        "additionalProperties": false,
+        "properties": {
+          "assessment_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment Type"
+          },
+          "client_domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Domain"
+          },
+          "client_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Name"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "engagement_metadata": {
+            "additionalProperties": true,
+            "title": "Engagement Metadata",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "scheduled_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled Date"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "client_name",
+          "client_domain",
+          "assessment_type",
+          "status",
+          "scheduled_date",
+          "created_at",
+          "updated_at",
+          "engagement_metadata",
+          "schema_version"
+        ],
+        "title": "CustomerEngagement",
+        "type": "object"
+      },
+      "CustomerEngagementList": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CustomerEngagement"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total_count": {
+            "title": "Total Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "cursor",
+          "total_count"
+        ],
+        "title": "CustomerEngagementList",
+        "type": "object"
+      },
+      "CustomerFinding": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence Level"
+          },
+          "confidence_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence Score"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "disclosure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomerDisclosure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effort_level": {
+            "title": "Effort Level"
+          },
+          "engagement_id": {
+            "title": "Engagement Id",
+            "type": "string"
+          },
+          "finding_id": {
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "finding_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finding Type"
+          },
+          "framework_mappings": {
+            "title": "Framework Mappings"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "nist_ai_rmf_mappings": {
+            "title": "Nist Ai Rmf Mappings"
+          },
+          "remediation_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remediation Hint"
+          },
+          "remediation_priority": {
+            "title": "Remediation Priority"
+          },
+          "report_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Version"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "verification_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Method"
+          }
+        },
+        "required": [
+          "id",
+          "finding_id",
+          "engagement_id",
+          "finding_type",
+          "severity",
+          "status",
+          "title",
+          "description",
+          "remediation_hint",
+          "confidence_level",
+          "verification_method",
+          "confidence_score",
+          "report_version",
+          "created_at",
+          "schema_version"
+        ],
+        "title": "CustomerFinding",
+        "type": "object"
+      },
+      "CustomerFindingList": {
+        "additionalProperties": false,
+        "properties": {
+          "disclosure": {
+            "$ref": "#/components/schemas/CustomerDisclosure"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CustomerFinding"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Count"
+          }
+        },
+        "required": [
+          "items",
+          "total_count",
+          "disclosure"
+        ],
+        "title": "CustomerFindingList",
+        "type": "object"
+      },
+      "CustomerRoadmap": {
+        "additionalProperties": false,
+        "properties": {
+          "current_coverage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Coverage Pct"
+          },
+          "disclosure": {
+            "$ref": "#/components/schemas/CustomerDisclosure"
+          },
+          "engagement_id": {
+            "title": "Engagement Id",
+            "type": "string"
+          },
+          "is_truncated": {
+            "title": "Is Truncated",
+            "type": "boolean"
+          },
+          "phases": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Phases",
+            "type": "array"
+          },
+          "projected_coverage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projected Coverage Pct"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "total_open_findings": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Open Findings"
+          }
+        },
+        "required": [
+          "engagement_id",
+          "current_coverage_pct",
+          "projected_coverage_pct",
+          "phases",
+          "total_open_findings",
+          "is_truncated",
+          "schema_version",
+          "disclosure"
+        ],
+        "title": "CustomerRoadmap",
+        "type": "object"
+      },
+      "CustomerSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "client_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Name"
+          },
+          "critical_findings_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Critical Findings Count"
+          },
+          "disclosure": {
+            "$ref": "#/components/schemas/CustomerDisclosure"
+          },
+          "engagement_id": {
+            "title": "Engagement Id",
+            "type": "string"
+          },
+          "findings_by_severity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Findings By Severity",
+            "type": "object"
+          },
+          "high_findings_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High Findings Count"
+          },
+          "open_findings_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Findings Count"
+          },
+          "resolved_findings_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Findings Count"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "total_document_analyses": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Document Analyses"
+          },
+          "total_evidence_links": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Evidence Links"
+          },
+          "total_findings": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Findings"
+          },
+          "total_observations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Observations"
+          },
+          "total_scan_results": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Scan Results"
+          }
+        },
+        "required": [
+          "engagement_id",
+          "tenant_id",
+          "client_name",
+          "status",
+          "schema_version",
+          "total_scan_results",
+          "total_document_analyses",
+          "total_observations",
+          "total_evidence_links",
+          "total_findings",
+          "findings_by_severity",
+          "open_findings_count",
+          "resolved_findings_count",
+          "high_findings_count",
+          "critical_findings_count",
+          "disclosure"
+        ],
+        "title": "CustomerSummary",
+        "type": "object"
+      },
       "CycleRunRequest": {
         "additionalProperties": false,
         "properties": {
@@ -77354,7 +78007,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EngagementListResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EngagementListResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CustomerEngagementList"
+                    }
+                  ],
+                  "title": "Response List Engagements Route Field Assessment Engagements Get"
                 }
               }
             },
@@ -78625,7 +79286,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EngagementResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EngagementResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CustomerEngagement"
+                    }
+                  ],
+                  "title": "Response Get Engagement Route Field Assessment Engagements  Engagement Id  Get"
                 }
               }
             },
@@ -83520,7 +84189,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FindingListResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FindingListResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CustomerFindingList"
+                    }
+                  ],
+                  "title": "Response List Findings Route Field Assessment Engagements  Engagement Id  Findings Get"
                 }
               }
             },
@@ -83571,7 +84248,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FindingResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FindingResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CustomerFinding"
+                    }
+                  ],
+                  "title": "Response Get Finding Route Field Assessment Engagements  Engagement Id  Findings  Finding Id  Get"
                 }
               }
             },
@@ -84845,7 +85530,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RemediationRoadmapResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RemediationRoadmapResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CustomerRoadmap"
+                    }
+                  ],
+                  "title": "Response Get Remediation Roadmap Field Assessment Engagements  Engagement Id  Remediation Roadmap Get"
                 }
               }
             },
@@ -87255,7 +87948,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EngagementSummaryResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EngagementSummaryResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CustomerSummary"
+                    }
+                  ],
+                  "title": "Response Get Engagement Summary Route Field Assessment Engagements  Engagement Id  Summary Get"
                 }
               }
             },

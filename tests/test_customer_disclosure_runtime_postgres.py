@@ -21,17 +21,25 @@ Proves on a real PostgreSQL major (16 and 18 in CI):
 Skips without FG_DB_URL (PostgreSQL); fails when FG_EXPECT_PG_MAJOR is set.
 Customers use the production pnu1 named-user session (portal users,
 memberships and sessions issued through api.portal_user_authority on the
-restricted role).  Three PRE-EXISTING PostgreSQL defects outside this change
-are worked around and reported, not fixed here:
-  * PATCH /field-assessment/engagements/{id} answers 500 (post-commit
-    refresh of FaEngagement under forced RLS);
-  * POST .../reports/{id}/versions answers 500 under the restricted role;
-  * legacy grant sessions never validate (the portal scope middleware reads
-    FORCE-RLS portal_grant_sessions without a tenant binding).
-The affected OPERATOR workflow calls (engagement policy PATCH, version
-creation, QA approvals) therefore run through the same HTTP routes on the
-owner connection.  Every customer disclosure request runs on the restricted
-role.
+restricted role).  Every operator workflow step (engagement policy PATCH,
+version creation, submit-for-review, QA approval, version approval) and every
+customer request runs over HTTP on the restricted role.  The owner
+connection is used only for schema construction (api.db.init_db), synthetic
+seeding and the existing QUALIFIED-decision helper.
+
+PRE-EXISTING defects (FG-C1-PORTAL-RELEASE-BOUNDARY-001 hardening H-04,
+reproduced identically on the baseline ba0ee590f and on PostgreSQL 16 and 18
+with the canonical construct_schema path):
+  * governance_reports.report_json is ``json`` (ORM JSON before migration
+    0055's JSONB), so the 0083 immutability trigger raises ``operator does
+    not exist: json = json`` on every UPDATE of a finalized report.  The
+    harness aligns the column to the migration's JSONB; the repair needs a
+    governed migration and is proposed separately (not fixed here);
+  * legacy grant sessions never validate on PostgreSQL (the BFF disables
+    grant login in production; proposed separately).
+Fixed in this change: the post-commit refresh in engagement PATCH and in the
+report-version create / submit-for-review / approve routes now re-binds the
+tenant (previously 500 under forced RLS).
 
 All tenants, keys and rows are synthetic.
 """
@@ -151,7 +159,10 @@ def pg() -> Iterator[SimpleNamespace]:
             )
             for w, t in tenants.items()
         }
-        bff = {w: mint_key("governance:read", tenant_id=t) for w, t in tenants.items()}
+        bff = {
+            w: mint_key("governance:read", "portal:bff", tenant_id=t)
+            for w, t in tenants.items()
+        }
 
         def client(**headers: str) -> TestClient:
             return TestClient(app, headers=headers, raise_server_exceptions=False)
@@ -301,8 +312,7 @@ def test_pre_release_disclosure_and_audit_under_rls(pg: SimpleNamespace) -> None
 
 def test_draft_review_discloses_snapshot_under_rls(pg: SimpleNamespace) -> None:
     e = _engagement(pg)
-    ok = pg.as_owner(
-        e["author"].patch,
+    ok = e["author"].patch(
         f"{BASE}/{e['eid']}",
         json={
             "engagement_metadata": {
@@ -329,21 +339,19 @@ def test_final_release_is_snapshot_bound_under_rls(pg: SimpleNamespace) -> None:
     qa = pg.client(
         **{"X-API-Key": pg.author["A"], **reviewer("auth0|pg-independent-qa")}
     )
-    created = pg.as_owner(e["author"].post, f"{BASE}/{eid}/reports/{rid}/versions")
+    created = e["author"].post(f"{BASE}/{eid}/reports/{rid}/versions")
     assert created.status_code in (200, 201), created.text
     vid = created.json()["id"]
-    pg.as_owner(
-        e["author"].post,
-        f"{BASE}/{eid}/reports/{rid}/versions/{vid}/submit-for-review",
+    sub = e["author"].post(
+        f"{BASE}/{eid}/reports/{rid}/versions/{vid}/submit-for-review"
     )
-    qa_ok = pg.as_owner(
-        qa.post,
+    assert sub.status_code == 200, sub.text
+    qa_ok = qa.post(
         f"{BASE}/{eid}/reports/{rid}/qa-approve",
         json={"reviewer_name": "display only"},
     )
     assert qa_ok.status_code == 200, qa_ok.text
-    ap = pg.as_owner(
-        qa.post,
+    ap = qa.post(
         f"{BASE}/{eid}/reports/{rid}/versions/{vid}/approve",
         json={"reviewer_name": "QA", "reviewer_role": "QA Lead"},
     )
@@ -394,3 +402,21 @@ def test_cross_tenant_isolation_under_rls(pg: SimpleNamespace) -> None:
         e=a["eid"],
     )
     assert {r[0] for r in rows} <= {pg.tenants["A"]}
+
+
+def test_listing_and_credential_binding_under_rls(pg: SimpleNamespace) -> None:
+    """Hardening H-01/H-02 on PostgreSQL: the pre-release customer listing
+    discloses no version, and the portal-bound BFF credential never gets the
+    operator view without the portal origin."""
+    e = _engagement(pg)
+    cust = _customer(pg, e)
+    listing = cust.get(f"{BASE}/{e['eid']}/reports")
+    assert listing.status_code == 200, listing.text
+    assert listing.json()["items"] == [] and listing.json()["total"] == 0
+    assert "release_blockers" not in listing.text
+    operator = e["author"].get(f"{BASE}/{e['eid']}/reports")
+    assert operator.status_code == 200 and operator.json()["total"] >= 1
+    bare = pg.client(**{"X-API-Key": pg.bff[e["w"]]})
+    for suffix in ("/findings", "/reports", "/audit-events"):
+        r = bare.get(f"{BASE}/{e['eid']}{suffix}")
+        assert r.status_code == 403 and r.json()["code"] == "PORTAL_ORIGIN_REQUIRED"

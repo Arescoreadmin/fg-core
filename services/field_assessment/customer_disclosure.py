@@ -32,7 +32,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Literal, Mapping
+
+from pydantic import BaseModel, ConfigDict
 
 SCHEMA_VERSION = "1.0"
 ENGAGEMENT_PREFIX = "/field-assessment/engagements"
@@ -252,14 +254,19 @@ class SnapshotDecision:
 
 
 def choose_disclosure_snapshot(
-    records: Sequence[Any],
+    records: Iterable[Any],
     *,
     state_of: Callable[[Any], str],
     draft_access: Callable[[str], tuple[bool, str]],
+    approved_records: Iterable[Any] | None = None,
 ) -> SnapshotDecision:
     """Choose the single report version whose snapshot may be disclosed.
 
-    ``records`` must be ordered newest version first.  ``state_of`` returns the
+    ``records`` must be ordered newest version first and may be lazy; it is
+    consumed at most once.  ``approved_records`` (QA-approved versions only,
+    same order) lets the caller enumerate FINAL candidates with its own
+    query; without it they are filtered from ``records`` (which is then
+    materialised).  Neither is truncated here.  ``state_of`` returns the
     canonical report state (FINAL/DRAFT/DRAFT_SYNTHETIC/REJECTED);
     ``draft_access`` is the canonical ``draft_access_decision`` bound to the
     portal origin and engagement policy.
@@ -281,7 +288,12 @@ def choose_disclosure_snapshot(
             evaluated.append(int(getattr(rec, "version", 0) or 0))
         return states[key]
 
-    for rec in records:
+    if approved_records is None:
+        records = list(records)
+        approved_records = [
+            r for r in records if getattr(r, "qa_approved_by", None) is not None
+        ]
+    for rec in approved_records:
         if getattr(rec, "qa_approved_by", None) is None:
             continue
         if _state(rec) == "FINAL":
@@ -301,6 +313,109 @@ def choose_disclosure_snapshot(
 
 
 # ── Customer-safe DTO projections (field allowlists; no passthrough) ────────
+
+# ── Customer response contract (H-06) ───────────────────────────────────────
+# Portal-origin responses are validated against these models before they are
+# returned (extra fields forbidden: an unreviewed field fails closed instead
+# of being serialized) and are published in the core OpenAPI contract as the
+# alternative 200 schema of each customer route.  Withheld values are null,
+# never zero.
+
+
+class _CustomerModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class CustomerDisclosure(_CustomerModel):
+    state: Literal["RELEASED", "DRAFT_REVIEW", "NOT_RELEASED"]
+    basis: str
+    report_version: int | None
+    report_generated_at: str | None
+    is_draft: bool
+
+
+class CustomerEngagement(_CustomerModel):
+    id: str
+    client_name: str | None
+    client_domain: str | None
+    assessment_type: str | None
+    status: str | None
+    scheduled_date: str | None
+    created_at: str | None
+    updated_at: str | None
+    engagement_metadata: dict[str, Any]
+    schema_version: str
+
+
+class CustomerEngagementList(_CustomerModel):
+    items: list[CustomerEngagement]
+    cursor: str | None
+    total_count: int
+
+
+class CustomerFinding(_CustomerModel):
+    id: str
+    finding_id: str
+    engagement_id: str
+    finding_type: str | None
+    severity: str | None
+    status: str | None
+    title: str | None
+    description: str | None
+    framework_mappings: Any = None
+    nist_ai_rmf_mappings: Any = None
+    remediation_hint: str | None
+    confidence_level: str | None
+    verification_method: str | None
+    confidence_score: float | None
+    remediation_priority: Any = None
+    effort_level: Any = None
+    report_version: int | None
+    created_at: str | None
+    schema_version: str
+    disclosure: CustomerDisclosure | None = None
+
+
+class CustomerFindingList(_CustomerModel):
+    items: list[CustomerFinding]
+    total_count: int | None
+    disclosure: CustomerDisclosure
+
+
+class CustomerSummary(_CustomerModel):
+    engagement_id: str
+    tenant_id: str
+    client_name: str | None
+    status: str | None
+    schema_version: str
+    total_scan_results: int | None
+    total_document_analyses: int | None
+    total_observations: int | None
+    total_evidence_links: int | None
+    total_findings: int | None
+    findings_by_severity: dict[str, int]
+    open_findings_count: int | None
+    resolved_findings_count: int | None
+    high_findings_count: int | None
+    critical_findings_count: int | None
+    disclosure: CustomerDisclosure
+
+
+class CustomerRoadmap(_CustomerModel):
+    engagement_id: str
+    current_coverage_pct: float | None
+    projected_coverage_pct: float | None
+    phases: list[dict[str, Any]]
+    total_open_findings: int | None
+    is_truncated: bool
+    schema_version: str
+    disclosure: CustomerDisclosure
+
+
+def validate_customer_body(model: type[BaseModel], body: Mapping[str, Any]) -> None:
+    """Fail closed when a customer body does not match its published contract."""
+    model.model_validate(body)
+
 
 _ENGAGEMENT_FIELDS = (
     "id",
@@ -464,6 +579,80 @@ def project_summary(decision: SnapshotDecision, *, engagement: Any) -> dict[str,
     return base
 
 
+def project_report_listing_item(
+    *,
+    report_id: str,
+    version: int,
+    status: str,
+    compiled_at: str,
+    report_type: str | None,
+    state: str,
+    marking: str | None,
+    released: bool,
+    qa_approved_at: str | None,
+    manifest_hash: str | None,
+) -> dict[str, Any]:
+    """Customer report-listing entry (explicit fields only).
+
+    Only versions the customer may open are listed (released, or a draft the
+    canonical draft-access decision permits).  Keys of the operator listing
+    that carry reviewer identity stay present but null for schema
+    compatibility.  ``release_blockers`` (internal assurance reasons) is never
+    serialized.  The manifest hash is the customer's verification reference
+    for a version it may open (the download carries the same value in
+    X-Manifest-Hash — the #816 draft-review contract); the release date only
+    exists for released versions."""
+    return {
+        "report_id": report_id,
+        "version": int(version),
+        "status": status,
+        "compiled_at": compiled_at,
+        "compiled_by": None,
+        "report_type": report_type,
+        "qa_approved_by": None,
+        "qa_approved_at": qa_approved_at if released else None,
+        "report_state": {"state": state, "marking": marking},
+        "manifest_hash": manifest_hash,
+    }
+
+
+_CUSTOMER_REPORT_STATE_KEYS = (
+    "state",
+    "marking",
+    "is_draft",
+    "access_basis",
+    "signed_manifest_hash",
+    "production_qualified",
+    "limited_coverage",
+    "qa_approved",
+    "qa_approved_at",
+)
+WITHHELD_BLOCKERS = "not disclosed in the client portal"
+CUSTOMER_QA_REVIEWER = "an independent QA reviewer"
+
+
+def project_report_state(state: Mapping[str, Any]) -> dict[str, Any]:
+    """Customer view of the canonical report state envelope (hardening H-02).
+
+    The envelope is not part of the signed report; reviewer identity,
+    internal release blockers, QA internals and provenance fingerprints are
+    never serialized for portal origin."""
+    return {k: state.get(k) for k in _CUSTOMER_REPORT_STATE_KEYS if k in state}
+
+
+def customer_pdf_report_state(state: Mapping[str, Any]) -> dict[str, Any]:
+    """State handed to the PDF renderer for portal origin: the reviewer is
+    named by role, never by internal subject identifier, and internal release
+    blockers are stated as withheld (never rendered as "None")."""
+    out = dict(state)
+    if out.get("qa_approved_by"):
+        out["qa_approved_by"] = CUSTOMER_QA_REVIEWER
+    out["release_blockers"] = (
+        [WITHHELD_BLOCKERS] if state.get("release_blockers") else []
+    )
+    return out
+
+
 def project_remediation_roadmap(
     decision: SnapshotDecision, *, engagement_id: str
 ) -> dict[str, Any]:
@@ -481,7 +670,8 @@ def project_remediation_roadmap(
         "current_coverage_pct": None,
         "projected_coverage_pct": None,
         "phases": [],
-        "total_open_findings": 0,
+        # Withheld is null, never a misleading zero (H-06).
+        "total_open_findings": None,
         "is_truncated": False,
         "schema_version": SCHEMA_VERSION,
         "disclosure": disclosure_block(decision),

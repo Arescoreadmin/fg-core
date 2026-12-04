@@ -179,7 +179,7 @@ function CoveragePanel({ roadmap }: { roadmap: RemediationRoadmap }) {
 
       <div className="flex flex-wrap gap-4 text-xs text-muted">
         <span>
-          <span className="font-semibold text-foreground">{roadmap.total_open_findings}</span> open findings
+          <span className="font-semibold text-foreground">{roadmap.total_open_findings ?? '—'}</span> open findings
         </span>
         {roadmap.phases.find((p) => p.phase_id === 'immediate')?.findings.length ? (
           <span className="text-red-300">

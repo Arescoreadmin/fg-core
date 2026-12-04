@@ -221,12 +221,13 @@
       ],
       "production_acceptance_status": "NOT_STARTED",
       "remaining_limitations": [
-        "Production BFF credential permissions are NOT_VERIFIED (see C1-GAP-0005)",
+        "Production BFF credential must be re-issued with the portal-bound scope portal:bff (without it the production BFF key keeps operator-capable access when the portal origin header is absent); production BFF credential permissions are NOT_VERIFIED (see C1-GAP-0005)",
         "Author validation only; independent acceptance PENDING; production acceptance not established; gap not closed",
-        "No canonical post-approval release withdrawal; a release lapses only when FINAL is lost through an evidence or provenance change",
+        "No canonical post-approval release withdrawal; containment is grant/session revocation (C1-GAP-0031)",
         "Positive FINAL paths use the test qualification helper (C1-GAP-0012); no live signed qualification in synthetic runs",
-        "Pre-existing PostgreSQL defects found, not fixed: governance_reports.report_json json/jsonb drift breaks finalized-report UPDATE; engagement PATCH and version creation 500 under forced RLS; legacy grant sessions do not validate on PostgreSQL",
-        "Observations, scan results, evidence and questionnaires are withheld from portal origin pending reviewed projections (I-7)"
+        "Pre-existing PostgreSQL defects proposed separately: report_json json/jsonb drift breaks QA approval on construct_schema databases (C1-GAP-0028); 15 operator write routes still refresh without tenant re-binding (C1-GAP-0029); legacy grant sessions do not validate on PostgreSQL (C1-GAP-0030)",
+        "Observations, scan results, evidence and questionnaires are withheld from portal origin pending reviewed projections (I-7)",
+        "Non-engagement portal surfaces (portal/*, governance/assets/*) are BFF prefix-forwarded outside the engagement disclosure registry; the hardening probe found no finding or report data in them before release"
       ],
       "implementation_evidence": [
         "services/field_assessment/customer_disclosure.py (registry, classifier, snapshot chooser, projections)",
@@ -1548,6 +1549,210 @@
         "Scope and effort depend on founder decisions D-1 and D-6",
         "Authorized external scanning stays limited to authorized targets"
       ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_pr": null,
+      "status": "DISCOVERED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "dependencies": [],
+      "id": "C1-GAP-0028",
+      "audit_stream": "A06",
+      "secondary_streams": [
+        "A05"
+      ],
+      "classification": "CONFIRMED_DEFECT",
+      "milestone": "C1-05",
+      "title": "QA approval of a finalized report fails on PostgreSQL schemas built by the canonical construct_schema path (report_json json vs JSONB)",
+      "description": "Found by FG-C1-PORTAL-RELEASE-BOUNDARY-001 hardening H-04 (PR #961). The ORM declares governance_reports.report_json as generic JSON; construct_schema runs ORM create_all (checkfirst) before the SQL migrations, so a freshly constructed PostgreSQL database gets a json column and migration 0055's JSONB CREATE TABLE IF NOT EXISTS is skipped. The 0083 immutability trigger then evaluates json IS DISTINCT FROM json and every UPDATE of a finalized report fails with 'operator does not exist: json = json' (QA approval -> 500). Reproduced identically on the baseline ba0ee590f and the PR head, on PostgreSQL 16.13 and 18.4, restricted runtime role, no harness alignment. Effect: no report on such a database can reach FINAL, so nothing can ever be released to a customer (the disclosure boundary fails closed). Whether the production database column is json or jsonb is NOT_VERIFIED.",
+      "source_evidence": [
+        "api/db_models_governance_report.py:82 (mapped_column(JSON))",
+        "migrations/postgres/0055_governance_reports.sql:10 (report_json JSONB)",
+        "migrations/postgres/0083_fa_evidence_lifecycle.sql:216-230 (immutability trigger)",
+        "api/db.py construct_schema (create_all before apply_migrations)",
+        "~/Projects/frostgate-audits/FG-C1-PORTAL-RELEASE-BOUNDARY-001/hardening-20261204T180917Z/H04_postgres/base_pg16.json, base_pg18.json, head_pg16.json, head_pg18.json (d1d2_qa_approve)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P1",
+      "severity": "HIGH",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Every PostgreSQL database constructed through api.db.construct_schema whose governance_reports table was created by the ORM",
+      "recommended_disposition": "CONFIRMED_DEFECT: align the ORM type with the migration (JSONB on PostgreSQL) and add a governed, forward-only migration that converts an existing json column to jsonb; verify the production column type first (read-only, founder-authorized).",
+      "estimated_effort": "S",
+      "acceptance_criteria": [
+        "On a database built by construct_schema, governance_reports.report_json is jsonb",
+        "QA approval and version approval of a finalized report succeed on PostgreSQL 16 and 18 under the restricted runtime role without harness alignment",
+        "The production column type is verified and recorded"
+      ],
+      "required_tests": [
+        "PostgreSQL 16/18 test of QA approval on a construct_schema database (no ALTER in the harness)"
+      ],
+      "required_evidence": [
+        "Before/after column type and approval result on PG16/PG18",
+        "Production column type (read-only check, founder-authorized)"
+      ],
+      "assigned_directive": "FG-C1-PG-RUNTIME-INTEGRITY-001",
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [
+        "Production column type NOT_VERIFIED"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_pr": null,
+      "status": "DISCOVERED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "dependencies": [],
+      "id": "C1-GAP-0029",
+      "audit_stream": "A06",
+      "secondary_streams": [
+        "A04"
+      ],
+      "classification": "CONFIRMED_DEFECT",
+      "milestone": "C1-05",
+      "title": "Operator write routes return 500 on PostgreSQL under forced RLS: post-commit refresh without tenant re-binding",
+      "description": "Found by FG-C1-PORTAL-RELEASE-BOUNDARY-001 hardening H-04 (PR #961). The RLS tenant binding is transaction-local; handlers that commit and then refresh an ORM row without re-binding the tenant cannot see the row (SQLAlchemy 'Could not refresh instance') and answer 500 under the restricted runtime role. Reproduced on baseline ba0ee590f and PR head on PostgreSQL 16 and 18 for engagement PATCH and report version creation. PR #961 fixes the four release-path sites it depends on (engagement PATCH, version create, submit-for-review, approve). Fifteen further sites in api/field_assessment.py keep the pattern: engagement status, scan results, document analyses, observations, finding status, finding remediation, evidence links, artifacts (register, upload), verification bundle, external AI risk record, version deliver, governed delivery (create, execute) and version supersede.",
+      "source_evidence": [
+        "api/field_assessment.py commit-then-refresh sites (15 remaining after PR #961)",
+        "~/Projects/frostgate-audits/FG-C1-PORTAL-RELEASE-BOUNDARY-001/hardening-20261204T180917Z/H04_postgres/*.json (d3_engagement_patch, d4_version_create)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P1",
+      "severity": "HIGH",
+      "security_impact": "LOW",
+      "security_blocker": false,
+      "customer_impact": "MEDIUM",
+      "commercial_blocker": true,
+      "applicable_scope": "Operator write workflows on PostgreSQL with FORCE ROW LEVEL SECURITY and a restricted runtime role",
+      "recommended_disposition": "CONFIRMED_DEFECT: re-bind the server-resolved tenant (api.db.set_tenant_context) after commit before any refresh at each remaining site, with a PostgreSQL restricted-role test per route.",
+      "estimated_effort": "S",
+      "acceptance_criteria": [
+        "Every listed route succeeds on PostgreSQL 16 and 18 under the restricted runtime role",
+        "A static or test guard fails on a new commit-then-refresh without re-binding"
+      ],
+      "required_tests": [
+        "PostgreSQL restricted-role test per route"
+      ],
+      "required_evidence": [
+        "PG16/PG18 JUnit for each route"
+      ],
+      "assigned_directive": "FG-C1-PG-RUNTIME-INTEGRITY-001",
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_pr": null,
+      "status": "DISCOVERED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "dependencies": [],
+      "id": "C1-GAP-0030",
+      "audit_stream": "A04",
+      "secondary_streams": [
+        "A02"
+      ],
+      "classification": "CONFIRMED_DEFECT",
+      "milestone": "C1-05",
+      "title": "Legacy grant portal sessions never validate on PostgreSQL, and core does not enforce their retirement",
+      "description": "Found by FG-C1-PORTAL-RELEASE-BOUNDARY-001 hardening H-04 (PR #961). POST /portal/authenticate issues a grant session (200), but the portal scope middleware then rejects it (403 PORTAL_SESSION_INVALID): it reads FORCE-RLS portal_grant_sessions without a tenant binding. Reproduced on baseline ba0ee590f and PR head on PostgreSQL 16 and 18. It fails closed (no disclosure). The portal BFF disables grant login in production (apps/portal/app/api/auth/login/route.ts), but core still accepts grant authentication, so the retirement is enforced only by the BFF.",
+      "source_evidence": [
+        "api/middleware/portal_scope.py (grant session validation)",
+        "api/portal.py POST /portal/authenticate",
+        "apps/portal/app/api/auth/login/route.ts (production: password login disabled)",
+        "~/Projects/frostgate-audits/FG-C1-PORTAL-RELEASE-BOUNDARY-001/hardening-20261204T180917Z/H04_postgres/*.json (d5_*)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P2",
+      "severity": "MEDIUM",
+      "security_impact": "LOW",
+      "security_blocker": false,
+      "customer_impact": "LOW",
+      "commercial_blocker": false,
+      "applicable_scope": "Grant-secret portal sessions on PostgreSQL",
+      "recommended_disposition": "CONFIRMED_DEFECT, founder choice: either retire grant sessions in core (authenticate refuses outside development, with a contract test) or bind the tenant before validating them.",
+      "estimated_effort": "S",
+      "acceptance_criteria": [
+        "Either core refuses grant authentication outside development, or grant sessions validate on PostgreSQL 16 and 18 under the restricted role"
+      ],
+      "required_tests": [
+        "PostgreSQL restricted-role grant session test, or a retirement contract test"
+      ],
+      "required_evidence": [
+        "PG16/PG18 JUnit"
+      ],
+      "assigned_directive": "FG-C1-PG-RUNTIME-INTEGRITY-001",
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_pr": null,
+      "status": "DISCOVERED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "dependencies": [],
+      "id": "C1-GAP-0031",
+      "audit_stream": "A04",
+      "secondary_streams": [
+        "A05",
+        "A09"
+      ],
+      "classification": "MISSING_CAPABILITY",
+      "milestone": "C1-06",
+      "title": "No canonical withdrawal of a released report; containment is grant revocation only",
+      "description": "Found by FG-C1-PORTAL-RELEASE-BOUNDARY-001 hardening H-03 (PR #961). After release, QA rejection returns 409 and version supersession (delivered -> superseded) does not change the report's FINAL state, so FrostGate cannot withdraw one released report while keeping the customer's other access. Executed containment today: revoking the customer's portal grant (or named-user membership/session) stops every customer route on the next request of an existing session (findings, finding detail, summary, roadmap, report listings, report, export, verify). Already downloaded or rendered content cannot be withdrawn. A release lapses automatically only when evidence or provenance changes and FINAL is lost.",
+      "source_evidence": [
+        "api/field_assessment.py supersede_report_version_route (no effect on FINAL)",
+        "services/field_assessment/report_proof.py evaluate_report_state",
+        "tests/test_assessment_assurance/test_customer_disclosure_hardening.py::test_grant_revocation_contains_every_customer_route",
+        "~/Projects/frostgate-audits/FG-C1-PORTAL-RELEASE-BOUNDARY-001/hardening-20261204T180917Z/H03_containment"
+      ],
+      "capability_state": "MISSING",
+      "priority": "P1",
+      "severity": "HIGH",
+      "security_impact": "MEDIUM",
+      "security_blocker": false,
+      "customer_impact": "MEDIUM",
+      "commercial_blocker": false,
+      "applicable_scope": "Released reports of every engagement",
+      "recommended_disposition": "MISSING_CAPABILITY: an audited, append-only release withdrawal decision evaluated by the canonical report state (withdrawn releases are never FINAL), with operator workflow, customer-visible state and portal tests.",
+      "estimated_effort": "M",
+      "acceptance_criteria": [
+        "A withdrawn release is not FINAL and is not disclosed on any customer route on the next request",
+        "Withdrawal is append-only, attributed and audited",
+        "An older release does not silently reappear unless policy says so"
+      ],
+      "required_tests": [
+        "Containment tests across every customer route, SQLite and PostgreSQL"
+      ],
+      "required_evidence": [
+        "Executed withdrawal evidence"
+      ],
+      "assigned_directive": "FG-C1-RELEASE-WITHDRAWAL-001",
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": []
     }
   ],
   "retired_gaps": [],

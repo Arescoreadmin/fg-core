@@ -850,21 +850,20 @@ def _portal_probe(platform, eid: str, version: int) -> list[dict[str, Any]]:
     for k in ("findings", "reports"):
         assert codes[k] == 200, (k, reads[k].text[:200])
     report_items = reads["reports"].json().get("items", [])
+    # FG-C1-PORTAL-RELEASE-BOUNDARY-001 (hardening H-02): the customer listing
+    # follows the canonical release / draft-review decision.  This unreleased
+    # synthetic draft cannot be opened by the customer (PDF 403 below), so it
+    # is not listed for the customer at all — no existence, status or count
+    # leak.  The operator listing still carries it.
+    assert all(item["version"] != version for item in report_items), report_items
+    assert reads["reports"].json()["total"] == 0
+    operator_items = assessor.get(
+        f"/field-assessment/engagements/{eid}/reports"
+    ).json()["items"]
     current_report = next(
-        (item for item in report_items if item["version"] == version), None
+        (item for item in operator_items if item["version"] == version), None
     )
-    assert current_report is not None, (
-        "canonical report missing from customer workspace list"
-    )
-    assert current_report["status"] in {
-        "draft",
-        "synthetic_draft",
-        "pending_qa",
-        "release_blocked",
-        "rejected",
-        "unknown",
-    }
-    assert current_report.get("compiled_by") is None
+    assert current_report is not None, "canonical report missing from operator list"
     assert current_report["report_id"]
     assert current_report.get("manifest_hash")
     # L14-ASSESSMENT-ASSURANCE-001 (CZ-17): unreleased content is internal.
@@ -1008,16 +1007,27 @@ def _portal_probe(platform, eid: str, version: int) -> list[dict[str, Any]]:
     ep = platform.client(**{"X-API-Key": ws_key}).get(
         "/portal/engagement/reports", params={"engagement_id": eid}
     )
-    canonical_ids = {
-        (item["report_id"], item["version"], item.get("manifest_hash"))
-        for item in reads["reports"].json().get("items", [])
-    }
-    workspace_ids = {
-        (item["report_id"], item["version"], item.get("manifest_hash"))
-        for item in ep.json().get("items", [])
-    }
+
+    def _ids(resp):
+        return {
+            (item["report_id"], item["version"], item.get("manifest_hash"))
+            for item in resp.json().get("items", [])
+        }
+
+    # FG-C1-PORTAL-RELEASE-BOUNDARY-001 (hardening H-02): like is compared
+    # with like.  The workspace operator view (no portal origin) equals the
+    # operator canonical listing; through the customer session the workspace
+    # equals the customer canonical listing (release / draft-review filtered).
+    operator_canonical = assessor.get(f"/field-assessment/engagements/{eid}/reports")
+    customer_workspace = cust.get(
+        "/portal/engagement/reports", params={"engagement_id": eid}
+    )
+    canonical_ids = _ids(operator_canonical)
+    workspace_ids = _ids(ep)
     assert ep.status_code == 200, ep.text
     assert workspace_ids == canonical_ids
+    assert customer_workspace.status_code == 200, customer_workspace.text
+    assert _ids(customer_workspace) == _ids(reads["reports"])
     steps.append(
         dict(
             step_id="CZ-19",

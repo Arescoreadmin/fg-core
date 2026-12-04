@@ -26826,3 +26826,32 @@ qualification, or governed-delivery semantics changed. Focused proof is in
   - CI workflow: one test module added to both PostgreSQL steps.
   - Independent acceptance PENDING. The gap is not closed.
 - **CodeQL follow-up (#961):** CodeQL flagged `py/clear-text-storage-sensitive-data` (high) because the grant secrets used in the browser harness's login JavaScript flowed into `steps` and then into the persisted `browser_acceptance.json`. Login steps now carry a placeholder (`_login_js`). `_cdp` substitutes the secret only for the CDP call (`_fill_secrets`), so it is never recorded. `test_grant_secrets_never_enter_recorded_steps` pins this. CodeQL's data flow still ran through the seed `ids` dict, because `log["seed"]` filtered secrets out by key. `seed()` now returns credentials (grant secrets and the BFF key) in a separate mapping that never reaches the log. This also removes the flow behind pre-existing alert #4 on `main`. The written evidence contained no secret values before or after the fix. Real-browser run: 12/12 PASS.
+
+### Pre-merge hardening (#961, H-01 to H-07)
+
+- **H-01 credential/origin:**
+  - Production records show the portal BFF key has operator scopes, and core decided portal mode from `X-Portal-Source` alone.
+  - Core now binds the BFF credential: scope `portal:bff` grants no operator mode without the portal origin (bootstrap endpoints only).
+  - An ambiguous or duplicated origin returns 403.
+  - A confusion matrix covers 7 origin variants × credential classes × session.
+  - The production key must be re-issued (NOT_VERIFIED).
+- **H-02 report listings:**
+  - The canonical and portal workspace listings returned every version, with `release_blockers`.
+  - Both now list only versions the customer may open, through `project_report_listing_item`.
+  - Manifest hash stays (it is the #816 verification contract for openable drafts).
+  - `test_draft_access` expectation for the BFF persona without origin is now `PORTAL_ORIGIN_REQUIRED`, which is stricter.
+- **H-03:**
+  - No canonical withdrawal exists.
+  - Grant revocation contains every customer route on the next request (executed).
+  - Proposed C1-GAP-0031.
+- **H-04, canonical `construct_schema` on PG16/18, baseline and head:**
+  - `report_json` json/jsonb (C1-GAP-0028, needs a migration).
+  - Refresh without tenant re-binding is fixed for four release-path routes; 15 remaining sites are proposed (C1-GAP-0029).
+  - Grant sessions are invalid on PG (C1-GAP-0030).
+  - The PG test now runs every operator step on the restricted role.
+- **H-05:** selection could hide a FINAL release behind more than 25 newer drafts. It now uses untruncated ordered id queries with lazy loading.
+- **H-06:**
+  - Portal-origin bodies did not match the published OpenAPI (missing `assessor_id`/`tenant_id`, null counts, undocumented `disclosure`).
+  - Strict customer models are now validated at runtime and published as `anyOf` alternatives.
+  - Withheld totals are `null`, not `0`.
+- **H-07:** CodeQL passes on `fce5471b7`. Alert #4's PR-head instance is marked fixed and remains open on `main` until merge.
