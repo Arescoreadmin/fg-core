@@ -9497,3 +9497,24 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 **Security effect:** none at runtime. The validator rejects a security waiver through prioritization, unsupported acceptance, production acceptance without production evidence, and a commercial GO while a mandatory requirement is unresolved. All open security programs remain in force.
 
 **No migration, no runtime change, no workflow change.** Effective only on the founder-approved merge.
+
+## 2026-12-03 - chore(roadmap): reconcile the Customer One audit with the roadmap authority (FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001)
+
+**Scope:**
+- `tools/ci/check_customer_one_program.py` adds two read-only checks:
+  - A gap is AUTHORIZED only while its `assigned_directive` is in `roadmap_authority.yaml` `next_sequence` or `completed`.
+  - The program's proposed `implementation_roadmap` must agree with the authority, use known and acyclic references, and place every gap. An open P0/P1 gap cannot be parked as unscheduled without a founder decision.
+- The validator still never writes files, creates PRs or authorizes work.
+- `customer_one/roadmap_authority.yaml`:
+  - Merged items move from `next_sequence` to `completed`, verbatim.
+  - FG-C1-PORTAL-RELEASE-BOUNDARY-001 (C1-GAP-0002, P0) is added to `next_sequence`.
+  - Two C1-01 production operations are added to `blocked`.
+- `customer_one/customer_one_program.yaml` and `customer_one/customer_one_gap_register.json` carry the planning data and C1-GAP-0027.
+- `customer_one/offline_simulation_evidence.json` is rebound to the new tree (6/6 GREEN).
+
+**Security effect:** none at runtime.
+- The checks make it harder to present unauthorized work as authorized, or to drop a gap from the plan.
+- Production blockers C1-GAP-0013, 0014 and 0015 stay open P0, and `active_objective` (four production gates, immediate prerequisite CUSTOMER-ZERO-ACCEPT-001) is unchanged.
+- In a mutation check, all 10 deliberate breakages were detected.
+
+**No migration, no runtime change, no workflow change.** Effective only on the founder-approved merge.
