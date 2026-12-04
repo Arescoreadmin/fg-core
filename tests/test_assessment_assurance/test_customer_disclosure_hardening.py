@@ -544,3 +544,147 @@ def test_customer_pdf_state_never_renders_withheld_blockers_as_none():
     assert (
         CD.customer_pdf_report_state({"release_blockers": []})["release_blockers"] == []
     )
+
+
+# ── Closeout F-02: signed body integrity, projection labelling, evidence refs ─
+
+
+def _evidence_refs(report: dict[str, Any]) -> set[str]:
+    refs: set[str] = set()
+    for f in report.get("normalized_findings") or []:
+        refs.update(str(x) for x in f.get("evidence_ref_ids") or [])
+        if f.get("evidence_envelope_id"):
+            refs.add(str(f["evidence_envelope_id"]))
+        src = str(f.get("source_attribution") or "")
+        if ":" in src:
+            refs.add(src.split(":", 1)[1])
+    return {r for r in refs if r}
+
+
+def test_signed_body_is_unmodified_verifiable_and_projection_is_labelled(release):
+    from api.field_assessment import _derive_manifest_hash_from_report_json
+
+    _release_final(release)
+    cust = _release_customer(release)
+    eid, v = release["eid"], release["rep"]["version"]
+    op = export(release["author"], eid, v, "json")
+    assert "report_state_projection" not in op.json()
+    assert CD.PROJECTION_HEADER not in op.headers
+    for r in (cust.get(f"{BASE}/{eid}/reports/{v}"), export(cust, eid, v, "json")):
+        body = r.json()
+        # The customer receives the exact signed content.
+        assert body["report"] == op.json()["report"]
+        assert (
+            _derive_manifest_hash_from_report_json(body["report"])
+            == body["manifest_hash"]
+        )
+        assert body["manifest_hash"] == op.json()["manifest_hash"]
+        # ...and is told the state envelope is a projection, not signed.
+        assert body["report_state_projection"] == CD.REPORT_STATE_PROJECTION
+        assert r.headers[CD.PROJECTION_HEADER] == CD.REPORT_STATE_PROJECTION
+    verify = cust.post(f"{BASE}/{eid}/reports/{v}/verify")
+    assert verify.status_code == 200 and verify.json()["valid"] is True
+    assert verify.json()["manifest_hash"] == op.json()["manifest_hash"]
+    pdf = export(cust, eid, v, "pdf")
+    assert pdf.headers[CD.PROJECTION_HEADER] == CD.REPORT_STATE_PROJECTION
+
+
+def test_customer_pdf_states_it_is_a_rendering(release):
+    import io
+
+    from pypdf import PdfReader
+
+    _release_final(release)
+    cust = _release_customer(release)
+    eid, v = release["eid"], release["rep"]["version"]
+
+    def text(resp: Any) -> str:
+        return " ".join(
+            (p.extract_text() or "") for p in PdfReader(io.BytesIO(resp.content)).pages
+        ).replace("\n", " ")
+
+    assert "Rendered for the client portal" in text(export(cust, eid, v, "pdf"))
+    assert "Rendered for the client portal" not in text(
+        export(release["author"], eid, v, "pdf")
+    )
+
+
+def test_evidence_references_in_signed_body_retrieve_nothing(release):
+    _release_final(release)
+    cust = _release_customer(release)
+    eid, v = release["eid"], release["rep"]["version"]
+    refs = _evidence_refs(export(cust, eid, v, "json").json()["report"])
+    assert refs, "expected evidence references in the signed body"
+    probes = []
+    for ref in sorted(refs):
+        probes += [
+            f"{BASE}/{eid}/scan-results/{ref}",
+            f"{BASE}/{eid}/scan-jobs/{ref}",
+            f"/portal/governance/evidence/{ref}",
+            f"/portal/remediation/tasks/{ref}/evidence",
+        ]
+    probes += [
+        f"{BASE}/{eid}/scan-results",
+        f"{BASE}/{eid}/evidence-links",
+        f"{BASE}/{eid}/observations",
+        f"{BASE}/{eid}/document-analyses",
+        "/portal/engagement/evidence",
+    ]
+    leaked = {}
+    for url in probes:
+        r = cust.get(url, params={"engagement_id": eid})
+        if r.status_code < 400 or any(ref in r.text for ref in refs):
+            leaked[url] = r.status_code
+    assert leaked == {}, leaked
+
+
+def test_release_not_hidden_behind_many_newer_qa_approved_unqualified_versions(release):
+    """Closeout F-04 (M20): 26 newer versions that are QA-approved but not
+    qualified (so never FINAL) must not hide the released version."""
+    _release_final(release)
+    cust = _release_customer(release)
+    eid = release["eid"]
+    before = cust.get(f"{BASE}/{eid}/findings", params={"limit": 100}).json()
+    for _ in range(26):
+        rep = S.generate_report(release["author"], eid)
+        assert qa_approve(release["qa"], eid, rep["report_id"]).status_code == 200
+    after = cust.get(f"{BASE}/{eid}/findings", params={"limit": 100}).json()
+    assert after["disclosure"]["state"] == "RELEASED"
+    assert after["disclosure"]["report_version"] == release["rep"]["version"]
+    assert after == before
+
+
+@pytest.mark.parametrize("origin", sorted(ORIGINS))
+@pytest.mark.parametrize("with_session", [False, True])
+def test_production_scoped_bff_credential_never_gets_operator_privileges(
+    platform: Any, northstar: dict[str, Any], origin: str, with_session: bool
+) -> None:
+    """Closeout F-01: the recommended production BFF scopes (read, write,
+    ingest, portal:bff) never yield operator reads or writes, whatever the
+    origin metadata."""
+    from api.auth_scopes import mint_key
+    from tests.test_customer_zero_e2e import _northstar as N
+
+    eid = northstar["eid"]
+    key = mint_key(
+        "governance:read",
+        "governance:write",
+        "ingest:assessment",
+        "portal:bff",
+        tenant_id=N.TENANT,
+    )
+    headers = [("X-API-Key", key), *ORIGINS[origin]]
+    if with_session:
+        headers.append(("X-FG-Portal-Session", _grant_session(platform, eid)))
+    c = TestClient(platform.app)
+    live = c.get(f"{BASE}/{eid}/findings", headers=headers)
+    assert not (live.status_code == 200 and (live.json().get("total_count") or 0) > 0)
+    for method, path, body in (
+        ("POST", f"{BASE}/{eid}/reports", {"report_type": "full_assessment"}),
+        ("POST", "/governance/assets", {}),
+        ("POST", f"{BASE}/{eid}/portal-grants", {"ttl_days": 1}),
+        ("GET", f"{BASE}/{eid}/audit-events", None),
+        ("GET", "/portal/grants", None),
+    ):
+        r = c.request(method, path, headers=headers, json=body)
+        assert r.status_code in (401, 403), (method, path, origin, r.status_code)

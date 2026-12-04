@@ -1009,4 +1009,6 @@ def proof_story(
             muted,
         )
     )
+    if state.get("customer_rendering_note"):
+        story.append(p(esc(str(state["customer_rendering_note"])), muted))
     return story

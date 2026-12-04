@@ -192,16 +192,37 @@ class RouteDecision:
     template: str | None
 
 
-def classify_portal_route(method: str, path: str) -> RouteDecision:
-    """Fail-closed classification of a portal-origin engagement request.
+# Closeout F-03: non-engagement portal-origin surface.  Must equal the portal
+# BFF's PROXY_RULES and PORTAL_WRITE_PATTERNS (apps/portal/app/api/core/
+# [...path]/route.ts); tests/security/test_portal_disclosure_parity.py fails
+# on drift.  (method, path regex); HEAD is treated as GET.
+PORTAL_NON_ENGAGEMENT_RULES: tuple[tuple[str, str], ...] = (
+    ("GET", r"^/portal(/.*)?$"),
+    ("GET", r"^/governance/assets(/.*)?$"),
+    ("POST", r"^/governance/assets/[^/]+/attestations$"),
+    ("POST", r"^/ui/ai/chat(/.*)?$"),
+)
+_NON_ENGAGEMENT_COMPILED = tuple(
+    (m, re.compile(rx)) for m, rx in PORTAL_NON_ENGAGEMENT_RULES
+)
 
-    Paths outside ENGAGEMENT_PREFIX are not governed here (other portal
-    surfaces have their own authorities) and return allowed with
-    classification ``""``.
+
+def classify_portal_route(method: str, path: str) -> RouteDecision:
+    """Fail-closed classification of a portal-origin request.
+
+    Engagement routes follow CUSTOMER_ROUTE_REGISTRY.  Every other
+    portal-origin request must match PORTAL_NON_ENGAGEMENT_RULES (the exact
+    surface the portal BFF forwards, closeout F-03); anything else is denied,
+    so core no longer relies on the BFF's method filtering.  Content of those
+    tenant-level portal surfaces is governed by their own authorities.
     """
-    if not (path == ENGAGEMENT_PREFIX or path.startswith(ENGAGEMENT_PREFIX + "/")):
-        return RouteDecision(True, "", "", None)
     m = (method or "").upper()
+    if not (path == ENGAGEMENT_PREFIX or path.startswith(ENGAGEMENT_PREFIX + "/")):
+        mm = "GET" if m == "HEAD" else m
+        for rule_method, rx in _NON_ENGAGEMENT_COMPILED:
+            if rule_method == mm and rx.match(path):
+                return RouteDecision(True, "", "", None)
+        return RouteDecision(False, OPERATOR_ONLY, REASON_ROUTE_NOT_REGISTERED, None)
     path_matched: RouteDisclosure | None = None
     for entry in CUSTOMER_ROUTE_REGISTRY:
         if entry.regex.match(path):
@@ -628,6 +649,16 @@ _CUSTOMER_REPORT_STATE_KEYS = (
     "qa_approved_at",
 )
 WITHHELD_BLOCKERS = "not disclosed in the client portal"
+# Closeout F-02: marks the customer report_state as a projection beside the
+# signed report body (the signature covers ``report`` only, never the
+# envelope), in JSON bodies and in the X-FG-Report-State-Projection header.
+REPORT_STATE_PROJECTION = "CUSTOMER_PROJECTION_NOT_COVERED_BY_SIGNATURE"
+PROJECTION_HEADER = "X-FG-Report-State-Projection"
+CUSTOMER_RENDERING_NOTE = (
+    "Rendered for the client portal: reviewer identity and internal release "
+    "reasons are not shown. This PDF is a rendering; the signed report content "
+    "is identified by the SHA-256 above."
+)
 CUSTOMER_QA_REVIEWER = "an independent QA reviewer"
 
 
@@ -650,6 +681,7 @@ def customer_pdf_report_state(state: Mapping[str, Any]) -> dict[str, Any]:
     out["release_blockers"] = (
         [WITHHELD_BLOCKERS] if state.get("release_blockers") else []
     )
+    out["customer_rendering_note"] = CUSTOMER_RENDERING_NOTE
     return out
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+import pytest
 
 from services.field_assessment import customer_disclosure as CD
 
@@ -83,3 +84,60 @@ def test_inventory_classifies_every_engagement_route():
     }
     visible = [r for r in rows if r["classification"] in CD.CUSTOMER_VISIBLE_CLASSES]
     assert len(visible) == len(_core_entries())
+
+
+def _bff_non_engagement_rules() -> set[tuple[str, str]]:
+    """(method, core regex) pairs the BFF forwards outside engagement routes."""
+    route = (
+        Path(__file__).resolve().parents[2]
+        / "apps/portal/app/api/core/[...path]/route.ts"
+    ).read_text(encoding="utf-8")
+    rules: set[tuple[str, str]] = set()
+    prefix_get: set[str] = set()
+    for prefix, methods in re.findall(
+        r"\{\s*prefix:\s*'([^']+)',\s*methods:\s*new Set\(\[([^\]]*)\]\)", route
+    ):
+        for m in re.findall(r"'([A-Z]+)'", methods):
+            if m == "HEAD":
+                continue
+            rules.add((m, f"^/{prefix}(/.*)?$"))
+            if m == "GET":
+                prefix_get.add(prefix)
+    for pattern, methods in re.findall(
+        r"pattern:\s*/\^(.+?)\$/,\s*methods:\s*new Set\(\[([^\]]*)\]\)", route
+    ):
+        body = pattern.replace("\\/", "/")
+        for m in re.findall(r"'([A-Z]+)'", methods):
+            if m == "HEAD" or (
+                m == "GET" and any(body.startswith(p + "/") for p in prefix_get)
+            ):
+                continue
+            rules.add((m, f"^/{body}$"))
+    return rules
+
+
+def test_core_non_engagement_rules_equal_bff_forwarding_rules() -> None:
+    """Closeout F-03: core enforces the same non-engagement portal surface the
+    BFF forwards, so core never relies on the BFF's method filtering."""
+    assert set(CD.PORTAL_NON_ENGAGEMENT_RULES) == _bff_non_engagement_rules()
+
+
+@pytest.mark.parametrize(
+    "method,path,allowed",
+    [
+        ("GET", "/portal/me", True),
+        ("HEAD", "/governance/assets", True),
+        ("POST", "/governance/assets/a1/attestations", True),
+        ("POST", "/ui/ai/chat", True),
+        ("POST", "/governance/assets", False),
+        ("PATCH", "/governance/assets/a1", False),
+        ("POST", "/governance/assets/a1/decommission", False),
+        ("POST", "/portal/invitations", False),
+        ("DELETE", "/portal/sessions/s1", False),
+        ("POST", "/portal/governance/acknowledgements", False),
+        ("GET", "/admin/tenants", False),
+        ("GET", "/decisions", False),
+    ],
+)
+def test_core_classifies_non_engagement_portal_requests(method, path, allowed) -> None:
+    assert CD.classify_portal_route(method, path).allowed is allowed

@@ -26855,3 +26855,20 @@ qualification, or governed-delivery semantics changed. Focused proof is in
   - Strict customer models are now validated at runtime and published as `anyOf` alternatives.
   - Withheld totals are `null`, not `0`.
 - **H-07:** CodeQL passes on `fce5471b7`. Alert #4's PR-head instance is marked fixed and remains open on `main` until merge.
+
+### Final pre-merge closeout (#961, F-01 to F-06)
+
+- **F-03:** core accepted portal-origin operator writes reached directly with the BFF credential:
+  - asset create, patch and decommission, owners, relationships, policies;
+  - `/portal/invitations` and acknowledgements.
+
+  Only the BFF's method filter stopped them. Core now enforces `PORTAL_NON_ENGAGEMENT_RULES`, equal to the BFF's forwarding rules; everything else returns `PORTAL_DISCLOSURE_DENIED`. A parity test fails on drift.
+- **F-02:**
+  - The signed report body reaches the customer byte-identical: canonical hash = `manifest_hash`, and `/verify` is valid.
+  - The projected `report_state` is labelled `CUSTOMER_PROJECTION_NOT_COVERED_BY_SIGNATURE` (JSON key and `X-FG-Report-State-Projection` header).
+  - The customer PDF states it is a rendering (`pdf_layout.py` note, portal origin only).
+  - Evidence references in the signed body retrieve nothing on any customer path (tested).
+- **F-01:**
+  - A matrix of the production-scoped BFF credential (read, write, ingest, `portal:bff`) × 7 origins × session yields no operator read or write.
+  - Activation, rollback and deployment containment are documented (§12). Containment is NOT_VERIFIED.
+- **F-04:** M20 was not genuinely equivalent: it survives only when no more than 25 newer versions are QA-approved but not FINAL. A test covering that scenario was added; M20 is killed.

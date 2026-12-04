@@ -340,23 +340,74 @@ Rules, enforced in `PortalClientScopeMiddleware` before any handler:
    portal origin but no customer session is denied. Without the origin it
    keeps its operator view.
 
-**Production acceptance (NOT_VERIFIED; founder-authorized operation, outside
-I-1):**
+**Current production credential (as recorded in
+`docs/governance/status/EXECUTION_STATE.md`):** the portal BFF key holds
+`governance:read` and `governance:write`, without `portal:bff`. After this
+change merges and core is deployed, that key keeps one pre-existing
+behaviour: without the portal origin header it is still an operator-capable
+tenant credential. Exploiting that requires the server-side BFF secret
+(C1-GAP-0005). It is **not** a secure end state, and no fallback to it is
+presented as secure.
 
-1. Re-issue the portal BFF credential with exactly the scopes
-   `governance:read` and `portal:bff`. Add `governance:write` only if a
-   bootstrap endpoint needs it, verified against the four endpoints above.
-2. Rotate `CORE_API_KEY` in the portal deployment.
-3. From a staging host, run the confusion matrix
-   (`test_customer_disclosure_hardening.py` cases: origin absent,
-   ambiguous or exact, with or without a session) against the deployed core,
-   using the new credential. Record that each operator route returns 403
-   without the origin.
-4. Revoke the old BFF credential.
+Behaviour that is active as soon as core is deployed, whatever the key:
 
-Until then, a production BFF key without `portal:bff` keeps operator-capable
-access when the origin header is absent. Exploiting that requires the
-server-side BFF secret (C1-GAP-0005).
+- origin validation;
+- the customer route registry and the non-engagement allowlist (§15);
+- listing and envelope projections;
+- untruncated snapshot selection.
+
+**Merging is not activation.** The credential boundary of rule 2 is active
+only once the BFF uses a `portal:bff` credential.
+
+**Required production scopes for the BFF credential:**
+
+| Scope | Needed for |
+| --- | --- |
+| `governance:read` | proxied reads, `POST /portal/authenticate`, `POST /portal/named-users/enroll` |
+| `governance:write` | `POST /governance/assets/{id}/attestations`, the only write the BFF forwards; core now bounds any portal-origin write to that route |
+| `ingest:assessment` | only if self-serve purchase (`/ingest/assessment/orgs`, `.../checkout`) is used through the portal |
+| `portal:bff` | the binding itself |
+
+No other scope may be granted.
+
+**Activation sequence (founder-authorized operation, outside I-1):**
+
+1. Merge only after deciding on deployment containment (see below).
+2. Issue a new BFF credential with exactly the scopes above, tenant-bound to
+   `CORE_TENANT_ID`, through the canonical credential authority. Do not
+   modify the old key.
+3. Set the portal deployment's `CORE_API_KEY` to the new credential and
+   redeploy the portal.
+4. Verify from a staging or authorized host with synthetic data:
+   - without the origin header, the new credential gets 403
+     `PORTAL_ORIGIN_REQUIRED` on `GET /field-assessment/engagements` and
+     `GET /governance/assets`;
+   - an ambiguous origin gets 403 `PORTAL_ORIGIN_INVALID`;
+   - portal login (OIDC), engagement view and attestation still work.
+5. Revoke the old BFF credential.
+6. Record the evidence under C1-GAP-0005.
+
+**Rollback.** Code rollback reverts the merge commit. Credential rollback, used
+only if step 4 fails, restores the old `CORE_API_KEY` while the old
+credential is still unrevoked. This returns to the pre-activation behaviour
+above, which is a degraded state, not a secure one. After step 5,
+rolling back means issuing a new credential rather than reviving the old one.
+
+**Deployment containment: NOT_VERIFIED (founder merge-decision
+prerequisite).** In the repository, a push to `main` runs
+`frostgate-release-images`, which builds and publishes images to ghcr.io
+after its release gate. The portal deploys through Vercel git integration
+(`apps/portal/vercel.json` ignore step). Production core deployment is driven
+by the hosting provider's integration, outside the repository; earlier merges
+were followed by a production deployment within seconds (ROADMAP #954, #955).
+Whether merging #961 deploys core and portal together, and in which order,
+cannot be established from repository evidence.
+
+Mixed-version compatibility:
+
+- New core with the old portal: withheld totals become `null`. The old
+  portal renders them as empty, never as `0` findings.
+- Old core with the new portal: the portal types accept numbers.
 
 ## 13. Report listings (hardening H-02)
 
@@ -420,3 +471,44 @@ evidence references per finding (`evidence_ref_ids`, `evidence_envelope_id`,
 evidence, not actor identities or reason codes. Removing them would need a
 change to the signed deliverable contract (RX/I-10), not a response
 projection.
+
+## 15. Non-engagement portal surface (closeout F-03)
+
+`classify_portal_route` also governs portal-origin requests outside
+`/field-assessment/engagements`. They must match
+`PORTAL_NON_ENGAGEMENT_RULES`, which mirror exactly what the BFF forwards:
+
+- `GET`/`HEAD` under `/portal` and `/governance/assets`;
+- `POST /governance/assets/{id}/attestations`;
+- `POST /ui/ai/chat`.
+
+Everything else returns 403 `PORTAL_DISCLOSURE_DENIED` in core.
+`tests/security/test_portal_disclosure_parity.py` fails on drift.
+
+Before this, core accepted portal-origin operator writes reached directly
+with the BFF credential: asset create, patch and decommission, owners,
+relationships, policies, invitations and acknowledgements. The BFF did not
+forward them, but core did not refuse them. The content of the permitted
+tenant-level GET surfaces (asset governance, portal governance views,
+`/portal/me`) is governed by those features' own authorities. The pre-release
+probe found no engagement finding or report data in them.
+
+## 16. Signed report body (closeout F-02)
+
+The customer receives the exact signed `report` body. Its canonical SHA-256
+(`_derive_manifest_hash_from_report_json`) equals `manifest_hash`, and
+`/verify` returns `valid` for the same hash. The projected `report_state`
+envelope is labelled `report_state_projection:
+CUSTOMER_PROJECTION_NOT_COVERED_BY_SIGNATURE` in JSON and in the
+`X-FG-Report-State-Projection` header (document, JSON and PDF export). The
+customer PDF states that it is a rendering, and that the signed content is
+identified by the printed SHA-256.
+
+The opaque evidence references in the signed body (`evidence_ref_ids`,
+`evidence_envelope_id`, the scan-result id in `source_attribution`) retrieve
+nothing on any customer path. Every evidence, scan, observation and document
+route by id, list or portal workspace is denied or not found, and no
+response echoes a reference
+(`test_evidence_references_in_signed_body_retrieve_nothing`). They refer only
+to the customer's own engagement evidence.
+

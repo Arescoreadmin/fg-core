@@ -12850,7 +12850,8 @@ def get_engagement_report_route(
         public_report_state = _CD.project_report_state(
             {**public_report_state, "is_draft": report_state.get("is_draft")}
         )
-    return {
+        response.headers[_CD.PROJECTION_HEADER] = _CD.REPORT_STATE_PROJECTION
+    body = {
         "report_state": public_report_state,
         "report_id": record.id,
         "version": record.version,
@@ -12863,6 +12864,9 @@ def get_engagement_report_route(
         "schema_version": record.schema_version,
         "report": record.report_json,
     }
+    if _is_portal_origin(request):
+        body["report_state_projection"] = _CD.REPORT_STATE_PROJECTION
+    return body
 
 
 def _is_portal_origin(request: Request) -> bool:
@@ -13346,8 +13350,10 @@ def export_engagement_report_route(
 
     response.headers["Cache-Control"] = "no-store, private"
     portal = _is_portal_origin(request)
+    if portal:
+        response.headers[_CD.PROJECTION_HEADER] = _CD.REPORT_STATE_PROJECTION
     if format == "json":
-        return {
+        body = {
             "report_id": record.id,
             "version": record.version,
             "report_type": record.report_type,
@@ -13360,6 +13366,9 @@ def export_engagement_report_route(
             else report_state,
             "report": record.report_json,
         }
+        if portal:
+            body["report_state_projection"] = _CD.REPORT_STATE_PROJECTION
+        return body
 
     # format == "pdf"
     report_data = record.report_json or {}
@@ -13442,6 +13451,8 @@ def export_engagement_report_route(
         "X-Report-Version": str(record.version),
         "Cache-Control": "no-store, private",
     }
+    if portal:
+        export_headers[_CD.PROJECTION_HEADER] = _CD.REPORT_STATE_PROJECTION
     if record.signature:
         export_headers["X-Report-Signature"] = record.signature
         try:
