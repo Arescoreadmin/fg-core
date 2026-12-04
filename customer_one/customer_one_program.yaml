@@ -563,7 +563,7 @@ implementation_roadmap:
     - {id: FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001, source_gaps: [C1-GAP-0013, C1-GAP-0014], founder_decisions: [D-4], milestone: C1-01, status: NOT_AUTHORIZED, note: "roadmap_authority.yaml blocked; production access, attestation and founder authorization required"}
     - {id: FG-C1-PRODUCTION-VAULT-TRANSIT-001, source_gaps: [C1-GAP-0015], founder_decisions: [D-3], milestone: C1-01, status: NOT_AUTHORIZED, note: "roadmap_authority.yaml blocked; hosting decision, cost approval and provisioning required"}
   authority_work:
-    - {id: FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001, source_gaps: [C1-GAP-0023], status: PR_OPEN, note: "This reconciliation; authority-only, effective on founder-approved merge"}
+    - {id: FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001, source_gaps: [C1-GAP-0023], status: PR_OPEN, pr: "#960", note: "This reconciliation; authority-only, effective on founder-approved merge"}
   founder_only_gaps:
     - {gap: C1-GAP-0016, founder_decisions: [D-1, D-2]}
     - {gap: C1-GAP-0017, founder_decisions: [D-7]}
