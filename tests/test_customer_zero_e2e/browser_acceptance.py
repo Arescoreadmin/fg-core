@@ -104,8 +104,11 @@ def _base_env(tmp: Path) -> dict[str, str]:
     return env
 
 
-def seed(env: dict[str, str], tmp: Path) -> dict[str, Any]:
-    """Seed in-process with the pytest harness code; returns ids and secrets."""
+def seed(env: dict[str, str], tmp: Path) -> tuple[dict[str, Any], dict[str, str]]:
+    """Seed in-process with the pytest harness code.
+
+    Returns ``(ids, credentials)``.  Credentials are kept in a separate mapping
+    that never reaches the persisted browser log."""
     for name in [k for k in os.environ if _is_db_connection_var(k)]:
         del os.environ[name]  # update() alone would keep an inherited FG_DB_URL
     os.environ.update(env)
@@ -189,7 +192,7 @@ def seed(env: dict[str, str], tmp: Path) -> dict[str, Any]:
         json={"ttl_days": 14},
     )
     assert permitted_grant.status_code == 201, permitted_grant.text
-    released = _seed_released_engagement(app, assessor)
+    released, released_secret = _seed_released_engagement(app, assessor)
     TestClient(app).close()
     return {
         "tenant": N.TENANT,
@@ -198,17 +201,18 @@ def seed(env: dict[str, str], tmp: Path) -> dict[str, Any]:
         "permitted_engagement_id": permitted,
         "report_version": rep.json()["version"],
         "permitted_report_version": permitted_report.json()["version"],
-        "grant_secret": grant.json()["raw_secret"],
-        "permitted_grant_secret": permitted_grant.json()["raw_secret"],
         "released_engagement_id": released["eid"],
         "released_report_version": released["version"],
         "released_snapshot_findings": released["snapshot_findings"],
-        "released_grant_secret": released["grant_secret"],
+    }, {
+        "grant": grant.json()["raw_secret"],
+        "permitted": permitted_grant.json()["raw_secret"],
+        "released": released_secret,
         "bff_key": platform.keys["portal_bff"],
     }
 
 
-def _seed_released_engagement(app: Any, assessor: Any) -> dict[str, Any]:
+def _seed_released_engagement(app: Any, assessor: Any) -> tuple[dict[str, Any], str]:
     """FG-C1-PORTAL-RELEASE-BOUNDARY-001: a non-synthetic engagement whose
     report reaches FINAL through independent human QA.  The QUALIFIED decision
     uses the existing test helper (production qualification needs production
@@ -276,8 +280,7 @@ def _seed_released_engagement(app: Any, assessor: Any) -> dict[str, Any]:
         "eid": eid,
         "version": rep["version"],
         "snapshot_findings": snap,
-        "grant_secret": grant.json()["raw_secret"],
-    }
+    }, grant.json()["raw_secret"]
 
 
 _SECRET_SLOT = "__FG_GRANT_SECRET_{}__"
@@ -921,18 +924,8 @@ def main() -> int:
         "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     }
     try:
-        ids = seed(env, tmp)
-        log["seed"] = {
-            k: v
-            for k, v in ids.items()
-            if k
-            not in (
-                "grant_secret",
-                "permitted_grant_secret",
-                "released_grant_secret",
-                "bff_key",
-            )
-        }
+        ids, credentials = seed(env, tmp)
+        log["seed"] = dict(ids)
         api_port, portal_port, cdp_port = _free_port(), _free_port(), _free_port()
         core_log = open(tmp / "core.log", "wb")  # noqa: SIM115
         procs.append(
@@ -961,7 +954,7 @@ def main() -> int:
                 "NODE_ENV": "development",
                 "NEXT_TELEMETRY_DISABLED": "1",
                 "CORE_API_URL": f"http://127.0.0.1:{api_port}",
-                "CORE_API_KEY": ids["bff_key"],
+                "CORE_API_KEY": credentials["bff_key"],
                 "CORE_TENANT_ID": ids["tenant"],
                 "PORTAL_SESSION_SECRET": secrets.token_hex(32),
             }
@@ -1155,9 +1148,8 @@ def main() -> int:
                 steps,
                 out,
                 grant_secrets={
-                    "grant": ids["grant_secret"],
-                    "permitted": ids["permitted_grant_secret"],
-                    "released": ids["released_grant_secret"],
+                    slot: credentials[slot]
+                    for slot in ("grant", "permitted", "released")
                 },
             )
         )
