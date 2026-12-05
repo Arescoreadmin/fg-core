@@ -94,21 +94,37 @@ def test_canonical_program_register_and_authority_validate() -> None:
 
 def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
     """The C1-02 audit populated the register and C1-03
-    (FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001) reconciled it: only the gap whose
-    directive is in next_sequence is AUTHORIZED, nothing is accepted, every
-    contract item stays dispositioned, and the gate stays NO_GO."""
+    (FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001) reconciled it: nothing is accepted,
+    every contract item stays dispositioned, and the gate stays NO_GO.
+
+    FG-C1-PORTAL-RELEASE-BOUNDARY-001 (PR #961) moves its gap C1-GAP-0002
+    from AUTHORIZED to PR_OPEN with independent acceptance PENDING (never
+    ACCEPTED by an author), and registers four evidence-backed DISCOVERED gaps
+    (C1-GAP-0028..0031) under proposed, unauthorized directives."""
     program, register, authority = _load()
     assert register["audit_status"] == "AUDITED"
     assert register["gaps"] and register["capability_matrix"]
     by_status: dict[str, set[str]] = {}
     for g in register["gaps"]:
         by_status.setdefault(g["status"], set()).add(g["id"])
-    assert set(by_status) <= {"TRIAGED", "AUTHORIZED", "PR_OPEN"}
-    assert by_status["AUTHORIZED"] == {"C1-GAP-0002"}
-    assert by_status.get("PR_OPEN", set()) <= {"C1-GAP-0023"}
+    assert set(by_status) <= {"TRIAGED", "AUTHORIZED", "PR_OPEN", "DISCOVERED"}
+    assert by_status.get("AUTHORIZED", set()) == set()
+    assert by_status.get("PR_OPEN", set()) == {"C1-GAP-0002", "C1-GAP-0023"}
+    assert by_status.get("DISCOVERED", set()) == {
+        "C1-GAP-0028",
+        "C1-GAP-0029",
+        "C1-GAP-0030",
+        "C1-GAP-0031",
+    }
+    by_id = {g["id"]: g for g in register["gaps"]}
+    assert by_id["C1-GAP-0002"]["independent_acceptance_status"] == "PENDING"
+    assert by_id["C1-GAP-0002"]["assigned_pr"] == "#961"
     assert all(
-        g["independent_acceptance_status"] == "NOT_STARTED" for g in register["gaps"]
+        g["independent_acceptance_status"] == "NOT_STARTED"
+        for g in register["gaps"]
+        if g["id"] != "C1-GAP-0002"
     )
+    assert all(g["status"] not in ("ACCEPTED", "MERGED") for g in register["gaps"])
     cov = register["coverage"]
     assert [len(cov[k]) for k in sorted(cov)] == [25, 20, 7]
     assert program["readiness_reporting"]["status"] != "NOT_ASSESSED"
@@ -116,11 +132,39 @@ def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
 
 
 def test_audit_baseline_is_preserved_by_reconciliation() -> None:
-    """No audit gap disappears or is reprioritized; C1-03 only adds C1-GAP-0027."""
-    _, register, _ = _load()
+    """No audit gap disappears or is reprioritized.  C1-03 added C1-GAP-0027;
+    FG-C1-PORTAL-RELEASE-BOUNDARY-001 hardening (PR #961) added four
+    evidence-backed DISCOVERED gaps, each placed under a PROPOSED directive."""
+    program, register, _ = _load()
     gaps = {g["id"]: g for g in register["gaps"]}
     assert {f"C1-GAP-{n:04d}" for n in range(1, 27)} <= set(gaps)
-    assert set(gaps) - {f"C1-GAP-{n:04d}" for n in range(1, 27)} == {"C1-GAP-0027"}
+    added = set(gaps) - {f"C1-GAP-{n:04d}" for n in range(1, 27)}
+    assert added == {
+        "C1-GAP-0027",
+        "C1-GAP-0028",
+        "C1-GAP-0029",
+        "C1-GAP-0030",
+        "C1-GAP-0031",
+    }
+    discovered = {
+        "C1-GAP-0028": ("P1", "FG-C1-PG-RUNTIME-INTEGRITY-001"),
+        "C1-GAP-0029": ("P1", "FG-C1-PG-RUNTIME-INTEGRITY-001"),
+        "C1-GAP-0030": ("P2", "FG-C1-PG-RUNTIME-INTEGRITY-001"),
+        "C1-GAP-0031": ("P1", "FG-C1-RELEASE-WITHDRAWAL-001"),
+    }
+    proposed = {
+        d["id"]: d for d in program["implementation_roadmap"]["proposed_directives"]
+    }
+    for gid, (prio, directive) in discovered.items():
+        g = gaps[gid]
+        assert (g["priority"], g["assigned_directive"], g["status"]) == (
+            prio,
+            directive,
+            "DISCOVERED",
+        )
+        assert g["source_evidence"] and "PR #961" in g["description"]
+        assert proposed[directive]["status"] == "PROPOSED"
+        assert gid in proposed[directive]["source_gaps"]
     assert register["retired_gaps"] == []
     audit_priorities = [gaps[f"C1-GAP-{n:04d}"]["priority"] for n in range(1, 27)]
     assert {p: audit_priorities.count(p) for p in set(audit_priorities)} == {
@@ -481,11 +525,14 @@ def test_vocabularies_are_fixed() -> None:
 
 
 def test_selection_on_canonical_state_proposes_the_portal_release_boundary() -> None:
+    """With FG-C1-PORTAL-RELEASE-BOUNDARY-001 in review (C1-GAP-0002 PR_OPEN,
+    PR #961), selection no longer re-proposes it; the next P0 engineering gap
+    (C1-GAP-0001) leads."""
     proposals = cp.select_next(*_load())
     assert all(p["kind"] != "AUDIT" for p in proposals)  # executed audit not reselected
-    assert proposals[0]["id"] == "FG-C1-PORTAL-RELEASE-BOUNDARY-001"
-    assert proposals[0]["source_gaps"] == ["C1-GAP-0002"]
+    assert proposals[0]["source_gaps"] == ["C1-GAP-0001"]
     picked = {g for p in proposals for g in p["source_gaps"]}
+    assert "C1-GAP-0002" not in picked  # implementation PR open
     # production operations wait for founder authorization, not engineering
     assert not picked & {"C1-GAP-0013", "C1-GAP-0014", "C1-GAP-0015"}
     assert "C1-GAP-0023" not in picked  # reconciliation PR open

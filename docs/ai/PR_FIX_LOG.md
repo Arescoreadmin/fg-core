@@ -26872,3 +26872,11 @@ qualification, or governed-delivery semantics changed. Focused proof is in
   - A matrix of the production-scoped BFF credential (read, write, ingest, `portal:bff`) × 7 origins × session yields no operator read or write.
   - Activation, rollback and deployment containment are documented (§12). Containment is NOT_VERIFIED.
 - **F-04:** M20 was not genuinely equivalent: it survives only when no more than 25 newer versions are QA-approved but not FINAL. A test covering that scenario was added; M20 is killed.
+- **Governance snapshot tests (#961 CI shard):**
+  - `tests/tools/test_customer_one_program.py` asserted the post-C1-03 register snapshot, in which only C1-GAP-0002 is AUTHORIZED, only C1-GAP-0027 was added and every independent acceptance is NOT_STARTED.
+  - Two of its tests had failed in CI fg-full since this PR's first commit (C1-GAP-0002 → PR_OPEN), and a third since the four DISCOVERED gaps were added. No local campaign ran `tests/tools`.
+  - The tests now assert the new canonical state exactly:
+    - C1-GAP-0002 and C1-GAP-0023 are PR_OPEN; nothing is AUTHORIZED.
+    - C1-GAP-0002 is PENDING with PR #961; every other gap is NOT_STARTED.
+    - The added set is exactly {0027, 0028..0031}, each with its priority and PROPOSED directive.
+    - Selection leads with C1-GAP-0001 and never re-proposes C1-GAP-0002.
