@@ -116,20 +116,21 @@ def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
     assert set(by_status) <= {
         "TRIAGED",
         "AUTHORIZED",
-        "IMPLEMENTING",
         "PR_OPEN",
         "INDEPENDENT_VALIDATION_PENDING",
         "DISCOVERED",
     }
     assert by_status.get("AUTHORIZED", set()) == set()
     assert by_status.get("INDEPENDENT_VALIDATION_PENDING") == {"C1-GAP-0002"}
-    assert by_status.get("IMPLEMENTING", set()) | by_status.get("PR_OPEN", set()) == {
+    assert by_status.get("PR_OPEN", set()) == {
         "C1-GAP-0023",
         "C1-GAP-0028",
         "C1-GAP-0029",
     }
     assert by_status.get("DISCOVERED", set()) == {"C1-GAP-0032", "C1-GAP-0033"}
     by_id = {g["id"]: g for g in register["gaps"]}
+    assert by_id["C1-GAP-0028"]["assigned_pr"] == "#965"
+    assert by_id["C1-GAP-0029"]["assigned_pr"] == "#965"
     assert by_id["C1-GAP-0002"]["independent_acceptance_status"] == "PENDING"
     assert by_id["C1-GAP-0002"]["assigned_pr"] == "#961"
     assert all(

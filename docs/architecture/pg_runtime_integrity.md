@@ -168,6 +168,7 @@ The same ORM-before-migration mechanism affects other tables. A schema inventory
   - Campaign 2 (`87c1c71b0`): the tests were strengthened. M07r, M05q and M05h are killed.
   - M05 is equivalent at runtime: the gateway refuses a mismatched `X-Tenant-Id` before the handler. It is killed statically.
   - M14 was not executed (D-9).
+- **Relation to `tools/ci/check_connector_tenant_context.py`** (FG-ASSESSMENT-CONNECTOR-RLS-001, `make connector-tenant-context-check`): that existing guard is narrower and stricter for the three synchronous connector routes. It requires an explicit re-bind right after each commit and checks job transitions and admission locking. It is unchanged and still passes. The two are complementary: explicit re-binds remain valid under the lifetime binding.
 - **No exclusion list.**
 - **Limits:**
   - Calls are matched by name.
