@@ -121,22 +121,38 @@ def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
         "DISCOVERED",
     }
     assert by_status.get("AUTHORIZED", set()) == set()
-    assert by_status.get("INDEPENDENT_VALIDATION_PENDING") == {"C1-GAP-0002"}
-    assert by_status.get("PR_OPEN", set()) == {
-        "C1-GAP-0023",
+    # FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001: #965 merged (b0d39bea8) and
+    # its independent technical campaign ran without a closeout record, so
+    # C1-GAP-0028/0029 are INDEPENDENT_VALIDATION_PENDING (never ACCEPTED);
+    # C1-GAP-0001/0010 are in review on #966; C1-GAP-0034 is DISCOVERED (I-9).
+    assert by_status.get("INDEPENDENT_VALIDATION_PENDING") == {
+        "C1-GAP-0002",
         "C1-GAP-0028",
         "C1-GAP-0029",
     }
-    assert by_status.get("DISCOVERED", set()) == {"C1-GAP-0032", "C1-GAP-0033"}
+    assert by_status.get("PR_OPEN", set()) == {
+        "C1-GAP-0001",
+        "C1-GAP-0010",
+        "C1-GAP-0023",
+    }
+    assert by_status.get("DISCOVERED", set()) == {
+        "C1-GAP-0032",
+        "C1-GAP-0033",
+        "C1-GAP-0034",
+    }
     by_id = {g["id"]: g for g in register["gaps"]}
     assert by_id["C1-GAP-0028"]["assigned_pr"] == "#965"
     assert by_id["C1-GAP-0029"]["assigned_pr"] == "#965"
+    assert by_id["C1-GAP-0001"]["assigned_pr"] == "#966"
+    assert by_id["C1-GAP-0010"]["assigned_pr"] == "#966"
     assert by_id["C1-GAP-0002"]["independent_acceptance_status"] == "PENDING"
     assert by_id["C1-GAP-0002"]["assigned_pr"] == "#961"
+    pending = {"C1-GAP-0002", "C1-GAP-0028", "C1-GAP-0029"}
+    assert all(by_id[i]["independent_acceptance_status"] == "PENDING" for i in pending)
     assert all(
         g["independent_acceptance_status"] == "NOT_STARTED"
         for g in register["gaps"]
-        if g["id"] != "C1-GAP-0002"
+        if g["id"] not in pending
     )
     assert all(g["status"] not in ("ACCEPTED", "MERGED") for g in register["gaps"])
     cov = register["coverage"]
@@ -161,6 +177,7 @@ def test_audit_baseline_is_preserved_by_reconciliation() -> None:
         "C1-GAP-0031",
         "C1-GAP-0032",
         "C1-GAP-0033",
+        "C1-GAP-0034",
     }
     found_by_961 = {
         "C1-GAP-0028": ("P1", "FG-C1-PG-RUNTIME-INTEGRITY-001"),
@@ -562,13 +579,13 @@ def test_vocabularies_are_fixed() -> None:
 
 
 def test_selection_on_canonical_state_proposes_the_portal_release_boundary() -> None:
-    """With FG-C1-PORTAL-RELEASE-BOUNDARY-001 in review (C1-GAP-0002 PR_OPEN,
-    PR #961), selection no longer re-proposes it; the next P0 engineering gap
-    (C1-GAP-0001) leads."""
+    """With FG-C1-PORTAL-RELEASE-BOUNDARY-001 merged (#961) and
+    FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001 in review (C1-GAP-0001 and
+    C1-GAP-0010 PR_OPEN, #966), selection re-proposes neither."""
     proposals = cp.select_next(*_load())
     assert all(p["kind"] != "AUDIT" for p in proposals)  # executed audit not reselected
-    assert proposals[0]["source_gaps"] == ["C1-GAP-0001"]
     picked = {g for p in proposals for g in p["source_gaps"]}
+    assert not picked & {"C1-GAP-0001", "C1-GAP-0010"}  # I-2 PR open
     assert "C1-GAP-0002" not in picked  # implementation PR open
     # production operations wait for founder authorization, not engineering
     assert not picked & {"C1-GAP-0013", "C1-GAP-0014", "C1-GAP-0015"}
