@@ -545,5 +545,5 @@
       lane: "ci-assessment-security"
     - test_nodeid: "tests/test_assessment_multi_authority.py::test_5_one_finding_related_to_many_authorities_counts_once"
       lane: "ci-assessment-security"
-    - test_nodeid: "tests/test_assessment_multi_authority.py::test_cross_authority_relationships_are_direct_only_and_never_imply_compliance"
+    - test_nodeid: "tests/test_assessment_multi_authority.py::test_cross_authority_relationships_reuse_the_canonical_crosswalk_direct_only"
       lane: "ci-assessment-security"

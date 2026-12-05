@@ -363,47 +363,82 @@ def test_15_unsupported_mappings_never_become_compliance_claims() -> None:
     }
 
 
-def test_cross_authority_relationships_are_direct_only_and_never_imply_compliance() -> (
+def _crosswalk(
+    rid: str,
+    src: tuple[str, str, str],
+    dst: tuple[str, str, str],
+    *,
+    status: str = "active",
+    review: str = "approved",
+    tenant: str | None = None,
+) -> Any:
+    from datetime import datetime, timezone
+
+    from services.readiness.framework_mapping import models as cm
+
+    return cm.MappingRelationship(
+        relationship_id=rid,
+        source_control_id=src[2],
+        source_framework_id=src[0],
+        source_framework_version=src[1],
+        target_control_id=dst[2],
+        target_framework_id=dst[0],
+        target_framework_version=dst[1],
+        relationship_type=cm.MappingRelationshipType.EQUIVALENT,
+        mapping_status=cm.MappingStatus(status),
+        provenance=cm.MappingProvenance(
+            provenance_id=f"p-{rid}",
+            source_authority="test fixture",
+            mapping_rationale="synthetic",
+            mapping_origin="test",
+            mapping_version="1",
+            author_metadata={},
+            governance_metadata={},
+            framework_source_metadata={},
+        ),
+        compatibility=cm.MappingCompatibilityRecord(
+            source_framework_id=src[0],
+            source_version_tag=src[1],
+            target_framework_id=dst[0],
+            target_version_tag=dst[1],
+            is_compatible=True,
+            compatibility_notes="synthetic",
+            compatibility_metadata={},
+        ),
+        is_bidirectional=False,
+        created_by="test fixture",
+        created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        tenant_id=tenant,
+        mapping_review_status=cm.MappingReviewStatus(review),
+    )
+
+
+def test_cross_authority_relationships_reuse_the_canonical_crosswalk_direct_only() -> (
     None
 ):
-    rels = (
-        fm.CrossAuthorityRelationship(
-            "SYNTH-REG@1",
-            "Art.5(1)",
-            "SYNTH-MGMT@2024",
-            "A.5.15",
-            "EQUIVALENT_WITHIN_SCOPE",
-            "test",
-            "test fixture",
-            "synthetic",
-            "1",
-        ),
-        fm.CrossAuthorityRelationship(
-            "SYNTH-MGMT@2024",
-            "A.5.15",
-            "SYNTH-CERT@1",
-            "C-1",
-            "EQUIVALENT_WITHIN_SCOPE",
-            "test",
-            "test fixture",
-            "synthetic",
-            "1",
-        ),
-        fm.CrossAuthorityRelationship(
-            "SYNTH-REG@1",
-            "Art.5(1)",
-            "SYNTH-CERT@1",
-            "C-9",
-            "NOT_A_SEMANTIC",
-            "test",
-            "test fixture",
-            "synthetic",
-            "1",
-        ),
+    reg, mgmt, cert = (
+        ("SYNTH-REG", "1", "Art.5(1)"),
+        ("SYNTH-MGMT", "2024", "A.5.15"),
+        ("SYNTH-CERT", "1", "C-1"),
     )
-    direct = ai.direct_cross_authority_relationships("SYNTH-REG@1", "Art.5(1)", rels)
-    assert [(r["target_edition"], r["target_requirement"]) for r in direct] == [
-        ("SYNTH-MGMT@2024", "A.5.15")
-    ]  # no transitive hop to SYNTH-CERT, unknown semantics dropped
-    assert all(r["inferred_compliance"] is False for r in direct)
-    assert fm.CROSS_AUTHORITY_RELATIONSHIPS == ()
+    rels = (
+        _crosswalk("r1", reg, mgmt),
+        _crosswalk("r2", mgmt, cert),  # A -> B -> C must not become A -> C
+        _crosswalk("r3", reg, ("SYNTH-CERT", "1", "C-2"), review="pending"),
+        _crosswalk("r4", reg, ("SYNTH-CERT", "1", "C-3"), status="draft"),
+        _crosswalk("r5", reg, ("SYNTH-CERT", "1", "C-4"), tenant="tenant-b"),
+    )
+    direct = ai.direct_cross_authority_relationships(REG, "Art.5(1)", rels, tenant_id=T)
+    assert [(r["target_framework"], r["target_requirement"]) for r in direct] == [
+        ("SYNTH-MGMT", "A.5.15")
+    ]
+    assert all(
+        r["inferred_compliance"] is False and r["applied_to_findings"] is False
+        for r in direct
+    )
+    # Relating a finding to Art.5(1) never relates it to the crosswalk target.
+    intel = _run(
+        proposals={"f1": [{"framework": "SYNTH-REG", "control": "Art.5(1)"}]},
+        determinations=APPROVED_REG,
+    )
+    assert ai.accepted_framework_summary(intel) == {"SYNTH-REG": ["Art.5(1)"]}

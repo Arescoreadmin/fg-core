@@ -814,42 +814,9 @@ EVALUATION_SEMANTICS = frozenset(
 # FrostGate produces readiness and gap assessments only; formal audit,
 # attestation and certification are decisions of qualified external parties.
 FROSTGATE_CONCLUSIONS = frozenset({"READINESS_GAP_ASSESSMENT", "INTERNAL_EVALUATION"})
-CROSS_AUTHORITY_SEMANTICS = frozenset(
-    {
-        "EQUIVALENT_WITHIN_SCOPE",
-        "PARTIAL_OVERLAP",
-        "SUPPORTING_EVIDENCE",
-        "RELATED_NOT_EQUIVALENT",
-        "CONFLICTING",
-        "APPLICABILITY_DEPENDENT",
-        "UNVERIFIED",
-    }
-)
-
-
-@dataclass(frozen=True)
-class CrossAuthorityRelationship:
-    """A reviewed, directional, versioned relationship between requirements.
-
-    Never transitive and never a basis for inferring compliance.
-    """
-
-    source_edition: str
-    source_requirement: str
-    target_edition: str
-    target_requirement: str
-    semantics: str
-    rationale: str
-    reviewer: str
-    limitations: str
-    version: str
-
-    def to_dict(self) -> dict[str, object]:
-        return {k: getattr(self, k) for k in self.__dataclass_fields__}
-
-
-# No cross-authority relationship has been reviewed and approved (I-9).
-CROSS_AUTHORITY_RELATIONSHIPS: tuple[CrossAuthorityRelationship, ...] = ()
+# Cross-authority relationships are not modelled here: the canonical,
+# tenant-scoped, reviewed and versioned model is
+# services.readiness.framework_mapping.models.MappingRelationship.
 
 
 _EDITION_ACTIVATION_AUTHORITY = (

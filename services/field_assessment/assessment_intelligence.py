@@ -44,11 +44,14 @@ from typing import Any
 
 from services.governance.report import framework_mappings as _framework_registry
 from services.governance.report.framework_mappings import (
-    CROSS_AUTHORITY_SEMANTICS,
     FROSTGATE_CONCLUSIONS,
-    CrossAuthorityRelationship,
     FrameworkEdition,
     edition_can_validate,
+)
+from services.readiness.framework_mapping.models import (
+    MappingRelationship,
+    MappingReviewStatus,
+    MappingStatus,
 )
 
 
@@ -974,27 +977,58 @@ def evaluate_control_proposals(
 
 
 def direct_cross_authority_relationships(
-    edition_id: str,
+    edition: FrameworkEdition,
     requirement: str,
-    relationships: Sequence[CrossAuthorityRelationship] | None = None,
+    relationships: Sequence[MappingRelationship],
+    *,
+    tenant_id: str,
 ) -> list[dict[str, Any]]:
-    """Reviewed relationships starting at one requirement — never transitive.
+    """Approved crosswalk entries that start at one requirement — direct only.
 
-    Informational only: no relationship here relates a finding to the target
-    requirement or implies compliance with the target authority.
+    Reuses the canonical crosswalk model (services.readiness.framework_mapping).
+    Only ACTIVE relationships with an APPROVED review, in platform or this
+    tenant's scope, are returned. Nothing is followed transitively, nothing is
+    applied to findings and nothing implies compliance with the target.
     """
-    rels = (
-        _framework_registry.CROSS_AUTHORITY_RELATIONSHIPS
-        if relationships is None
-        else relationships
-    )
-    return [
-        dict(r.to_dict(), inferred_compliance=False, applied_to_findings=False)
-        for r in rels
-        if r.source_edition == edition_id
-        and r.source_requirement == requirement
-        and r.semantics in CROSS_AUTHORITY_SEMANTICS
-    ]
+    out: list[dict[str, Any]] = []
+    here = (edition.framework, edition.version, requirement)
+    for r in relationships:
+        if r.mapping_status != MappingStatus.ACTIVE:
+            continue
+        if r.mapping_review_status != MappingReviewStatus.APPROVED:
+            continue
+        if r.tenant_id not in (None, tenant_id):
+            continue
+        source = (
+            r.source_framework_id,
+            r.source_framework_version,
+            r.source_control_id,
+        )
+        target = (
+            r.target_framework_id,
+            r.target_framework_version,
+            r.target_control_id,
+        )
+        if source == here:
+            other = target
+        elif r.is_bidirectional and target == here:
+            other = source
+        else:
+            continue
+        out.append(
+            {
+                "relationship_id": r.relationship_id,
+                "relationship_type": r.relationship_type.value,
+                "target_framework": other[0],
+                "target_version": other[1],
+                "target_requirement": other[2],
+                "rationale": r.provenance.mapping_rationale,
+                "authority_level": r.mapping_authority_level.value,
+                "inferred_compliance": False,
+                "applied_to_findings": False,
+            }
+        )
+    return sorted(out, key=lambda x: (x["target_framework"], x["target_requirement"]))
 
 
 # ---------------------------------------------------------------------------
