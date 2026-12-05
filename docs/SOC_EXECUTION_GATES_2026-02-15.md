@@ -9568,3 +9568,42 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 **Pre-existing defects proposed separately:** C1-GAP-0028, 0029, 0030 and 0031.
 
 **No migration, no workflow change.**
+
+## 2026-12-05 - fix(postgres): schema and tenant transaction integrity (FG-C1-PG-RUNTIME-INTEGRITY-001, C1-GAP-0028/0029)
+
+**Scope:**
+- `api/field_assessment.py`: `_resolve_caller_tenant` binds the request session for its lifetime to the server-resolved, actor-checked tenant (`api.db.bind_tenant_session`, transaction-local `set_config` re-applied at each transaction start of that Session only).
+- `api/db_models_governance_report.py`: report content columns are JSONB on PostgreSQL.
+- **Migration 0215** (forward-only, governed runner, 5 s lock timeout):
+  - converts `json` report columns to `jsonb` only when every report keeps its verification identity;
+  - otherwise aborts with nothing applied;
+  - re-checks the column types, NOT NULL, RLS + FORCE RLS and the immutability trigger.
+- **CI workflow change:** `.github/workflows/ci.yml` PostgreSQL 16 and 18 proof steps run `tests/test_pg_runtime_integrity_postgres.py` and `tests/test_report_jsonb_migration_postgres.py`.
+- Structural guard `tools/ci/check_tenant_transaction_context.py` (fg-security lane via INV-TENANT-TXN-001).
+
+**Security effect:**
+- Committed Field Assessment writes no longer answer 500 under forced RLS.
+- The tenant never comes from client input.
+- Pooled connections never carry a tenant.
+- Report QA approval works on PostgreSQL without weakening the immutability trigger or RLS.
+- No report is re-signed or re-hashed.
+
+**Not changed:** release authorization, runtime role separation, legacy grant sessions (C1-GAP-0030, D-9), production state (NOT_VERIFIED; no production migration).
+
+## 2026-12-05 - fix(postgres): hardening of FG-C1-PG-RUNTIME-INTEGRITY-001 (PR #965, H-01..H-10)
+
+**Scope:**
+- **Migration 0215** (unmerged; it changes no merged migration): takes `LOCK ... IN SHARE MODE` before its identity preflight, so concurrent writers cannot slip past it.
+- `api/db_models_governance_report.py` refuses report content that PostgreSQL JSONB would return changed.
+- `api/db.py` adds `release_tenant_session`, called by `api/deps.py` `auth_ctx_db_session` when the request session closes.
+- The structural guard's analysis is extended: aliases, re-assignment, body mappings and route client parameters.
+- **CI workflow change:** the PostgreSQL 16 and 18 proof steps also run `tests/test_report_signature_continuity_postgres.py` and `tests/test_pg_fault_injection_postgres.py`.
+- New read-only runbook: `docs/runbooks/fg_c1_0215_production_preflight.md`, with SQL. It was never executed against production.
+
+**Security effect:**
+- Signatures verify valid to valid across processes and through 0215.
+- No report written after the change can become unverifiable.
+- The request tenant binding ends when the session closes.
+- The tenant-header mutant is killed below the gateway.
+
+**Not changed:** production state (NOT_VERIFIED), legacy grant sessions (D-9), commercial gate (NO_GO).

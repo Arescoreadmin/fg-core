@@ -27,16 +27,11 @@ customer request runs over HTTP on the restricted role.  The owner
 connection is used only for schema construction (api.db.init_db), synthetic
 seeding and the existing QUALIFIED-decision helper.
 
-PRE-EXISTING defects (FG-C1-PORTAL-RELEASE-BOUNDARY-001 hardening H-04,
-reproduced identically on the baseline ba0ee590f and on PostgreSQL 16 and 18
-with the canonical construct_schema path):
-  * governance_reports.report_json is ``json`` (ORM JSON before migration
-    0055's JSONB), so the 0083 immutability trigger raises ``operator does
-    not exist: json = json`` on every UPDATE of a finalized report.  The
-    harness aligns the column to the migration's JSONB; the repair needs a
-    governed migration and is proposed separately (not fixed here);
-  * legacy grant sessions never validate on PostgreSQL (the BFF disables
-    grant login in production; proposed separately).
+Schema and transaction defects found by hardening H-04 (C1-GAP-0028 json
+report columns, C1-GAP-0029 post-commit tenant context) are repaired by
+FG-C1-PG-RUNTIME-INTEGRITY-001: the harness (tests/pg_runtime_support.py)
+builds the canonical schema and no longer alters it. Legacy grant sessions
+still do not validate on PostgreSQL (C1-GAP-0030, pending a founder decision).
 Fixed in this change: the post-commit refresh in engagement PATCH and in the
 report-version create / submit-for-review / approve routes now re-binds the
 tenant (previously 500 under forced RLS).
@@ -52,153 +47,29 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
+from sqlalchemy import text
 
 BASE = "/field-assessment/engagements"
 PORTAL = {"X-Portal-Source": "client-portal"}
 
 
-def _pg_url() -> str:
-    from tests.test_rls_fail_closed_postgres import _db_url
-
-    return _db_url()
-
-
 @pytest.fixture(scope="module")
 def pg() -> Iterator[SimpleNamespace]:
-    su = create_engine(_pg_url(), future=True)
-    from tests.test_rls_fail_closed_postgres import assert_expected_pg_major
+    from tests.pg_runtime_support import restricted_runtime
 
-    assert_expected_pg_major(su)
-    role, password = f"fg_app_cdb_{uuid.uuid4().hex[:8]}", uuid.uuid4().hex
-    with su.begin() as conn:
-        conn.execute(
-            text(
-                f"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER"
-                " NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT"
+    with restricted_runtime("cdb") as ns:
+        # FG-C1-PG-RUNTIME-INTEGRITY-001 (C1-GAP-0028) is repaired: the
+        # canonical construction path yields JSONB and the harness asserts it
+        # instead of aligning the column.
+        types = dict(
+            ns.owner_sql(
+                "SELECT column_name, data_type FROM information_schema.columns"
+                " WHERE table_name = 'governance_reports'"
+                " AND column_name IN ('report_json', 'section_hashes')"
             )
         )
-    owner_url = su.url.render_as_string(hide_password=False)
-    runtime_url = (
-        make_url(owner_url)
-        .set(username=role, password=password)
-        .render_as_string(hide_password=False)
-    )
-    from tests.test_report_proof import _synthetic as S
-
-    mp = pytest.MonkeyPatch()
-    mp.setenv("FG_ENV", "test")
-    mp.setenv("FG_DB_BACKEND", "postgres")
-    mp.setenv("FG_AUTH_ENABLED", "1")
-    mp.setenv("FG_API_KEY", "")
-    mp.setenv("FG_DB_URL", runtime_url)
-    mp.setenv("FG_DB_MIGRATION_URL", owner_url)
-    mp.setenv("FG_KEY_PEPPER", f"synthetic-test-pepper-{uuid.uuid4().hex}")
-    mp.setenv("FG_AUTH0_DOMAIN", "test.auth0.com")
-    mp.setenv("FG_REPORT_SIGNING_KEY", S.SIGNING_KEY_HEX)
-    from api.db import init_db, reset_engine_cache
-
-    reset_engine_cache()
-    try:
-        init_db()
-        # PRE-EXISTING schema drift (reported, not fixed here): the ORM declares
-        # governance_reports.report_json as generic JSON, so create_all builds a
-        # ``json`` column before migration 0055 (JSONB) is skipped by IF NOT
-        # EXISTS; the 0083 immutability trigger's ``json IS DISTINCT FROM json``
-        # then fails every UPDATE of a finalized report (QA approval -> 500).
-        # Align the harness with the authoritative migration schema.
-        with su.begin() as conn:
-            col_type = conn.execute(
-                text(
-                    "SELECT data_type FROM information_schema.columns"
-                    " WHERE table_name = 'governance_reports'"
-                    " AND column_name = 'report_json'"
-                )
-            ).scalar_one()
-            pytest.report_json_column_type_before_alignment = col_type  # type: ignore[attr-defined]
-            if col_type == "json":
-                conn.execute(
-                    text(
-                        "ALTER TABLE governance_reports ALTER COLUMN report_json"
-                        " TYPE jsonb USING report_json::jsonb"
-                    )
-                )
-        tenants = {w: f"syn-cdb-{w.lower()}-{uuid.uuid4().hex[:8]}" for w in "AB"}
-        with su.begin() as conn:
-            for t in tenants.values():
-                conn.execute(
-                    text(
-                        "INSERT INTO tenants (tenant_id, display_name, lifecycle_state)"
-                        " VALUES (:t, :dn, 'active') ON CONFLICT DO NOTHING"
-                    ),
-                    {"t": t, "dn": f"Synthetic {t}"},
-                )
-                conn.execute(
-                    text(
-                        "INSERT INTO tenant_entitlements"
-                        " (id, tenant_id, capability, granted_by, granted_at)"
-                        " VALUES (:i, :t, 'portal.access', 'syn', now())"
-                        " ON CONFLICT DO NOTHING"
-                    ),
-                    {"i": uuid.uuid4().hex, "t": t},
-                )
-        from fastapi.testclient import TestClient
-
-        from api.auth_scopes import mint_key
-        from api.main import build_app
-        from tests._assurance_actors import install_human_actors
-
-        app = install_human_actors(build_app(auth_enabled=True))
-        author = {
-            w: mint_key(
-                "governance:read",
-                "governance:write",
-                "governance:qa_approve",
-                tenant_id=t,
-            )
-            for w, t in tenants.items()
-        }
-        bff = {
-            w: mint_key("governance:read", "portal:bff", tenant_id=t)
-            for w, t in tenants.items()
-        }
-
-        def client(**headers: str) -> TestClient:
-            return TestClient(app, headers=headers, raise_server_exceptions=False)
-
-        def as_owner(fn: Any, *a: Any, **kw: Any) -> Any:
-            """Seed/test-helper writes on the owner connection (bypasses RLS)."""
-            mp.setenv("FG_DB_URL", owner_url)
-            reset_engine_cache()
-            try:
-                return fn(*a, **kw)
-            finally:
-                mp.setenv("FG_DB_URL", runtime_url)
-                reset_engine_cache()
-
-        def owner_sql(sql: str, **params: Any) -> list[Any]:
-            with su.connect() as conn:
-                return list(conn.execute(text(sql), params))
-
-        yield SimpleNamespace(
-            su=su,
-            role=role,
-            tenants=tenants,
-            author=author,
-            bff=bff,
-            client=client,
-            as_owner=as_owner,
-            owner_sql=owner_sql,
-        )
-    finally:
-        reset_engine_cache()
-        mp.undo()
-        reset_engine_cache()
-        with su.begin() as conn:
-            conn.execute(text(f"DROP OWNED BY {role}"))
-            conn.execute(text(f"DROP ROLE {role}"))
-        su.dispose()
+        assert types == {"report_json": "jsonb", "section_hashes": "jsonb"}, types
+        yield ns
 
 
 def _engagement(pg: SimpleNamespace, w: str = "A") -> dict[str, Any]:

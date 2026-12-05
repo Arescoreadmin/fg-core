@@ -41,6 +41,8 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.pool import NullPool
 
+from tests.release_authority_support import AFTER_0212, HEAD
+
 REPO = Path(__file__).resolve().parents[1]
 FUTURE = "2099-01-01T00:00:00+00:00"
 
@@ -311,7 +313,7 @@ def test_historical_0212_schema_upgrades_and_converges(
     code, ev = cluster.migrate(db)
     assert (code, ev["applied"], ev["ledger_before"]) == (
         0,
-        ["0213", "0214"],
+        AFTER_0212,
         "required_migration_missing",
     )
     assert cluster.fingerprint(db) == cluster.fingerprint(current[0])
@@ -364,7 +366,7 @@ def test_failed_migration_rolls_back_and_a_retry_succeeds(
     assert "division" not in json.dumps(ev)
     assert cluster.fingerprint(db) == before  # 0213 and the injected DDL rolled back
     code, ev = cluster.migrate(db)
-    assert (code, ev["applied"]) == (0, ["0213", "0214"])
+    assert (code, ev["applied"]) == (0, AFTER_0212)
 
 
 def test_concurrent_migrators_apply_each_migration_once(
@@ -384,7 +386,7 @@ def test_concurrent_migrators_apply_each_migration_once(
     for t in threads:
         t.join(120)
     assert [c for c, _ in results] == [0, 0], results
-    assert sorted(v for _, ev in results for v in ev["applied"]) == ["0213", "0214"]
+    assert sorted(v for _, ev in results for v in ev["applied"]) == AFTER_0212
     assert cluster.sql(
         db, "SELECT count(*) FROM schema_migrations WHERE version = '0213'"
     ) == [(1,)]
@@ -475,7 +477,7 @@ def test_restricted_runtime_refuses_incompatible_schemas_without_touching_them(
 ) -> None:
     cases = {
         "schema_missing": None,
-        "required_migration_missing": "DELETE FROM schema_migrations WHERE version = '0214'",
+        "required_migration_missing": f"DELETE FROM schema_migrations WHERE version = '{HEAD}'",
         "ledger_gap": "DELETE FROM schema_migrations WHERE version = '0100'",
         "ledger_inconsistent": "INSERT INTO schema_migrations (version) VALUES ('0100a')",
         "required_object_missing": "DROP TABLE tenant_credentials CASCADE",

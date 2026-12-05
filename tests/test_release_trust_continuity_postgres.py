@@ -32,6 +32,9 @@ import api.schema_migrator as sm
 from api import release_protocol as rp
 from api.schema_migrator import run
 from tests.release_authority_support import (
+    AFTER_0213,
+    HEAD,
+    NEXT,
     FileReplayRegister,
     Key,
     SyntheticExecutionAttestor,
@@ -146,7 +149,7 @@ def test_restore_before_signer_revocation_cannot_restore_the_revoked_signer(
     assert (code, ev["revocation_effective"]) == (0, "register"), ev
     restore(gov, snap)
     assert db_rows(gov)["revocations"] == 0  # the restore removed it
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()  # fresh release id, compromised signer
         before = gov.state()
         code, ev = gov.apply(appr, att)
@@ -184,7 +187,7 @@ def test_restore_before_signer_revocation_cannot_restore_the_revoked_signer(
 def test_restore_before_release_revocation_keeps_the_release_revoked(
     gov: Gov,
 ) -> None:
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, st = gov.release()
         snap = snapshot(gov)
         rev = gov.trust.revocation(
@@ -210,7 +213,7 @@ def test_restore_before_trust_update_cannot_roll_back_the_policy(gov: Gov) -> No
     code, ev = trust_update(gov, update)
     assert (code, ev["trust_policy_version"]) == (0, 2), ev
     restore(gov, snap)  # back to policy v1 (approver-1 trusted there)
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()  # v1 approval by the rotated-out key
         before = gov.state()
         code, ev = gov.apply(appr, att)
@@ -347,7 +350,7 @@ def test_forged_policy_in_both_database_and_register_fails_chain_verification(
 def test_conflicting_or_reset_external_authority_fails_closed(gov: Gov) -> None:
     st = gov.status()
     original = gov.register.snapshot()
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         # 1. the register is reset (state lost or reinitialized)
         reset = json.loads(json.dumps(original))
@@ -386,7 +389,7 @@ def test_substituted_policy_at_the_register_is_a_conflict(gov: Gov) -> None:
     state = gov.register.snapshot()
     state["databases"][st["database_id"]]["policies"] = [other]
     gov.register.overwrite(state)
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         before = gov.state()
         code, ev = gov.apply(appr, att)
@@ -399,7 +402,7 @@ def test_unavailable_external_authority_blocks_every_governed_operation(
 ) -> None:
     st = gov.status()
     gov.register.fail_on = {"security_state"}
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         before = gov.state()
         assert gov.apply(appr, att)[1]["code"] == "replay_authority_unavailable"
@@ -493,7 +496,7 @@ def test_revocation_effective_at_register_when_database_step_fails(gov: Gov) -> 
         code, ev = revoke(gov, rev, env=gov.env(FG_MIGRATOR_LOCK_TIMEOUT_SECONDS="1"))
     assert (code, ev["code"]) == (7, "revocation_recorded_externally"), ev
     assert db_rows(gov)["revocations"] == 0
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         before = gov.state()
         assert gov.apply(appr, att)[1]["code"] == "revocation_rollback_detected"
@@ -565,7 +568,7 @@ def test_trust_update_completes_after_an_interrupted_database_step(gov: Gov) -> 
     assert len(gov.register.security_state(st["database_id"]).policies) == 2
     assert db_rows(gov)["policies"] == 1
     # every other operation refuses while the database lags the register
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         assert gov.apply(appr, att)[1]["code"] == "trust_policy_rollback_detected"
     # the interrupted update's single-use release id is consumed: the
@@ -595,7 +598,7 @@ def test_authority_loss_after_admission_leaves_no_effect_and_requires_recovery(
             return super().security_state(database_id)
 
     reg = DropsAfterReserve(gov.register.path)
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         catalog = gov.cl.fingerprint(gov.db)
         code, ev = gov.apply(appr, att, auth=gov.auth(register=reg))
@@ -625,7 +628,7 @@ def _empty_authority(world: dict[str, Any]) -> tuple[str, Any]:
             "FG_ENV": "test",
         },
     )
-    assert code == 0 and ev["database_head_after"] == "0214", ev
+    assert code == 0 and ev["database_head_after"] == HEAD, ev
     return db, cl
 
 
@@ -816,7 +819,10 @@ def test_declared_disposable_database_is_constructible_by_a_production_profile(
         text=True,
         timeout=120,
     )
-    assert out.returncode == 0 and "Applied migrations: 0214" in out.stdout, out.stderr
+    assert (
+        out.returncode == 0
+        and "Applied migrations: " + ", ".join(AFTER_0213) in out.stdout
+    ), out.stderr
     # a different marker value is not a declaration
     db2 = cl.create_db(template=world["t0213"])
     cl.sql(db2, f"COMMENT ON DATABASE {db2} IS 'disposable'")
@@ -1036,7 +1042,7 @@ def test_compatible_production_boot_issues_no_ddl_and_missing_tables_refuse(
 def _measure(g: Gov) -> dict[str, Any]:
     return {
         "table": g.cl.sql(
-            g.db, "SELECT to_regclass('public.zz_synthetic_0215') IS NOT NULL"
+            g.db, f"SELECT to_regclass('public.zz_synthetic_{NEXT}') IS NOT NULL"
         )[0][0],
         "ledger": [
             r[0]
@@ -1106,7 +1112,7 @@ def test_execution_fences_are_independent_and_each_sufficient(
             real(conn, **kw)
 
         monkeypatch.setattr(sm, "_transition", transition)
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         monkeypatch.setattr(gov.register, "reserve", _replace_attempt(gov))
         before = _measure(gov)
@@ -1140,7 +1146,7 @@ def test_postflight_detects_incomplete_or_misreported_execution(
 
     def faulty(conn: Any, **kw: Any) -> list[str]:
         if fault == "omitted":
-            return ["0215"]  # claims it applied 0215, applied nothing
+            return [NEXT]  # claims it applied NEXT, applied nothing
         applied = real(conn, **kw)
         if fault == "wrong_return":
             return applied + ["0299"]
@@ -1158,7 +1164,7 @@ def test_postflight_detects_incomplete_or_misreported_execution(
             raise RuntimeError("receipt store unavailable")
 
         monkeypatch.setattr(sm, "_insert_receipt", broken)
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         before = _measure(gov)
         code, ev = gov.apply(appr, att)
@@ -1187,7 +1193,7 @@ def test_postflight_detects_incomplete_or_misreported_execution(
 
 def test_execution_attestation_authenticates_the_committed_receipt(gov: Gov) -> None:
     T = gov.trust
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         code, ev = gov.apply(
             appr, att, auth=gov.auth(attestor=SyntheticExecutionAttestor(T.executor))
@@ -1253,7 +1259,7 @@ def test_execution_attestation_failure_is_never_reported_as_authenticated(
     attestor = SyntheticExecutionAttestor(
         gov.trust.executor, fail=failure == "unavailable", tamper=failure == "tampered"
     )
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         code, ev = gov.apply(appr, att, auth=gov.auth(attestor=attestor))
     assert code == 7 and ev["result"] == "committed", ev
@@ -1274,7 +1280,7 @@ def test_receipts_bind_the_security_state_they_ran_under(gov: Gov) -> None:
         kind="signer", subject="retired-1", database_id=st["database_id"]
     )
     assert revoke(gov, rev)[0] == 0
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         assert gov.apply(appr, att)[0] == 0
         code, export = run(["--export-receipts"], gov.env())

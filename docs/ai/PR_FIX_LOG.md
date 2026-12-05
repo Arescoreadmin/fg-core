@@ -26880,3 +26880,49 @@ qualification, or governed-delivery semantics changed. Focused proof is in
     - C1-GAP-0002 is PENDING with PR #961; every other gap is NOT_STARTED.
     - The added set is exactly {0027, 0028..0031}, each with its priority and PROPOSED directive.
     - Selection leads with C1-GAP-0001 and never re-proposes C1-GAP-0002.
+
+## fix(postgres): FG-C1-PG-RUNTIME-INTEGRITY-001 — schema and tenant transaction integrity (C1-GAP-0028, C1-GAP-0029)
+
+- **Root cause 1 (C1-GAP-0028):**
+  - The ORM declared `governance_reports.report_json` and `section_hashes` as generic JSON.
+  - `construct_schema` runs `create_all` before migrations, so 0055 and 0064 never applied their JSONB.
+  - The 0083 immutability trigger then failed on `json = json`, so QA approval returned 500.
+  - Reproduced on `c90ffe0db`, PostgreSQL 16.13 and 18.4.
+- **Fix 1:**
+  - The ORM declares a PostgreSQL JSONB variant.
+  - Migration 0215 converts `json` to `jsonb` after a recursive identity preflight. It aborts with nothing applied on exponent-form floats, negative zero, duplicate keys, unsupported types, dependent views or lock timeout.
+  - No-op without rewrite when the column is already JSONB.
+  - Declares compatibility with head 0214.
+- **Root cause 2 (C1-GAP-0029):**
+  - The RLS tenant setting is transaction-local.
+  - Fifteen routes accessed the session after commit (refresh, or a lazy reload of expired attributes) without a tenant, and answered 500 after the mutation had committed.
+- **Fix 2:**
+  - `_resolve_caller_tenant` binds `request.state.db_session` for its lifetime through the existing `api.db.bind_tenant_session`, with the tenant from server-side authentication checked against the actor.
+  - Structural guard `tools/ci/check_tenant_transaction_context.py` (TTC001–TTC004).
+- **Tests:**
+  - `tests/test_pg_runtime_integrity_postgres.py`: all 15 sites, tenant integrity, concurrency, pool hygiene, single recording.
+  - `tests/test_report_jsonb_migration_postgres.py`: upgrade with identity preservation, fail-closed cases, retry, compatibility.
+  - `tests/security/test_tenant_transaction_context_guard.py`.
+  - The disclosure PostgreSQL fixture no longer aligns the column; it asserts JSONB.
+- **Test maintenance:** the release-authority suites derive the head and the next synthetic migration version from the repository. They had hard-coded 0214 as head and used 0215 as a free synthetic slot.
+- **Not changed:**
+  - C1-GAP-0030: legacy grant sessions still fail closed; founder decision D-9 needed.
+  - No production action.
+
+## fix(postgres): FG-C1-PG-RUNTIME-INTEGRITY-001 — hardening H-01..H-10 (PR #965)
+
+- **H-01 continuity:** the cross-process proof had compared invalid with invalid, because `TrustBindingFake` keys are per-process.
+  - Fixed: a stable synthetic identity (`tests/stable_trust_identity.py`) is used through the canonical `TrustBindingAuthority`.
+  - `tests/test_report_signature_continuity_postgres.py` signs in one process and verifies in others before and after 0215: valid to valid. An independent verifier agrees; tampered rows and a wrong key fail.
+- **H-02 migration and new content:** review found two defects.
+  - A writer could commit between the 0215 preflight and the `ALTER`. 0215 now takes SHARE before the preflight.
+  - New reports holding floats ≥ 1e16, `-0.0` or non-finite values would be unverifiable on JSONB. The ORM now refuses them (`unrepresentable_number_path`).
+  - New tests: the race, a late incompatible row, interruption and retry, catalog preservation, the refusal rule against the real round trip, `section_hashes`, and the read-only preflight SQL.
+  - Runbook added: `docs/runbooks/fg_c1_0215_production_preflight.md`.
+- **H-03:** `api.db.release_tenant_session` is called by `api.deps.auth_ctx_db_session` at close. Helper and restricted-role tests cover rebinding, savepoints, release, privileged separation, ORM refresh and ambiguous authority.
+- **H-04:** a resolver trust-boundary test kills M05, M05q and M05h at runtime. The gateway defers the header check for platform admins, so the earlier "equivalent" claim was withdrawn.
+- **H-06:** `tests/test_pg_fault_injection_postgres.py` runs executed fault injection (classes A–J) on both majors.
+- **H-07:** the guard now covers aliases, re-assignment, body mappings and route client parameters.
+- **H-09:** C1-GAP-0032 reclassified to VERIFICATION_REQUIRED (static only); C1-GAP-0033 re-derived identically.
+- **Mutation:** 38 of 38 killed.
+- **H-05:** the intermittent failure is UNRESOLVED (56 runs, not reproduced).

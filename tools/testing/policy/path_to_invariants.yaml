@@ -10,6 +10,7 @@ security/:
 api/db.py:
   - "INV-SCHEMA-AUTHORITY-001"
   - "INV-RELEASE-TRUST-CONTINUITY-001"
+  - "INV-TENANT-TXN-001"
 api/schema_authority.py:
   - "INV-SCHEMA-AUTHORITY-001"
 api/schema_migrator.py:
@@ -35,3 +36,13 @@ api/middleware/portal_scope.py:
   - "INV-DISCLOSURE-001"
 apps/portal/lib/coreDisclosureAllowlist.ts:
   - "INV-DISCLOSURE-001"
+api/field_assessment.py:
+  - "INV-TENANT-TXN-001"
+tools/ci/check_tenant_transaction_context.py:
+  - "INV-TENANT-TXN-001"
+api/deps.py:
+  - "INV-TENANT-TXN-001"
+api/db_models_governance_report.py:
+  - "INV-REPORT-JSONB-001"
+migrations/postgres/0215_governance_report_jsonb_integrity.sql:
+  - "INV-REPORT-JSONB-001"

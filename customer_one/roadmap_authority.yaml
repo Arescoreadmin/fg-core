@@ -86,76 +86,6 @@ next_sequence:
     status: NEXT
     note: "Non-engineering. Tasks: design partner scheduled, price locked ($5k), packet complete, Stripe proven, founder review; closure remains gated by FG_RESULT_TRUTH_GATE acceptance gates."
 
-  - id: "FG-C1-PORTAL-RELEASE-BOUNDARY-001"
-    title: "FG-C1-PORTAL-RELEASE-BOUNDARY-001 — Canonical fail-closed, release-controlled customer read model for the portal (program FG-CUSTOMER-ONE-001, phase C1-05)"
-    work_class: "FOUNDER_AUTHORIZED"
-    status: NEXT
-    priority: "P0 (security blocker)"
-    program: "FG-CUSTOMER-ONE-001"
-    milestone: "C1-05"
-    proposal_ref: "I-1 (docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001_REPORT.md section 7.1)"
-    source_gaps: ["C1-GAP-0002"]
-    authorized_by: >
-      Founder (directive FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001, 2026-12-03, section 7).
-      Effective only on the founder-approved merge of this entry; preparing it is
-      not authorization.
-    freeze_law_basis: >
-      Criterion (1): closes a Customer-One blocker with evidence. C1-GAP-0002 (P0,
-      security blocker) was reproduced by the C1-02 audit's executed portal surface
-      probe, Customer Zero journey and real-portal browser run (gap register
-      EV-AUD-0001, EV-AUD-0002, EV-AUD-0003). Before any QA approval a grant-bound
-      customer portal session read 14 unreleased findings (including findings with
-      tampered evidence), audit events with actor and reason codes, scan jobs,
-      governance decisions, exceptions, risk acceptances and portal grants, and the
-      engagement record exposed assessor_id; only report content was gated by the
-      release decision. Tenant and engagement isolation held (403). Criterion (2)
-      is NOT claimed. This entry is not evidence of operational acceptance or
-      production readiness.
-    architecture_declaration: >
-      This subsystem is NOT standalone. It is a tenant-scoped component of the
-      Field Assessment Engagement Substrate.
-    scope: >
-      Development and test only. One canonical customer read model in core for
-      Field Assessment engagement data served to portal-origin sessions: an
-      explicit allowlist of customer-visible engagement sub-resources; findings,
-      evidence, observations and scan results served only from the released
-      (FINAL, QA-approved) snapshot unless the engagement explicitly enables
-      customer draft review under the existing draft-access policy, in which case
-      the content is labelled draft; operator-internal records (audit events, scan
-      jobs, governance decisions, exceptions, risk acceptances, portal grants,
-      connector schedules and similar) denied or served only through a reviewed
-      customer projection; assessor identity, internal actor identifiers and
-      internal reason codes never returned to portal origin; the portal BFF
-      allowlist narrowed to match core; the portal UI shows only released content
-      and labels draft review. Unknown or new sub-resources fail closed. Must
-      preserve the draft review policy, tenant and engagement isolation and RLS,
-      the result truth gate and independent report QA, provenance and custody
-      verification, governed delivery (including idempotency and the existing
-      operator_direct path), customer identity and named-user session boundaries
-      (api/middleware/portal_scope.py) and the release lane's PostgreSQL proof.
-      Any migration must be additive with forced RLS. Does NOT authorize portal
-      governed delivery (C1-GAP-0003), customer remediation writes (C1-GAP-0005),
-      customer input workflows (C1-GAP-0004), any other proposed C1 directive,
-      production deployment, production database access, processing of real
-      customer data, spending, or any change to FG_RESULT_TRUTH_GATE gates, the
-      release authority program or any security requirement.
-    acceptance:
-      - "Before the report is FINAL, portal-origin sessions receive 403 or an empty released view for findings, evidence, observations and scan results, unless customer draft review is explicitly enabled for the engagement; draft content is labelled draft"
-      - "Audit events, scan jobs, governance decisions, exceptions, risk acceptances, portal grants and other operator-internal records are not customer-visible, or are served only through a reviewed customer projection"
-      - "Assessor identity, internal actor identifiers and internal reason codes are never returned to portal origin"
-      - "Core holds one explicit customer-visible allowlist; a parametrized test enumerates every registered GET route under /field-assessment/engagements/{id} and fails if a route is neither allowlisted nor denied to portal origin (new routes fail closed)"
-      - "The portal BFF allowlist matches the core allowlist, and a test fails if they diverge"
-      - "Content shown to the customer after release equals the QA-approved snapshot"
-      - "Grant-bound and pnu1 named-user variants are both covered; cross-tenant and cross-engagement negative tests still return 403"
-      - "Any new table has PostgreSQL RLS tests under a non-owner, non-BYPASSRLS role, running in required CI"
-      - "A re-run of the C1-02 portal surface probe shows no unreleased or internal record readable before release, with a route-by-route customer visibility matrix generated from the app"
-      - "A real-browser run shows dashboard counts withheld before release and only released content after it"
-      - "Existing draft-access, report QA, truth gate, provenance, governed delivery and named-user session tests pass unweakened; every mutation introduced emits an audit event"
-    estimated_effort: "M, 3-5 engineer-days (audit estimate; low-medium confidence)"
-    independent_acceptance: >
-      Required after merge. Merging does not close C1-GAP-0002; it moves to
-      independent validation and needs independent acceptance evidence.
-
 blocked:
   - id: "CUSTOMER-ZERO-TRUST-001"
     title: "CUSTOMER-ZERO-TRUST-001 — Bounded operational trust infrastructure"
@@ -843,6 +773,92 @@ completed:
       - "Every applicable Field Assessment domain, required field and control, portal requirement and report deliverable has an explicit disposition"
       - "The integrated lifecycle is traced from invitation to approved report delivery and remediation follow-up"
       - "No readiness percentage without versioned acceptance criteria; the commercial gate stays an explicit founder decision"
+  - id: "FG-C1-PORTAL-RELEASE-BOUNDARY-001"
+    title: "FG-C1-PORTAL-RELEASE-BOUNDARY-001 — Canonical fail-closed, release-controlled customer read model for the portal (program FG-CUSTOMER-ONE-001, phase C1-05)"
+    prs: ["#961"]
+    merged_sha: "c90ffe0db3f8d5e0a2fe18856e10e875a08939a6"
+    final_pr_head: "0f69a13aca989fc81d75ea081fab62abb386a9ae"
+    source_tree: "7bf6174bab59faf246076ed0ae34a516e365970f"
+    independent_acceptance: "CONDITIONAL (technical execution COMPLETE; not ACCEPTED)"
+    production_acceptance: "NOT_VERIFIED"
+    reconciled_by: "FG-C1-PG-RUNTIME-INTEGRITY-001 (2026-12-05)"
+    reconciliation_note: >
+      Merged as #961 (c90ffe0db; merged tree 7bf6174b equals the validated tree).
+      Independent execution archive POST-961-INDEPENDENT-ACCEPTANCE/20261205T013903Z
+      (221 files, checksums verified) records technical execution COMPLETE and a
+      CONDITIONAL recommendation: AC-03 signed-body attribution PARTIAL; populated
+      non-engagement governance reads, production BFF credential transition,
+      deployment containment and real OIDC browser acceptance unverified; release
+      withdrawal missing (C1-GAP-0031). Moved out of next_sequence so merged work is
+      no longer listed as authorized NEXT. Merge is not acceptance: C1-GAP-0002 is
+      INDEPENDENT_VALIDATION_PENDING, not closed.
+    work_class: "FOUNDER_AUTHORIZED"
+    status: NEXT
+    priority: "P0 (security blocker)"
+    program: "FG-CUSTOMER-ONE-001"
+    milestone: "C1-05"
+    proposal_ref: "I-1 (docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001_REPORT.md section 7.1)"
+    source_gaps: ["C1-GAP-0002"]
+    authorized_by: >
+      Founder (directive FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001, 2026-12-03, section 7).
+      Effective only on the founder-approved merge of this entry; preparing it is
+      not authorization.
+    freeze_law_basis: >
+      Criterion (1): closes a Customer-One blocker with evidence. C1-GAP-0002 (P0,
+      security blocker) was reproduced by the C1-02 audit's executed portal surface
+      probe, Customer Zero journey and real-portal browser run (gap register
+      EV-AUD-0001, EV-AUD-0002, EV-AUD-0003). Before any QA approval a grant-bound
+      customer portal session read 14 unreleased findings (including findings with
+      tampered evidence), audit events with actor and reason codes, scan jobs,
+      governance decisions, exceptions, risk acceptances and portal grants, and the
+      engagement record exposed assessor_id; only report content was gated by the
+      release decision. Tenant and engagement isolation held (403). Criterion (2)
+      is NOT claimed. This entry is not evidence of operational acceptance or
+      production readiness.
+    architecture_declaration: >
+      This subsystem is NOT standalone. It is a tenant-scoped component of the
+      Field Assessment Engagement Substrate.
+    scope: >
+      Development and test only. One canonical customer read model in core for
+      Field Assessment engagement data served to portal-origin sessions: an
+      explicit allowlist of customer-visible engagement sub-resources; findings,
+      evidence, observations and scan results served only from the released
+      (FINAL, QA-approved) snapshot unless the engagement explicitly enables
+      customer draft review under the existing draft-access policy, in which case
+      the content is labelled draft; operator-internal records (audit events, scan
+      jobs, governance decisions, exceptions, risk acceptances, portal grants,
+      connector schedules and similar) denied or served only through a reviewed
+      customer projection; assessor identity, internal actor identifiers and
+      internal reason codes never returned to portal origin; the portal BFF
+      allowlist narrowed to match core; the portal UI shows only released content
+      and labels draft review. Unknown or new sub-resources fail closed. Must
+      preserve the draft review policy, tenant and engagement isolation and RLS,
+      the result truth gate and independent report QA, provenance and custody
+      verification, governed delivery (including idempotency and the existing
+      operator_direct path), customer identity and named-user session boundaries
+      (api/middleware/portal_scope.py) and the release lane's PostgreSQL proof.
+      Any migration must be additive with forced RLS. Does NOT authorize portal
+      governed delivery (C1-GAP-0003), customer remediation writes (C1-GAP-0005),
+      customer input workflows (C1-GAP-0004), any other proposed C1 directive,
+      production deployment, production database access, processing of real
+      customer data, spending, or any change to FG_RESULT_TRUTH_GATE gates, the
+      release authority program or any security requirement.
+    acceptance:
+      - "Before the report is FINAL, portal-origin sessions receive 403 or an empty released view for findings, evidence, observations and scan results, unless customer draft review is explicitly enabled for the engagement; draft content is labelled draft"
+      - "Audit events, scan jobs, governance decisions, exceptions, risk acceptances, portal grants and other operator-internal records are not customer-visible, or are served only through a reviewed customer projection"
+      - "Assessor identity, internal actor identifiers and internal reason codes are never returned to portal origin"
+      - "Core holds one explicit customer-visible allowlist; a parametrized test enumerates every registered GET route under /field-assessment/engagements/{id} and fails if a route is neither allowlisted nor denied to portal origin (new routes fail closed)"
+      - "The portal BFF allowlist matches the core allowlist, and a test fails if they diverge"
+      - "Content shown to the customer after release equals the QA-approved snapshot"
+      - "Grant-bound and pnu1 named-user variants are both covered; cross-tenant and cross-engagement negative tests still return 403"
+      - "Any new table has PostgreSQL RLS tests under a non-owner, non-BYPASSRLS role, running in required CI"
+      - "A re-run of the C1-02 portal surface probe shows no unreleased or internal record readable before release, with a route-by-route customer visibility matrix generated from the app"
+      - "A real-browser run shows dashboard counts withheld before release and only released content after it"
+      - "Existing draft-access, report QA, truth gate, provenance, governed delivery and named-user session tests pass unweakened; every mutation introduced emits an audit event"
+    estimated_effort: "M, 3-5 engineer-days (audit estimate; low-medium confidence)"
+    independent_acceptance_requirement: >
+      Required after merge. Merging does not close C1-GAP-0002; it moves to
+      independent validation and needs independent acceptance evidence.
 
 precedence:
   - level: 1

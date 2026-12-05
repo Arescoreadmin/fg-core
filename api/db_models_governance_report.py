@@ -7,8 +7,8 @@ Infrastructure note (PR 98):
 
 Immutability contract:
   Once is_finalized=True, report_json and manifest_hash are treated as immutable.
-  This is enforced at the manager layer (governance_report_manager.py), not via
-  a DB trigger, to maintain portability across SQLite (dev) and PostgreSQL (prod).
+  Enforced at the manager layer (governance_report_manager.py) everywhere and,
+  on PostgreSQL, by the 0083 governance_report_immutability_guard trigger.
 
 Tenant isolation:
   All queries must include a tenant_id predicate.
@@ -45,15 +45,59 @@ Schema:
 
 from __future__ import annotations
 
-from sqlalchemy import Boolean, Index, Integer, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+import math
+from typing import Any
 
-try:
-    from sqlalchemy import JSON
-except ImportError:  # pragma: no cover
-    from sqlalchemy import JSON  # type: ignore[assignment]
+from sqlalchemy import JSON, Boolean, Index, Integer, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from api.db_models import Base
+
+# FG-C1-PG-RUNTIME-INTEGRITY-001 (C1-GAP-0028): the canonical schema (0055,
+# 0064) stores report content as JSONB. construct_schema runs ORM create_all
+# before the migrations, so the ORM must declare JSONB on PostgreSQL too: a
+# json column has no equality operator and breaks the 0083 immutability
+# trigger on every update of a finalized report. SQLite keeps generic JSON.
+# Migration 0215 converts existing json columns (identity-preserving or abort).
+ReportJSON = JSON().with_variant(JSONB(), "postgresql")
+
+
+class ReportContentRepresentationError(ValueError):
+    """Report content holds a number JSONB would not return unchanged."""
+
+
+def unrepresentable_number_path(value: Any, path: str = "$") -> str | None:
+    """Path of the first number JSONB would return changed, or None.
+
+    Report verification re-derives manifest_hash from the content Python reads
+    back. JSONB stores numbers as exact decimals without exponent or sign of
+    zero, so a float Python writes in exponent form (abs >= 1e16, e.g.
+    ``1e+16``) comes back as an int, and ``-0.0`` comes back as ``0.0``: the
+    re-derived hash would never match the signed one. Non-finite floats are
+    not JSON. Content holding any of these is refused before it is hashed,
+    signed or stored, on every backend, so a report's identity cannot depend
+    on the database it was written to (FG-C1-PG-RUNTIME-INTEGRITY-001 H-02).
+    """
+    if isinstance(value, float):
+        if (
+            not math.isfinite(value)
+            or (value == 0.0 and math.copysign(1.0, value) < 0)
+            or "e+" in repr(value)
+        ):
+            return path
+        return None
+    if isinstance(value, dict):
+        for key, item in value.items():
+            found = unrepresentable_number_path(item, f"{path}.{key}")
+            if found:
+                return found
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            found = unrepresentable_number_path(item, f"{path}[{index}]")
+            if found:
+                return found
+    return None
 
 
 class GovernanceReportRecord(Base):
@@ -65,6 +109,17 @@ class GovernanceReportRecord(Base):
     """
 
     __tablename__ = "governance_reports"
+
+    @validates("report_json", "section_hashes")
+    def _refuse_unrepresentable_numbers(self, key: str, value: Any) -> Any:
+        found = unrepresentable_number_path(value)
+        if found:
+            raise ReportContentRepresentationError(
+                f"governance report {key} holds a number PostgreSQL JSONB would"
+                f" return changed ({found}); refusing content whose verification"
+                " would break"
+            )
+        return value
 
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
     assessment_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
@@ -79,8 +134,8 @@ class GovernanceReportRecord(Base):
     report_type: Mapped[str | None] = mapped_column(Text, nullable=True)
     compiled_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     manifest_hash: Mapped[str] = mapped_column(Text, nullable=False)
-    report_json: Mapped[dict] = mapped_column(JSON, nullable=False)
-    section_hashes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    report_json: Mapped[dict] = mapped_column(ReportJSON, nullable=False)
+    section_hashes: Mapped[dict | None] = mapped_column(ReportJSON, nullable=True)
     signature: Mapped[str | None] = mapped_column(Text, nullable=True)
     generated_at: Mapped[str] = mapped_column(String(64), nullable=False)
     is_finalized: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
