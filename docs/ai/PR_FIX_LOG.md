@@ -26908,3 +26908,21 @@ qualification, or governed-delivery semantics changed. Focused proof is in
 - **Not changed:**
   - C1-GAP-0030: legacy grant sessions still fail closed; founder decision D-9 needed.
   - No production action.
+
+## fix(postgres): FG-C1-PG-RUNTIME-INTEGRITY-001 — hardening H-01..H-10 (PR #965)
+
+- **H-01 continuity:** the cross-process proof had compared invalid with invalid, because `TrustBindingFake` keys are per-process.
+  - Fixed: a stable synthetic identity (`tests/stable_trust_identity.py`) is used through the canonical `TrustBindingAuthority`.
+  - `tests/test_report_signature_continuity_postgres.py` signs in one process and verifies in others before and after 0215: valid to valid. An independent verifier agrees; tampered rows and a wrong key fail.
+- **H-02 migration and new content:** review found two defects.
+  - A writer could commit between the 0215 preflight and the `ALTER`. 0215 now takes SHARE before the preflight.
+  - New reports holding floats ≥ 1e16, `-0.0` or non-finite values would be unverifiable on JSONB. The ORM now refuses them (`unrepresentable_number_path`).
+  - New tests: the race, a late incompatible row, interruption and retry, catalog preservation, the refusal rule against the real round trip, `section_hashes`, and the read-only preflight SQL.
+  - Runbook added: `docs/runbooks/fg_c1_0215_production_preflight.md`.
+- **H-03:** `api.db.release_tenant_session` is called by `api.deps.auth_ctx_db_session` at close. Helper and restricted-role tests cover rebinding, savepoints, release, privileged separation, ORM refresh and ambiguous authority.
+- **H-04:** a resolver trust-boundary test kills M05, M05q and M05h at runtime. The gateway defers the header check for platform admins, so the earlier "equivalent" claim was withdrawn.
+- **H-06:** `tests/test_pg_fault_injection_postgres.py` runs executed fault injection (classes A–J) on both majors.
+- **H-07:** the guard now covers aliases, re-assignment, body mappings and route client parameters.
+- **H-09:** C1-GAP-0032 reclassified to VERIFICATION_REQUIRED (static only); C1-GAP-0033 re-derived identically.
+- **Mutation:** 38 of 38 killed.
+- **H-05:** the intermittent failure is UNRESOLVED (56 runs, not reproduced).

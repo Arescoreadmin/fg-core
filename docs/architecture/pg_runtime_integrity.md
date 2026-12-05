@@ -198,16 +198,50 @@ Error contracts are unchanged: no SQL, stack traces or tenant data in failure bo
 | TTC004 | The canonical resolver or binder no longer binding. While TTC004 fails, TTC001 stops trusting the resolver. |
 
 - **Result:** 23 violations on the baseline, 0 after the repair.
-- **Mutation campaigns** (evidence `11_mutation/`):
-  - Campaign 1 (`41ce2f2a7`): 21 of 23 killed. M05 and M07r survived.
-  - Campaign 2 (`87c1c71b0`): the tests were strengthened. M07r, M05q and M05h are killed.
-  - M05 is equivalent at runtime: the gateway refuses a mismatched `X-Tenant-Id` before the handler. It is killed statically.
-  - M14 was not executed (D-9).
-- **Relation to `tools/ci/check_connector_tenant_context.py`** (FG-ASSESSMENT-CONNECTOR-RLS-001, `make connector-tenant-context-check`): that existing guard is narrower and stricter for the three synchronous connector routes. It requires an explicit re-bind right after each commit and checks job transitions and admission locking. It is unchanged and still passes. The two are complementary: explicit re-binds remain valid under the lifetime binding.
-- **No exclusion list.**
-- **Limits:**
-  - Calls are matched by name.
-  - Session aliasing and commits inside other modules' services are not tracked. The lifetime binding covers those at runtime, and the PostgreSQL tests are the behavioural proof.
+- **Client input (TTC003)** includes:
+  - headers, query or path parameters and cookies;
+  - `.json()`;
+  - any expression over a body-like name: `body["tenant_id"]`, `payload.get(...)`;
+  - the route's own parameters that FastAPI fills from the request (no `Depends`; `Query`/`Path`/`Header`/`Cookie`/`Body`/`Form`/`File`, or a path or body parameter).
+
+  Non-route helpers receive their tenant from server code and are not flagged.
+- **Sessions:**
+  - Simple aliases (`s = db`, chained) are resolved.
+  - A name re-assigned to a new object (`db = SessionLocal()`) after a commit is treated as a new session.
+- **Output is deterministic:** sorted, and identical hashes across repeated runs.
+- **Baseline:** 23 findings at `c90ffe0db` (21 TTC001, 2 TTC004), unchanged by the hardened rules.
+
+### 6.1 Coverage boundaries of the two guards
+
+| | `check_tenant_transaction_context.py` (this PR) | `check_connector_tenant_context.py` (FG-ASSESSMENT-CONNECTOR-RLS-001) |
+|---|---|---|
+| Scope | Every function in `api/field_assessment.py` and `api/engagement_portal.py` | The 3 synchronous connector routes plus their failure helper |
+| Post-commit access | TTC001: any access after commit or rollback without a re-bind or a lifetime binding | The very next statement after commit or rollback must be `set_tenant_context(db, <local name>)` (stricter, narrower) |
+| Client tenant | TTC003 (see above) | The tenant must be a plain local name |
+| Resolver binding | TTC002, TTC004 | none |
+| Job transitions | none | Compare-and-swap results must be checked |
+| Admission | none | The admission lock is taken first, and the preflight runs before job creation |
+| Enforcement | `INV-TENANT-TXN-001` (fg-security lane, required) | `make connector-tenant-context-check` (fg-required) |
+
+**Both are required and complementary.** The overlap is only the post-commit re-bind on three routes, where the connector guard is stricter. Its job-transition and admission rules have no equivalent here, so it is kept unchanged. It still passes.
+
+**Limits of the new guard:**
+- Calls are matched by name.
+- Not tracked: aliases through containers or attributes, sessions passed to helpers that commit, `with db.begin():`, dynamic `getattr`, and commits in other modules.
+- It does not prove arbitrary transaction correctness. The PostgreSQL runtime tests are the behavioural proof.
+
+### 6.2 Mutation testing
+
+The final campaign ran at `0cbc18b2b` and `aeb40c4f0`; evidence is in the hardening archive under `h04_mutation/`.
+
+- **38 mutants executed, 38 killed.** These are the original M01–M19 and variants, plus 13 hardening mutants.
+- **3 were killed only after the tests were strengthened:**
+  - H02d: preflight findings now checked alone;
+  - H02e: identity-changing `section_hashes`;
+  - H07d: self-reassignment.
+- **M05 / M05q / M05h are now killed at runtime** by a resolver trust-boundary test that runs below the gateway. The earlier "equivalent at runtime" classification was wrong: the gateway defers the `X-Tenant-Id` mismatch check for `canonical_platform_admin`.
+- **H01b**, a per-process signing identity, is killed by the "valid before migration" assertion. The continuity proof cannot pass on an invalid-to-invalid comparison.
+- **Not executed:** M14 (legacy-grant retirement; D-9 is not authorized).
 
 ## 7. Threat model (summary)
 
@@ -243,11 +277,23 @@ The binder re-applies the tenant once more when the resolver binds a session the
 | Step | PostgreSQL 16.13 | PostgreSQL 18.4 |
 |---|---|---|
 | Total | 4.02 s | 4.17 s |
-| Identity preflight (ACCESS SHARE; readers and writers proceed) | 3.14 s | 3.33 s |
+| Identity preflight (measured before H-02 under ACCESS SHARE; it now runs under SHARE, so readers proceed and writers wait) | 3.14 s | 3.33 s |
 | `ALTER ... TYPE jsonb` under ACCESS EXCLUSIVE | 0.75 s | 0.76 s |
 | Re-run on an already-JSONB table | 0.006 s | 0.006 s |
 
 Both scale with stored report volume. Size the maintenance window from the production row count, which is NOT_VERIFIED.
+
+**fg-security lane (H-08):** both runs used the exact selection, on the same workstation, run sequentially.
+
+| Tree | Tests | pytest time |
+|---|---|---|
+| Baseline `c90ffe0db` | 1,831 | 904.1 s |
+| Head | 1,875 | 900.3 s |
+
+- This PR adds 0.2 s.
+- The 900 s nominal budget was already reached before this PR.
+- The hard lane timeout is 1,500 s, and the CI step varies from 1,386 s to 2,133 s between runs.
+- Headroom is a pre-existing limitation, recorded and not addressed here.
 
 **Report verification:** cost is unchanged. Verification parses the same value, and psycopg decodes json and jsonb alike.
 
@@ -257,9 +303,11 @@ On disposable PostgreSQL 16 and 18 (`FG_DB_URL` pointing at an empty database, `
 
 ```
 pytest -q tests/test_pg_runtime_integrity_postgres.py tests/test_report_jsonb_migration_postgres.py tests/test_customer_disclosure_runtime_postgres.py
+pytest -q tests/test_report_signature_continuity_postgres.py tests/test_pg_fault_injection_postgres.py
 pytest -q tests/test_schema_authority_postgres.py tests/test_release_authority_postgres.py tests/test_release_trust_continuity_postgres.py
-pytest -q tests/security/test_tenant_transaction_context_guard.py
+pytest -q tests/security/test_tenant_transaction_context_guard.py tests/tools/test_customer_one_program.py
 python tools/ci/check_tenant_transaction_context.py
+python tools/ci/check_connector_tenant_context.py
 python tools/testing/security/check_invariant_coverage.py
 ```
 
