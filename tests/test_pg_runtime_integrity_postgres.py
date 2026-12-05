@@ -553,6 +553,234 @@ def test_missing_tenant_context_sees_nothing(pg) -> None:
 
 
 # --------------------------------------------------------------------------
+# H-03: request-lifetime tenant authority, helper level, restricted role
+# --------------------------------------------------------------------------
+
+
+def _bound_session(pg: SimpleNamespace, w: str = "A") -> tuple[Any, Any]:
+    """A restricted-role Session bound through the canonical resolver."""
+    from types import SimpleNamespace as NS
+
+    from api.db import get_sessionmaker
+    from api.field_assessment import _resolve_caller_tenant
+
+    db = get_sessionmaker()()
+    tenant = pg.tenants[w]
+    req = NS(state=NS(tenant_id=tenant, auth=NS(tenant_id=tenant), db_session=db))
+    assert _resolve_caller_tenant(req) == tenant  # type: ignore[arg-type]
+    return db, req
+
+
+def _visible_tenants(db: Any) -> list[str]:
+    q = text("SELECT DISTINCT tenant_id FROM governance_reports ORDER BY 1")
+    return [r[0] for r in db.execute(q)]
+
+
+def test_rebinding_a_session_to_another_tenant_is_refused(pg) -> None:
+    """Changing the binding within one session fails closed (directly, via
+    the resolver, and inside a savepoint) and leaves the authority as it was."""
+    from types import SimpleNamespace as NS
+
+    from api.db import bind_tenant_session
+    from api.field_assessment import _resolve_caller_tenant
+
+    released_engagement(pg, "A")
+    released_engagement(pg, "B")
+    a, b = pg.tenants["A"], pg.tenants["B"]
+    db, _ = _bound_session(pg, "A")
+    try:
+        with pytest.raises(RuntimeError, match="another tenant"):
+            bind_tenant_session(db, b)
+        other = NS(state=NS(tenant_id=b, auth=NS(tenant_id=b), db_session=db))
+        with pytest.raises(RuntimeError, match="another tenant"):
+            _resolve_caller_tenant(other)  # type: ignore[arg-type]
+        assert _visible_tenants(db) == [a]
+        nested = db.begin_nested()
+        with pytest.raises(RuntimeError, match="another tenant"):
+            bind_tenant_session(db, b)
+        assert _visible_tenants(db) == [a]
+        nested.rollback()
+        db.commit()
+        assert _visible_tenants(db) == [a] and db.info["fg_tenant_id"] == a
+    finally:
+        db.close()
+
+
+def test_nested_and_rolled_back_work_cannot_keep_other_authority(pg) -> None:
+    """Even a raw setting inside a savepoint (outside the binder) is undone
+    by the savepoint rollback, and never survives into the next transaction:
+    every new transaction starts with the bound tenant again."""
+    released_engagement(pg, "A")
+    released_engagement(pg, "B")
+    a, b = pg.tenants["A"], pg.tenants["B"]
+    set_b = text("SELECT set_config('app.tenant_id', :t, true)")
+    db, _ = _bound_session(pg, "A")
+    try:
+        nested = db.begin_nested()
+        db.execute(set_b, {"t": b})
+        assert _visible_tenants(db) == [b]  # raw SQL can switch inside the txn
+        nested.rollback()
+        assert _visible_tenants(db) == [a]  # savepoint rollback restores A
+        db.execute(set_b, {"t": b})
+        db.rollback()
+        assert _visible_tenants(db) == [a]  # a new transaction rebinds A
+        db.execute(set_b, {"t": b})
+        db.commit()
+        assert _visible_tenants(db) == [a]
+    finally:
+        db.close()
+
+
+def test_release_removes_every_binding_state(pg) -> None:
+    """The request dependency releases the binding when it closes the session:
+    no listener, no recorded tenant, no context in a later transaction."""
+    from types import SimpleNamespace as NS
+
+    from sqlalchemy import event
+
+    from api.db import bind_tenant_session
+    from api.deps import auth_ctx_db_session
+    from api.field_assessment import _resolve_caller_tenant
+
+    released_engagement(pg, "A")
+    released_engagement(pg, "B")
+    a, b = pg.tenants["A"], pg.tenants["B"]
+    req = NS(state=NS(tenant_id=a, auth=NS(tenant_id=a)))
+    gen = auth_ctx_db_session(req)  # type: ignore[arg-type]
+    db = next(gen)
+    assert req.state.db_session is db
+    assert _resolve_caller_tenant(req) == a  # type: ignore[arg-type]
+    listener = db.info["fg_tenant_listener"]
+    db.commit()
+    assert _visible_tenants(db) == [a]
+    with pytest.raises(StopIteration):
+        next(gen)  # the dependency's cleanup: release, then close
+    assert "fg_tenant_id" not in db.info and "fg_tenant_listener" not in db.info
+    assert not event.contains(db, "after_begin", listener)
+    try:
+        assert _visible_tenants(db) == []  # the reused object has no authority
+        assert (
+            db.execute(text("SELECT current_setting('app.tenant_id', true)")).scalar()
+            or ""
+        ) == ""
+        db.rollback()
+        bind_tenant_session(db, b)  # a new owner may bind it afresh
+        assert _visible_tenants(db) == [b]
+    finally:
+        db.close()
+
+
+def test_privileged_connections_are_separate_from_request_binding(pg) -> None:
+    released_engagement(pg, "A")
+    db, _ = _bound_session(pg, "A")
+    try:
+        db.commit()
+        assert _visible_tenants(db) == [pg.tenants["A"]]
+        with pg.su.connect() as owner:
+            assert (
+                owner.execute(
+                    text("SELECT current_setting('app.tenant_id', true)")
+                ).scalar()
+                or ""
+            ) == ""
+            assert owner.execute(text("SELECT current_user")).scalar() != pg.role
+        assert db.execute(text("SELECT current_user")).scalar() == pg.role
+    finally:
+        db.close()
+
+
+def test_orm_refresh_and_lazy_reload_after_commit_stay_in_tenant(pg) -> None:
+    from api.db_models_governance_report import GovernanceReportRecord
+
+    mine = released_engagement(pg, "A")["rep"]["report_id"]
+    theirs = released_engagement(pg, "B")["rep"]["report_id"]
+    db, _ = _bound_session(pg, "A")
+    try:
+        rec = db.get(GovernanceReportRecord, mine)
+        assert rec is not None
+        db.commit()  # expires rec
+        assert rec.tenant_id == pg.tenants["A"]  # lazy reload in a new txn
+        db.rollback()
+        db.refresh(rec)
+        assert rec.manifest_hash
+        assert db.get(GovernanceReportRecord, theirs) is None
+    finally:
+        db.close()
+
+
+def test_ambiguous_tenant_authority_fails_closed_without_binding(pg) -> None:
+    from types import SimpleNamespace as NS
+
+    from fastapi import HTTPException
+
+    from api.db import get_sessionmaker
+    from api.field_assessment import _resolve_caller_tenant
+
+    a, b = pg.tenants["A"], pg.tenants["B"]
+    db = get_sessionmaker()()
+    try:
+        req = NS(state=NS(tenant_id=a, auth=NS(tenant_id=a), db_session=db))
+        actor = NS(tenant_id=b)
+        with pytest.raises(HTTPException) as exc:
+            _resolve_caller_tenant(req, actor)  # type: ignore[arg-type]
+        assert exc.value.status_code == 403
+        missing = NS(state=NS(tenant_id=None, auth=NS(tenant_id=None), db_session=db))
+        with pytest.raises(HTTPException) as exc:
+            _resolve_caller_tenant(missing)  # type: ignore[arg-type]
+        assert exc.value.status_code == 401
+        assert "fg_tenant_id" not in db.info
+        assert _visible_tenants(db) == []
+    finally:
+        db.close()
+
+
+def test_resolver_binds_server_authority_not_client_tenant_input(pg) -> None:
+    """H-04: the trust boundary below the gateway. A real Starlette request
+    whose X-Tenant-Id, other tenant headers and tenant_id query name tenant B
+    reaches the canonical resolver with server-side authority for tenant A
+    (as on the gateway's deferred platform-admin path, where the header is
+    not refused before the handler). The session must be bound to A, and
+    after a commit it must see A's rows only."""
+    from types import SimpleNamespace as NS
+
+    from starlette.requests import Request
+
+    from api.db import get_sessionmaker
+    from api.field_assessment import _resolve_caller_tenant
+
+    released_engagement(pg, "A")
+    released_engagement(pg, "B")
+    a, b = pg.tenants["A"], pg.tenants["B"]
+    db = get_sessionmaker()()
+    try:
+        req = Request(
+            {
+                "type": "http",
+                "method": "PATCH",
+                "path": "/field-assessment/engagements/x",
+                "query_string": f"tenant_id={b}".encode(),
+                "headers": [
+                    (b"x-tenant-id", b.encode()),
+                    (b"x-fg-tenant", b.encode()),
+                    (b"x-tenant", b.encode()),
+                ],
+            }
+        )
+        req.state.tenant_id = a
+        req.state.auth = NS(tenant_id=a)
+        req.state.db_session = db
+        assert req.headers["x-tenant-id"] == b and req.query_params["tenant_id"] == b
+        assert _resolve_caller_tenant(req, NS(tenant_id=a)) == a  # type: ignore[arg-type]
+        assert db.info["fg_tenant_id"] == a
+        db.commit()
+        assert _visible_tenants(db) == [a]
+        db.rollback()
+        assert _visible_tenants(db) == [a]
+    finally:
+        db.close()
+
+
+# --------------------------------------------------------------------------
 # Synthetic seeding (owner connection; explicitly identified setup)
 # --------------------------------------------------------------------------
 

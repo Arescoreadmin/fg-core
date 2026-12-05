@@ -49,12 +49,16 @@
 -- the trigger function is unchanged), RLS and FORCE RLS, the tenant policy,
 -- ownership and grants. Checked again after the conversion.
 --
--- Locking: ALTER COLUMN TYPE json -> jsonb takes ACCESS EXCLUSIVE on
--- governance_reports and rewrites the table (readers and writers wait for
--- the rewrite; it is proportional to the stored report volume). Bounded by
--- lock_timeout 5s: if the lock is not granted the migration fails with
--- nothing applied and can be retried. Runs inside the migrator's single
--- transaction, so a failure at any point rolls everything back.
+-- Locking: when a column needs converting, SHARE mode is taken first
+-- (writers wait, readers continue) so the preflight and the conversion see
+-- the same rows; ALTER COLUMN TYPE json -> jsonb then takes ACCESS EXCLUSIVE
+-- and rewrites the table (readers and writers wait for the rewrite; it is
+-- proportional to the stored report volume). Each lock wait is bounded by
+-- lock_timeout 5s: if a lock is not granted the migration fails with nothing
+-- applied and can be retried. Runs inside the migrator's single transaction,
+-- so a failure or interruption at any point rolls everything back. New
+-- content JSONB would return changed is refused by the ORM
+-- (api.db_models_governance_report.unrepresentable_number_path).
 --
 -- Compatibility: an artifact at 0214 keeps working on the converted schema
 -- (it binds JSON parameters and PostgreSQL casts json to jsonb on
@@ -97,6 +101,13 @@ BEGIN
     IF cardinality(to_convert) = 0 THEN
         RETURN;  -- already canonical: nothing to change
     END IF;
+
+    -- Block writers (not readers) before the preflight, so no row can be
+    -- committed between the preflight and the conversion: SHARE conflicts
+    -- with every INSERT/UPDATE/DELETE and waits for those in flight, so the
+    -- preflight below sees every row the conversion will rewrite. Bounded by
+    -- lock_timeout; the ALTER below then upgrades to ACCESS EXCLUSIVE.
+    LOCK TABLE public.governance_reports IN SHARE MODE;
 
     -- A view or rule that depends on a column would block or silently
     -- survive the rewrite; refuse rather than drop it.

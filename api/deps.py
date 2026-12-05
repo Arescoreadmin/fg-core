@@ -7,7 +7,7 @@ from fastapi import HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from api.auth_scopes import bind_tenant_id
-from api.db import get_sessionmaker, set_tenant_context
+from api.db import get_sessionmaker, release_tenant_session, set_tenant_context
 
 
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -115,6 +115,9 @@ def auth_ctx_db_session(request: Request) -> Iterator[Session]:
     try:
         yield db
     finally:
+        # FG-C1-PG-RUNTIME-INTEGRITY-001: the Field Assessment resolver binds
+        # this session to its tenant for the request's lifetime; end it here.
+        release_tenant_session(db)
         db.close()
 
 

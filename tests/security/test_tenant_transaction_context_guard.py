@@ -236,3 +236,47 @@ def test_report_orm_declares_jsonb_on_postgresql() -> None:
         assert col.type.compile(dialect=sqlite.dialect()) == "JSON", name
     assert cols["report_json"].nullable is False
     assert cols["section_hashes"].nullable is True
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        {"amount": 1e16},
+        {"nested": [1, {"x": -1.5e17}]},
+        {"score": -0.0},
+        {"rounded": round(-0.0001, 2)},
+        {"inf": float("inf")},
+        {"nan": float("nan")},
+    ],
+)
+def test_report_content_jsonb_would_change_is_refused(content: dict) -> None:
+    """H-02: content whose numbers JSONB would return changed is refused
+    before it is hashed, signed or stored, so no new report can become
+    unverifiable on PostgreSQL (rule proven against the real JSONB round
+    trip in tests/test_report_jsonb_migration_postgres.py)."""
+    from api.db_models_governance_report import (
+        GovernanceReportRecord,
+        ReportContentRepresentationError,
+    )
+
+    with pytest.raises(ReportContentRepresentationError, match="JSONB"):
+        GovernanceReportRecord(report_json=content)
+    with pytest.raises(ReportContentRepresentationError):
+        GovernanceReportRecord(report_json={"ok": 1}, section_hashes={"s": content})
+    record = GovernanceReportRecord(report_json={"ok": 1})
+    with pytest.raises(ReportContentRepresentationError):
+        record.report_json = content
+
+
+def test_report_content_jsonb_returns_unchanged_is_accepted() -> None:
+    from api.db_models_governance_report import GovernanceReportRecord
+
+    content = {
+        "int": 10**30,
+        "f": 9999999999999998.0,
+        "small": 1e-300,
+        "zero": 0.0,
+        "neg": -1.5,
+        "list": [None, True, "café", {"k": 0.1}],
+    }
+    assert GovernanceReportRecord(report_json=content).report_json == content

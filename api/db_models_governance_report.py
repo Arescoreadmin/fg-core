@@ -45,9 +45,12 @@ Schema:
 
 from __future__ import annotations
 
+import math
+from typing import Any
+
 from sqlalchemy import JSON, Boolean, Index, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from api.db_models import Base
 
@@ -60,6 +63,43 @@ from api.db_models import Base
 ReportJSON = JSON().with_variant(JSONB(), "postgresql")
 
 
+class ReportContentRepresentationError(ValueError):
+    """Report content holds a number JSONB would not return unchanged."""
+
+
+def unrepresentable_number_path(value: Any, path: str = "$") -> str | None:
+    """Path of the first number JSONB would return changed, or None.
+
+    Report verification re-derives manifest_hash from the content Python reads
+    back. JSONB stores numbers as exact decimals without exponent or sign of
+    zero, so a float Python writes in exponent form (abs >= 1e16, e.g.
+    ``1e+16``) comes back as an int, and ``-0.0`` comes back as ``0.0``: the
+    re-derived hash would never match the signed one. Non-finite floats are
+    not JSON. Content holding any of these is refused before it is hashed,
+    signed or stored, on every backend, so a report's identity cannot depend
+    on the database it was written to (FG-C1-PG-RUNTIME-INTEGRITY-001 H-02).
+    """
+    if isinstance(value, float):
+        if (
+            not math.isfinite(value)
+            or (value == 0.0 and math.copysign(1.0, value) < 0)
+            or "e+" in repr(value)
+        ):
+            return path
+        return None
+    if isinstance(value, dict):
+        for key, item in value.items():
+            found = unrepresentable_number_path(item, f"{path}.{key}")
+            if found:
+                return found
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            found = unrepresentable_number_path(item, f"{path}[{index}]")
+            if found:
+                return found
+    return None
+
+
 class GovernanceReportRecord(Base):
     """Deterministic governance report record.
 
@@ -69,6 +109,17 @@ class GovernanceReportRecord(Base):
     """
 
     __tablename__ = "governance_reports"
+
+    @validates("report_json", "section_hashes")
+    def _refuse_unrepresentable_numbers(self, key: str, value: Any) -> Any:
+        found = unrepresentable_number_path(value)
+        if found:
+            raise ReportContentRepresentationError(
+                f"governance report {key} holds a number PostgreSQL JSONB would"
+                f" return changed ({found}); refusing content whose verification"
+                " would break"
+            )
+        return value
 
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
     assessment_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)

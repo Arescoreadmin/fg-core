@@ -2226,7 +2226,22 @@ def bind_tenant_session(session: Session, tenant_id: str) -> None:
             connection.execute(_TENANT_CONTEXT_SQL, {"tenant_id": tenant_id})
 
         sa_event.listen(session, "after_begin", _bind_new_transaction)
+        session.info["fg_tenant_listener"] = _bind_new_transaction
     set_tenant_context(session, tenant_id)
+
+
+def release_tenant_session(session: Session) -> None:
+    """End the lifetime binding of *session* (its owner is closing it).
+
+    Removes the per-transaction listener and the recorded tenant, so a Session
+    object that outlives its request carries no tenant authority into any
+    later transaction. The transaction-local setting itself ends with the
+    Session's transaction (close rolls back), never on a pooled connection.
+    """
+    listener = session.info.pop("fg_tenant_listener", None)
+    if listener is not None and sa_event.contains(session, "after_begin", listener):
+        sa_event.remove(session, "after_begin", listener)
+    session.info.pop("fg_tenant_id", None)
 
 
 @contextmanager

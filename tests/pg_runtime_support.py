@@ -39,9 +39,20 @@ def pg_url() -> str:
 
 @contextmanager
 def restricted_runtime(
-    tag: str, *, extra_env: dict[str, str] | None = None
+    tag: str,
+    *,
+    extra_env: dict[str, str] | None = None,
+    construct: bool = True,
+    tenants: dict[str, str] | None = None,
 ) -> Iterator[SimpleNamespace]:
-    """Construct the canonical schema and serve the app on a restricted role."""
+    """Construct the canonical schema and serve the app on a restricted role.
+
+    ``construct=False`` attaches to the schema already in the database without
+    running ``init_db`` (no ORM create_all, no pending migration): only the
+    canonical runtime grants are issued to the new role. A later process uses
+    it to serve the app on a database another process prepared, for example
+    before a migration is applied. ``tenants`` reuses tenant ids from such a
+    process instead of creating new ones."""
     su = create_engine(pg_url(), future=True)
     from tests.test_rls_fail_closed_postgres import assert_expected_pg_major
 
@@ -79,8 +90,15 @@ def restricted_runtime(
     reset_engine_cache()
     runtime = create_engine(runtime_url, future=True)
     try:
-        init_db()
-        tenants = {w: f"syn-{tag}-{w.lower()}-{uuid.uuid4().hex[:8]}" for w in "AB"}
+        if construct:
+            init_db()
+        else:
+            from api.db import _grant_runtime_role_access_to
+
+            _grant_runtime_role_access_to(su, role)
+        tenants = tenants or {
+            w: f"syn-{tag}-{w.lower()}-{uuid.uuid4().hex[:8]}" for w in "AB"
+        }
         with su.begin() as conn:
             for t in tenants.values():
                 conn.execute(
