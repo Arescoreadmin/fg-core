@@ -108,6 +108,7 @@ def _insert_raw(
     *,
     sign: bool,
     conn: Any = None,
+    section_hashes: str | None = None,
 ) -> str:
     """A historical report row whose stored json text is exactly *raw_json*
     (owner connection, or *conn* inside its open transaction; synthetic
@@ -132,7 +133,7 @@ def _insert_raw(
         "t": tenant,
         "m": _manifest(body),
         "j": raw_json,
-        "s": json.dumps({"summary": _manifest(body)}),
+        "s": section_hashes or json.dumps({"summary": _manifest(body)}),
         "sig": sign_report(canonical) if sign else None,
     }
     if conn is not None:
@@ -266,6 +267,23 @@ def test_identity_changing_rows_abort_with_nothing_applied(pg, raw, reason) -> N
         conn.execute(text("DELETE FROM governance_reports WHERE id = :r"), {"r": rid})
     assert _migrate(pg) == ["0215"]
     assert _types(pg) == {"report_json": "jsonb", "section_hashes": "jsonb"}
+
+
+def test_identity_changing_section_hashes_abort_with_nothing_applied(pg) -> None:
+    """The preflight covers section_hashes too, not only report_json."""
+    _legacy_state(pg)
+    rid = _insert_raw(
+        pg, pg.tenants["A"], '{"ok": 1}', sign=False, section_hashes='{"s": 1e+16}'
+    )
+    with pytest.raises(DBAPIError) as exc:
+        _migrate(pg)
+    assert "verified representation" in str(exc.value.orig) and rid in str(
+        exc.value.orig
+    )
+    assert not _applied(pg) and _types(pg)["section_hashes"] == "json"
+    with pg.su.begin() as conn:
+        conn.execute(text("DELETE FROM governance_reports WHERE id = :r"), {"r": rid})
+    assert _migrate(pg) == ["0215"]
 
 
 def test_unsupported_column_type_aborts(pg) -> None:
@@ -588,6 +606,20 @@ def test_readonly_production_preflight_agrees_with_the_migration(pg) -> None:
             text("DELETE FROM governance_reports WHERE id = ANY(:r)"),
             {"r": [number, dup, nul]},
         )
+    # Each finding blocks on its own.
+    for raw, field in (
+        ('{"amount": 1e+16}', "identity_changing_number_rows"),
+        ('{"owner": "a", "owner": "b"}', "duplicate_key_rows"),
+        ('{"text": "nul \\u0000 byte"}', "unsupported_escape_candidate_rows"),
+    ):
+        rid = _insert_raw(pg, t, raw, sign=False)
+        alone = _preflight(pg)
+        assert alone["verdict"] == "BLOCKED_IDENTITY_FINDINGS", field
+        assert alone[field] == [rid], field
+        with pg.su.begin() as conn:
+            conn.execute(
+                text("DELETE FROM governance_reports WHERE id = :r"), {"r": rid}
+            )
     assert _preflight(pg)["verdict"] == "CONVERTIBLE"
     assert _migrate(pg) == ["0215"]
     after = _preflight(pg)

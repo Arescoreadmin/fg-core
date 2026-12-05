@@ -75,14 +75,14 @@ The SQL migrations own the canonical schema. The ORM must produce the same colum
 
 ### 2.3 Locking and operations
 
-- `ALTER COLUMN TYPE json → jsonb` takes ACCESS EXCLUSIVE and rewrites the table. Readers and writers wait for the rewrite, which is proportional to stored report volume.
-- `SET LOCAL lock_timeout = '5s'` bounds lock acquisition. On timeout nothing is applied and the migration can be retried (tested).
+- **Lock order.** When a column needs converting, 0215 first takes `SHARE` mode: writers wait, readers continue. The preflight therefore sees every row the conversion will rewrite. Without that lock, a report committed between the preflight and the `ALTER` would be converted unchecked. This race was found in hardening review and is tested by the race test; the mutant without the lock is killed.
+- `ALTER COLUMN TYPE json → jsonb` then takes ACCESS EXCLUSIVE and rewrites the table. Readers and writers wait for the rewrite, which is proportional to stored report volume.
+- `SET LOCAL lock_timeout = '5s'` bounds each lock wait. On timeout nothing is applied and the migration can be retried (tested).
+- **Interruption.** Terminating the migrating backend after its preflight, while its `ALTER` waits, leaves the types, the ledger, `schema_compatibility` and the report bytes unchanged. A retry then converts with identity preserved (tested).
+- **Catalog preservation.** Owner, grants, nullability, defaults, indexes, constraints, triggers, policies, RLS and FORCE RLS are byte-identical before and after. Only the two column types change (tested).
 - `statement_timeout` is not changed.
 - The table rewrite roughly doubles the table's on-disk size until the old files are released at commit.
-- Production prerequisites, all NOT_VERIFIED and not authorized here:
-  - a read-only check of the production column type;
-  - a maintenance window sized to the report volume;
-  - the signed release process.
+- **Production prerequisites:** see the read-only runbook [`docs/runbooks/fg_c1_0215_production_preflight.md`](../runbooks/fg_c1_0215_production_preflight.md). Its preflight SQL is executed against the migration in CI on both majors. Nothing in it has been run against production; production compatibility is NOT_VERIFIED.
 
 ## 3. Cryptographic continuity
 
@@ -109,6 +109,16 @@ No report is re-signed, re-hashed or rewritten. A blocked database needs an expl
 - stored manifest, re-derived manifest and legacy signature verification;
 - HTTP `/verify` verdict, `manifest_hash` and `signature`.
 
+**Valid-to-valid, across processes** (`tests/test_report_signature_continuity_postgres.py`, PostgreSQL 16 and 18):
+- One stable synthetic trust identity (`tests/stable_trust_identity.py`) is used through the canonical `TrustBindingAuthority` in every process.
+- Process A signs reports over a `json` schema. Process B verifies them: all **valid**. The test process applies 0215; every other table is digest-identical. Process C boots the upgraded application and verifies again: all **valid**, with identical verdicts, manifests, signatures and persisted columns, so nothing was re-signed or rewritten.
+- An independent verifier, using only the seed-derived public key and the rebuilt signing bytes, agrees.
+- A row altered after signing fails everywhere. A different identity and legacy key reject every signature.
+- The same holds across code bases: reports signed by the baseline `c90ffe0db` and verified by it before 0215, then by this branch after it, all valid (evidence `h01_crypto/cross_codebase_pg{16,18}.json`).
+- The earlier invalid-to-invalid comparison, caused by the per-process `TrustBindingFake` key, is superseded.
+
+**New content.** JSONB cannot return some Python floats unchanged: exponent-form floats ≥ 1e16, `-0.0`, and non-finite values. A report holding one would be signed over a value that can never be re-derived. The ORM now refuses such content before it is hashed, signed or stored (`api.db_models_governance_report.unrepresentable_number_path`, on every backend). The refusal rule matches the real JSONB round trip on 418 values (tested on both majors).
+
 ## 4. Transaction-context lifecycle
 
 ### 4.1 Mechanism
@@ -131,25 +141,50 @@ _resolve_caller_tenant(request, actor_ctx)
 - **Never from client input.** The tenant comes from server-side authentication and is checked against the actor. Headers, query, path and body values are never used (tested; also rejected by the guard's TTC003 rule).
 - **No new writes.** It adds no commit and no write, and it does not change transaction ownership, rollback or audit semantics.
 - **Cost:** one `set_config` round trip per transaction (§8).
+- **Released at session close.** `api.deps.auth_ctx_db_session` calls `api.db.release_tenant_session` before closing the request session. It removes the listener and the recorded tenant, so a Session object that outlives its request carries no tenant authority (tested).
+- **No rebinding.** Rebinding a session to another tenant, directly, through the resolver or inside a savepoint, raises and leaves the authority as it was.
+- **Savepoints and rollbacks cannot keep another tenant.** A raw setting inside a savepoint is undone by its rollback and never survives into the next transaction (tested).
+- **Privileged setup and migration connections are separate**, with a different role and no tenant setting (tested).
 
 ### 4.2 Scope
+
+The machine-readable affected-surface inventory is evidence `h03_tenant/affected_surface_inventory.json`. It finds 122 routes, all in `api/field_assessment.py`; all use `auth_ctx_db_session` and pass the actor context. No other module reaches the resolver. The 10 scan routes' background tasks open their own sessions with the server-derived tenant and are unaffected.
 
 Every Field Assessment handler calls `_resolve_caller_tenant`, so all 122 `auth_ctx_db_session` routes are covered, including:
 - the 15 audited sites;
 - 6 further rollback and commit sequences found by this inventory.
 
-`api.deps.auth_ctx_db_session` itself is unchanged. It also serves non-Field-Assessment routers whose MSP flows switch tenants. Commit-then-access sequences outside Field Assessment are registered as C1-GAP-0032 and are not repaired here.
+`api.deps.auth_ctx_db_session` only gained the release at close: a no-op for sessions nobody bound. It also serves non-Field-Assessment routers whose MSP flows switch tenants; their sessions are never lifetime-bound by this change. Commit-then-access sequences outside Field Assessment are registered as C1-GAP-0032 and are not repaired here.
 
 The same ORM-before-migration mechanism affects other tables. A schema inventory found 82 candidate json-versus-JSONB columns, with one confirmed failure: `api/workforce.py:115` uses `json @> ...`. This is registered as C1-GAP-0033 and is not repaired here.
 
 ## 5. Failure and retry semantics
 
-- **Successful response.** The response now reflects the committed state. Each successful write is recorded once: one row and one audit event (tested).
-- **No new idempotency.** Non-idempotent creates stay non-idempotent; the repair removes the misleading 500 that invited a retry.
-- **Existing idempotency is preserved.** Governed delivery returns the same receipt and one authorization row for a repeated `idempotency_key` (tested on PostgreSQL).
-- **Rollback.** The rollback and retry path of concurrent version creation answers without 500 and keeps version numbers unique (tested).
-- **Error contracts are unchanged.** Database failures still surface as the canonical 500 contract, without SQL, stack traces or tenant data. A session bound to one tenant that is asked for another raises, which fails closed.
-- **No automatic retry** was added anywhere.
+These results come from executed fault injection, not reasoning (`tests/test_pg_fault_injection_postgres.py`, PostgreSQL 16 and 18, restricted role, over HTTP). Faults are injected only into the test's own role and sessions.
+
+| Class | Injected | Observed (asserted) |
+|---|---|---|
+| A. database unavailable | runtime role set to NOLOGIN, backends terminated | error response, nothing written, no audit; the retry after restoring the role succeeds once |
+| B. connection lost before COMMIT | the session's backend is terminated in `before_commit` (observation PATCH, QA approval) | exactly one attempt (no automatic retry); 5xx; nothing committed, no audit or QA decision; the retry applies once; a further QA retry returns 409 |
+| C. statement failure | a real failing statement inside the transaction | 5xx; no partial update, no audit; the retry applies once |
+| D. statement timeout | role `statement_timeout` of 400 ms, with the row locked by another transaction | 5xx; nothing committed; the retry applies once |
+| E. failure after COMMIT | the next transaction after the commit fails (post-commit read) | 5xx, never a success. The mutation **and its audit event are committed** and visible; nothing is reported as rolled back |
+| F/G. retry after rollback or commit | the same request repeated | see the idempotency table below |
+| H. connection reuse | after A–E | pooled connections carry no tenant; tenant B sees only B |
+| I. concurrent equivalent requests | 8 identical PATCHes, 6 concurrent QA approvals | 8×200, 8 audit events; exactly one QA approval succeeds, the rest return 409, never 500 |
+| J. audit across failure and retry | in every class | one audit event per committed write, none for rolled-back attempts |
+
+Executed idempotency of each operation (existing contracts, unchanged):
+
+| Operation | Retry semantics |
+|---|---|
+| PATCH observation | Convergent: the same final state, one audit event per accepted request. |
+| QA approval | One-time: the retry after success returns 409 `REPORT_ALREADY_APPROVED`. |
+| Scan-result ingest | Idempotent for an identical payload: the retry returns the committed scan result, with no second row. |
+| Observation create | **Not idempotent** (no idempotency key): a repeated request creates a second observation. It does no post-commit read, so class E does not apply to it. |
+| Governed delivery | Idempotent by `idempotency_key` (tested earlier). |
+
+Error contracts are unchanged: no SQL, stack traces or tenant data in failure bodies (asserted). Rebinding a session to another tenant raises, failing closed. No automatic retry exists anywhere.
 
 ## 6. Regression prevention
 

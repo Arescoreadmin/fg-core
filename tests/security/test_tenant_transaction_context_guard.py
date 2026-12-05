@@ -389,3 +389,14 @@ def test_same_session_without_reassignment_is_still_detected() -> None:
         db.execute(q)
     """
     assert _rules(src) == ["TTC001"]
+
+
+def test_self_reassignment_does_not_hide_a_commit() -> None:
+    """``db = db`` names the same session; only a new object is a new session."""
+    src = """
+    def helper(db):
+        db.commit()
+        db = db
+        db.execute(q)
+    """
+    assert _rules(src) == ["TTC001"]
