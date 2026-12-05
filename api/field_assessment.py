@@ -11982,10 +11982,6 @@ def _build_engagement_report_json(
         _serialize_finding,
         _serialize_remediation,
         _serialize_evidence_ref,
-        _serialize_confidence,
-    )
-    from services.governance.report.framework_mappings import (
-        get_framework_mappings as _get_fw_maps,
     )
 
     active_sections = set(include_sections) if include_sections else set(_ALL_SECTIONS)
@@ -12007,52 +12003,6 @@ def _build_engagement_report_json(
         if len(batch) < 100:
             break
         offset += 100
-
-    # Derive domain health scores from active adverse findings.
-    #
-    # Semantic boundary (FGA-025):
-    #   confidence_score  — certainty that the finding is supported by evidence.
-    #   domain_health     — how healthy the control domain is (lower = worse).
-    #
-    # For an adverse finding, higher confidence means the gap is MORE real, so
-    # domain health must be LOWER.  The correct mapping is:
-    #
-    #   domain_health = 100 - effective_confidence
-    #
-    # Aggregation: take the MINIMUM health (worst-case) across all active
-    # findings in a domain so that adding a low-confidence finding cannot
-    # dilute or mask a high-confidence one.
-    #
-    # Only status="open"/"in_progress" findings contribute: resolved or
-    # dismissed findings are no longer material adverse evidence.
-    _adverse_active = [f for f in all_findings if f.status in ("open", "in_progress")]
-
-    domain_scores: dict[str, list[float]] = {}
-    for f in _adverse_active:
-        mappings = f.framework_mappings or []
-        if mappings:
-            domain_key = str(
-                mappings[0].get("domain", "data_governance")
-                if isinstance(mappings[0], dict)
-                else "data_governance"
-            )
-        else:
-            domain_key = "data_governance"
-        # Use raw confidence_score (not degraded) for the health gate.
-        # _degrade reduces certainty over time, but staleness must not
-        # silently improve posture or suppress an open finding.
-        health = 100.0 - float(f.confidence_score)
-        domain_scores.setdefault(domain_key, []).append(health)
-
-    scores: dict[str, float] = {}
-    for domain, values in domain_scores.items():
-        # Worst-case: most adverse finding governs the domain health.
-        scores[domain] = min(values)
-
-    # Ensure engine has at least one domain to work with.
-    # No active adverse findings → domain is healthy (score 80 > threshold 60).
-    if not scores:
-        scores = {"data_governance": 80.0}
 
     # Build evidence refs from the complete canonical scan population.
     scan_rows, evidence_population = _fetch_complete_scan_evidence(
@@ -12082,6 +12032,52 @@ def _build_engagement_report_json(
         for sr in scan_rows
     ]
 
+    # L14-SCAN-REPORT-PROOF-001: findings / evidence / coverage proof from
+    # persisted authorities.  Always present (not a presentation section): the
+    # truth gate and the delivery gate consume its release blockers.
+    from services.field_assessment.report_proof import build_report_proof
+    from services.field_assessment import assessment_intelligence as _ai_authority
+
+    report_proof = build_report_proof(
+        db,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        findings=all_findings,
+        scan_rows=list(scan_rows),
+        data_cutoff=_now.isoformat(),
+    )
+
+    # FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001: one canonical, versioned
+    # assessment result derived from the signed proof.  Domains come from
+    # mapping rules (never a default domain); posture comes from canonical
+    # severity (never from evidence confidence); coverage and completeness keep
+    # unknown denominators unknown.  Collector framework mappings are untrusted
+    # proposals validated against framework selection and the control catalog.
+    for _f in all_findings:
+        if _f.tenant_id != tenant_id or _f.engagement_id != engagement_id:
+            raise _ai_authority.AssessmentScopeError(
+                "finding outside the requested tenant or engagement"
+            )
+    intelligence = _ai_authority.build_assessment_intelligence(
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        assessment_type=assessment_type,
+        report_proof=report_proof,
+        collector_proposals={
+            f.id: list(f.framework_mappings or []) for f in all_findings
+        },
+        evidence_ids=scan_result_ids,
+    )
+    _domain_inputs = _ai_authority.engine_domain_results(intelligence)
+    _active_ids = _ai_authority.active_adverse_finding_ids(intelligence)
+    _adverse_active = [f for f in all_findings if f.id in _active_ids]
+    # Severity index, not a health score: it only feeds report identity.
+    _SEVERITY_INDEX = {"critical": 10.0, "high": 30.0, "medium": 50.0, "low": 70.0}
+    scores = {
+        domain: _SEVERITY_INDEX[result["severity"]]
+        for domain, result in _domain_inputs.items()
+    }
+
     engine = GovernanceReportEngine()
     report = engine.generate(
         assessment_id=engagement_id,
@@ -12091,20 +12087,7 @@ def _build_engagement_report_json(
         evidence_refs=evidence_refs,
         reviewer_validated=False,
         version=1,
-    )
-
-    # L14-SCAN-REPORT-PROOF-001: findings / evidence / coverage proof from
-    # persisted authorities.  Always present (not a presentation section): the
-    # truth gate and the delivery gate consume its release blockers.
-    from services.field_assessment.report_proof import build_report_proof
-
-    report_proof = build_report_proof(
-        db,
-        tenant_id=tenant_id,
-        engagement_id=engagement_id,
-        findings=all_findings,
-        scan_rows=list(scan_rows),
-        data_cutoff=report.generated_at,
+        domain_results=_domain_inputs,
     )
 
     # Build section content map
@@ -12120,87 +12103,17 @@ def _build_engagement_report_json(
             _serialize_evidence_ref(r) for r in report.evidence_appendix
         ]
     if "framework_summary" in active_sections:
-        # Observation domains → framework_mappings lookup keys
-        _OBS_DOMAIN_MAP = {
-            "ai_governance": "ai_maturity",
-            "data_security": "data_governance",
-            "access_management": "access_control",
-            "operational_security": "security_posture",
-            "compliance": "compliance_awareness",
-            "vendor_management": "vendor_management",
-            "incident_response": "incident_response",
-            "training": "ai_maturity",
-        }
-
-        # Frameworks relevant to each assessment type — None means all frameworks shown
-        _ASSESSMENT_FRAMEWORK_ALLOW: dict[str, set[str] | None] = {
-            "ai_governance": {"NIST-AI-RMF", "SOC2", "ISO-27001"},
-            "hipaa": {"HIPAA", "NIST-AI-RMF", "SOC2"},
-            "soc2": {"SOC2", "NIST-AI-RMF", "ISO-27001"},
-            "cmmc": {"CMMC", "NIST-AI-RMF"},
-            "iso27001": {"ISO-27001", "SOC2", "NIST-AI-RMF"},
-            "pci_dss": {"SOC2", "NIST-AI-RMF", "ISO-27001"},
-            "dora": {"ISO-27001", "NIST-AI-RMF"},
-            "fedramp": {"NIST-AI-RMF", "CMMC"},
-            "nist_800_171": {"NIST-AI-RMF", "CMMC"},
-            "comprehensive": None,
-        }
-        _allowed_fws: set[str] | None = _ASSESSMENT_FRAMEWORK_ALLOW.get(assessment_type)
-
-        fw_summary: dict[str, set[str]] = {}
-
-        def _add_fw_refs(fw: str, ctrl: str) -> None:
-            fw_key = fw.replace("_", "-")
-            if _allowed_fws is not None and fw_key not in _allowed_fws:
-                return
-            fw_summary.setdefault(fw_key, set()).add(ctrl)
-
-        # 1. Derive from field observations (manual assessment) — gap/finding types
-        obs_rows = (
-            db.execute(
-                select(FaFieldObservation).where(
-                    FaFieldObservation.engagement_id == engagement_id,
-                    FaFieldObservation.tenant_id == tenant_id,
-                    FaFieldObservation.observation_type.in_(
-                        ["finding", "gap", "concern"]
-                    ),
-                    FaFieldObservation.deleted_at.is_(None),
-                )
-            )
-            .scalars()
-            .all()
+        # Only validated collector relationships for selected frameworks; never
+        # a domain-name lookup and never a framework the engagement did not
+        # select.  Relationships are RELATED_FINDING links, not compliance.
+        section_content["framework_summary"] = _ai_authority.accepted_framework_summary(
+            intelligence
         )
-        for obs in obs_rows:
-            fw_domain = _OBS_DOMAIN_MAP.get(obs.domain)
-            if fw_domain is None:
-                log.warning(
-                    "Observation domain '%s' has no framework mapping — skipping",
-                    obs.domain,
-                )
-                continue
-            for fm in _get_fw_maps(control_id=fw_domain, domain=fw_domain):
-                _add_fw_refs(fm.framework, fm.control_ref)
-
-        # 2. Derive from connector-driven normalized findings (framework_mappings field)
-        for f in all_findings:
-            for fm in f.framework_mappings or []:
-                if isinstance(fm, dict):
-                    fw = fm.get("framework", "")
-                    ctrl = fm.get("control_id") or fm.get("control_ref") or ""
-                    if fw and ctrl:
-                        _add_fw_refs(fw, ctrl)
-
-        # 3. Fall back to engine-derived summary if both sources are empty
-        if not fw_summary:
-            for fw, refs in report.framework_summary.items():
-                for ctrl in refs:
-                    _add_fw_refs(fw, ctrl)
-
-        section_content["framework_summary"] = {
-            k: sorted(v) for k, v in sorted(fw_summary.items())
-        }
     if "confidence" in active_sections:
-        section_content["confidence"] = _serialize_confidence(report.confidence)
+        section_content["confidence"] = _ai_authority.confidence_section(
+            report.confidence, intelligence
+        )
+    section_content["assessment_intelligence"] = intelligence
     from services.governance.report.epistemic import determine_epistemic_state
     from services.governance.report.grounded import (
         build_material_claims,
@@ -12215,21 +12128,13 @@ def _build_engagement_report_json(
     # Explicit normalized-finding evidence links outrank the report engine's
     # source-name heuristic when assigning epistemic evidence.
     _grounded_evidence_by_id = {ref.evidence_id: ref for ref in evidence_refs}
-    _grounded_domain_evidence: dict[str, list[EvidenceRef]] = {}
-    for _normalized in _adverse_active:
-        _mappings = _normalized.framework_mappings or []
-        _domain = str(
-            _mappings[0].get("domain", "data_governance")
-            if _mappings and isinstance(_mappings[0], dict)
-            else "data_governance"
-        )
-        for _evidence_id in _normalized.evidence_ref_ids or []:
-            _ref = _grounded_evidence_by_id.get(_evidence_id)
-            if _ref is not None:
-                _grounded_domain_evidence.setdefault(_domain, []).append(_ref)
-    _grounded_domain_evidence = {
-        _domain: list({ref.evidence_id: ref for ref in refs}.values())
-        for _domain, refs in _grounded_domain_evidence.items()
+    _grounded_domain_evidence: dict[str, list[EvidenceRef]] = {
+        _domain: [
+            _grounded_evidence_by_id[_eid]
+            for _eid in _result["evidence_ids"]
+            if _eid in _grounded_evidence_by_id
+        ]
+        for _domain, _result in _domain_inputs.items()
     }
     _grounded_determinations = {
         _finding.finding_id: determine_epistemic_state(
@@ -12265,6 +12170,8 @@ def _build_engagement_report_json(
         "canonical_posture": {
             "active_adverse_count": len(_adverse_active),
             "domain_scores": scores,
+            "posture": intelligence["posture"]["state"],
+            "assessment_result_fingerprint": intelligence["result_fingerprint"],
         },
         "evidence_state_hash": evidence_population["fingerprint"],
         "evidence_appendix": [_serialize_evidence_ref(r) for r in evidence_refs],
@@ -12295,28 +12202,6 @@ def _build_engagement_report_json(
         # with empty evidence_ids and a spurious NOT_PROVEN determination.
         #
         # Evidence refs come from the complete canonical scan population above.
-        _ep_evidence_by_id = {r.evidence_id: r for r in evidence_refs}
-        _ep_domain_evidence: dict[str, list[EvidenceRef]] = {}
-        for _f in _adverse_active:
-            _f_mappings = _f.framework_mappings or []
-            if _f_mappings:
-                _f_domain = str(
-                    _f_mappings[0].get("domain", "data_governance")
-                    if isinstance(_f_mappings[0], dict)
-                    else "data_governance"
-                )
-            else:
-                _f_domain = "data_governance"
-            for _eid in _f.evidence_ref_ids or []:
-                _ref = _ep_evidence_by_id.get(_eid)
-                if _ref:
-                    _ep_domain_evidence.setdefault(_f_domain, []).append(_ref)
-        # Deduplicate refs per domain (multiple findings may cite the same scan result)
-        _ep_domain_evidence = {
-            d: list({r.evidence_id: r for r in refs}.values())
-            for d, refs in _ep_domain_evidence.items()
-        }
-
         _epistemic_out: dict[str, Any] = {}
         for _finding in report.findings:
             _det = _grounded_determinations[_finding.finding_id]
@@ -12363,11 +12248,11 @@ def _build_engagement_report_json(
                 }
                 for f in report.findings
             ],
-            framework_summary=dict(report.framework_summary),
+            framework_summary=_ai_authority.accepted_framework_summary(intelligence),
             confidence_overall=confidence_overall,
         )
-        section_content["executive_summary"] = enforce_grounded_summary(
-            _ai_summary, _grounded_claims
+        section_content["executive_summary"] = _ai_authority.bind_summary_to_posture(
+            enforce_grounded_summary(_ai_summary, _grounded_claims), intelligence
         )
 
     if "ai_tool_discovery" in active_sections:
@@ -13451,6 +13336,9 @@ def export_engagement_report_route(
             if portal
             else report_state,
             assessment_type=engagement.assessment_type,
+            assessment_intelligence=report_data.get("assessment_intelligence")
+            if isinstance(report_data.get("assessment_intelligence"), dict)
+            else None,
         )
     except ExportUnavailableError:
         raise HTTPException(

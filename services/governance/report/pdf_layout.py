@@ -231,6 +231,7 @@ def proof_story(
     engagement_name: str | None,
     assessment_type: str | None,
     connector_descriptions: dict[str, tuple[str, str]],
+    assessment_intelligence: dict[str, Any] | None = None,
 ) -> list[Any]:
     """Enterprise report sections rendered from the signed report proof."""
     from reportlab.lib import colors  # noqa: PLC0415
@@ -620,6 +621,16 @@ def proof_story(
                 small,
             )
         )
+
+    # ── Assessment results by domain (FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001)
+    # Rendered verbatim from the signed assessment result; nothing is computed
+    # here, so the PDF cannot disagree with the JSON export.
+    story.append(CondPageBreak(3.0 * inch))
+    story.extend(
+        domain_results_story(
+            assessment_intelligence, p, table, h1, body, small, th, content_w, inch
+        )
+    )
 
     # ── Scope and methodology ───────────────────────────────────────────────
     story.append(CondPageBreak(3.0 * inch))
@@ -1012,3 +1023,122 @@ def proof_story(
     if state.get("customer_rendering_note"):
         story.append(p(esc(str(state["customer_rendering_note"])), muted))
     return story
+
+
+DOMAIN_SECTION_TITLE = "Assessment Results by Domain"
+DOMAIN_SECTION_ABSENT = (
+    "Domain assessment results were not recorded in this report revision."
+)
+
+
+def domain_results_story(
+    intel: dict[str, Any] | None,
+    p: Any,
+    table: Any,
+    h1: Any,
+    body: Any,
+    small: Any,
+    th: Any,
+    content_w: float,
+    inch: float,
+) -> list[Any]:
+    """Flowables for the signed ``assessment_intelligence`` section."""
+    from reportlab.platypus import Paragraph  # noqa: PLC0415
+
+    out: list[Any] = [Paragraph(DOMAIN_SECTION_TITLE, h1)]
+    if not isinstance(intel, dict) or not intel.get("domain_results"):
+        out.append(p(DOMAIN_SECTION_ABSENT, body))
+        return out
+    counts = intel.get("counts") or {}
+    posture = (intel.get("posture") or {}).get("state", "")
+    versions = intel.get("versions") or {}
+    out.append(
+        p(
+            f"<b>Canonical posture:</b> {esc(posture)}. "
+            f"<b>Findings:</b> {counts.get('canonical_findings', 0)} canonical "
+            f"({counts.get('duplicates_collapsed', 0)} duplicate(s) collapsed); "
+            f"{counts.get('mapped', 0)} mapped to a domain; "
+            f"{counts.get('review_required', 0)} require assessor review; "
+            f"{counts.get('active_adverse', 0)} active adverse; "
+            f"{counts.get('risk_accepted_not_remediated', 0)} risk-accepted, not remediated.",
+            body,
+        )
+    )
+    rows = [[p("Domain", th), p("Result", th), p("Findings", th), p("Highest", th)]]
+    for d in intel["domain_results"]:
+        n = len(d.get("primary_finding_ids") or [])
+        if d.get("result") == "NOT_APPLICABLE" and not n:
+            continue
+        rows.append(
+            [
+                p(esc(d.get("name", d.get("domain_id", "")))),
+                p(esc(d.get("result", ""))),
+                p(str(n)),
+                p(esc(d.get("highest_active_severity") or "—")),
+            ]
+        )
+    out.append(
+        table(
+            rows,
+            [content_w - 3.7 * inch, 1.8 * inch, 0.8 * inch, 1.1 * inch],
+        )
+    )
+    cov = intel.get("coverage") or {}
+    dom = cov.get("domain") or {}
+    ctrl = cov.get("control") or {}
+    comp = intel.get("evidence_completeness") or {}
+
+    def pct(v: Any) -> str:
+        return "not determinable" if v is None else f"{v}"
+
+    out.append(
+        p(
+            f"<b>Domain coverage:</b> {pct(dom.get('percentage'))} — "
+            f"{dom.get('taxonomy_total', 0)} domains in taxonomy, "
+            f"{dom.get('with_adverse_findings', 0)} with adverse findings, "
+            f"{dom.get('collected_without_adverse_findings', 0)} collected without "
+            f"adverse findings, {dom.get('collection_blocked', 0)} blocked, "
+            f"{dom.get('not_assessed', 0)} not assessed, "
+            f"{dom.get('no_assessment_method', 0)} without an assessment method. "
+            f"{esc(dom.get('percentage_reason', ''))}",
+            small,
+        )
+    )
+    out.append(
+        p(
+            f"<b>Control coverage:</b> {pct(ctrl.get('percentage'))} — "
+            f"{esc(ctrl.get('percentage_reason', ''))}",
+            small,
+        )
+    )
+    out.append(
+        p(
+            f"<b>Evidence completeness:</b> {pct(comp.get('percentage'))} "
+            f"({esc(comp.get('status', ''))}) — {esc(comp.get('reason', ''))}",
+            small,
+        )
+    )
+    selected = ctrl.get("selected_frameworks") or []
+    out.append(
+        p(
+            "<b>Framework applicability:</b> "
+            + (
+                esc(", ".join(selected)) + " selected by assessment type"
+                if selected
+                else "no framework selected for this assessment"
+            )
+            + ". Related findings are not a compliance determination, certification "
+            "or attestation.",
+            small,
+        )
+    )
+    out.append(
+        p(
+            f"Result {esc(versions.get('calculation', ''))}; mapping "
+            f"{esc(versions.get('mapping_authority', ''))}; taxonomy "
+            f"{esc(versions.get('taxonomy', ''))}; fingerprint "
+            f"{esc(str(intel.get('result_fingerprint', ''))[:16])}.",
+            small,
+        )
+    )
+    return out

@@ -1,0 +1,1300 @@
+"""Canonical assessment intelligence authority — FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001.
+
+This subsystem is NOT standalone. It is a tenant-scoped component of the Field
+Assessment Engagement Substrate. It is called only by the canonical engagement
+report builder (``api.field_assessment._build_engagement_report_json``) after
+the signed ``report_proof`` has been assembled. It is not a second report
+authority, severity engine, evidence ledger or scoring formula.
+
+Responsibilities (all pure, deterministic, no I/O):
+
+* **Domain taxonomy.** Stable identifiers for the 25 proposed Customer One
+  assessment domains (``customer_one/customer_one_program.yaml``
+  ``acceptance_contracts.field_assessment.proposed_domains``). The names are
+  reused verbatim; a test binds this module to that list so no competing
+  taxonomy can drift in.
+* **Finding-to-domain mapping.** Versioned rules keyed only on the collector
+  (``source_attribution``) and the canonical ``finding_type``. Free text
+  (titles, descriptions, evidence payloads) never selects a rule, so text
+  embedded in evidence cannot steer classification. A finding no rule covers
+  enters ``REVIEW_REQUIRED``; there is no default domain.
+* **Control and framework relationships.** Collector-emitted
+  ``framework_mappings`` are untrusted proposals. A proposal is accepted only
+  when the framework is selected for the engagement, the control exists in the
+  approved catalog and the rule's domain is in that framework's scope.
+  Accepted relationships are ``RELATED_FINDING`` links, never control
+  evaluations or compliance conclusions.
+* **Results.** Domain results, posture, coverage and evidence completeness use
+  explicit populations; unknown denominators stay unknown. Evidence confidence
+  is reported beside posture and never feeds it.
+
+Severity, effective confidence, evidence provenance, collection status and
+finding reconciliation are read from ``report_proof`` — the same signed object
+the PDF renders — so JSON and PDF cannot diverge on those values.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from services.governance.report.framework_mappings import NIST_AI_RMF_CONTROLS
+
+SCHEMA_VERSION = "fg.assessment_intelligence.v1"
+TAXONOMY_VERSION = "fg.c1.domain_taxonomy.v1"
+MAPPING_AUTHORITY_VERSION = "fg.c1.finding_mapping.v1"
+FRAMEWORK_APPLICABILITY_VERSION = "fg.c1.framework_applicability.v1"
+CALCULATION_VERSION = "fg.c1.assessment_result.v1"
+TAXONOMY_SOURCE = (
+    "customer_one/customer_one_program.yaml#acceptance_contracts.field_assessment."
+    "proposed_domains (status PROPOSED_UNRECONCILED)"
+)
+
+UNMAPPED_DOMAIN = "unmapped_findings_review_required"
+
+
+class AssessmentScopeError(ValueError):
+    """A finding outside the requested tenant or engagement reached the authority."""
+
+
+# ---------------------------------------------------------------------------
+# Domain taxonomy
+# ---------------------------------------------------------------------------
+
+PROPOSED_DOMAIN_NAMES: tuple[str, ...] = (
+    "Business and organizational governance",
+    "Enterprise risk management",
+    "Identity and access management",
+    "Network security",
+    "Endpoint security",
+    "Server and infrastructure security",
+    "Cloud security",
+    "Application security",
+    "Data security and privacy",
+    "Database security",
+    "Email and collaboration security",
+    "Vulnerability management",
+    "Security monitoring",
+    "Incident response",
+    "Business continuity",
+    "Backup and disaster recovery",
+    "Third-party and supply-chain risk",
+    "Regulatory and compliance readiness",
+    "Physical security",
+    "Personnel security",
+    "AI governance",
+    "AI security and data protection",
+    "Autonomous system governance",
+    "Evidence and audit integrity",
+    "Remediation effectiveness",
+)
+
+
+def domain_id_for(name: str) -> str:
+    """Deterministic identifier for a taxonomy name (lowercase, ``_``-joined)."""
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+DOMAIN_NAMES: dict[str, str] = {domain_id_for(n): n for n in PROPOSED_DOMAIN_NAMES}
+DOMAIN_IDS: tuple[str, ...] = tuple(DOMAIN_NAMES)
+
+IAM = "identity_and_access_management"
+NETWORK = "network_security"
+ENDPOINT = "endpoint_security"
+SERVER = "server_and_infrastructure_security"
+APPSEC = "application_security"
+DATA = "data_security_and_privacy"
+EMAIL = "email_and_collaboration_security"
+VULN = "vulnerability_management"
+MONITORING = "security_monitoring"
+THIRD_PARTY = "third_party_and_supply_chain_risk"
+AI_GOV = "ai_governance"
+AI_SEC = "ai_security_and_data_protection"
+AUTONOMOUS = "autonomous_system_governance"
+PHYSICAL = "physical_security"
+
+# Domains whose applicability waits on an open founder decision.
+DOMAIN_FOUNDER_DECISIONS: dict[str, str] = {PHYSICAL: "D-6", AUTONOMOUS: "D-6"}
+
+# ---------------------------------------------------------------------------
+# Finding classes and result states
+# ---------------------------------------------------------------------------
+
+CLASS_SECURITY_WEAKNESS = "SECURITY_WEAKNESS"
+CLASS_GOVERNANCE_WEAKNESS = "GOVERNANCE_WEAKNESS"
+CLASS_OBSERVED_CONDITION = "OBSERVED_TECHNICAL_CONDITION"
+CLASS_MISSING_EVIDENCE = "MISSING_EVIDENCE"
+CLASS_INFORMATIONAL = "INFORMATIONAL_OBSERVATION"
+FINDING_CLASSES = frozenset(
+    {
+        CLASS_SECURITY_WEAKNESS,
+        CLASS_GOVERNANCE_WEAKNESS,
+        CLASS_OBSERVED_CONDITION,
+        CLASS_MISSING_EVIDENCE,
+        CLASS_INFORMATIONAL,
+        "POLICY_DEVIATION",
+        "CONTROL_FAILURE",
+        "ASSESSMENT_LIMITATION",
+        "ACCEPTED_RISK",
+    }
+)
+
+# Domain result states. PASS is part of the vocabulary but no rule emits it:
+# it requires a control-level evaluation method, and none is implemented
+# (I-9 catalog, I-11 methods). A collector that ran without adverse findings
+# yields INSUFFICIENT_EVIDENCE, never PASS.
+RESULT_STATES = (
+    "PASS",
+    "FAIL",
+    "PARTIAL",
+    "UNKNOWN",
+    "NOT_ASSESSED",
+    "NOT_APPLICABLE",
+    "INSUFFICIENT_EVIDENCE",
+    "NOT_IMPLEMENTED",
+    "BLOCKED",
+    "REVIEW_REQUIRED",
+)
+
+SEVERITIES = ("critical", "high", "medium", "low", "informational")
+_ADVERSE_SEVERITIES = ("critical", "high", "medium", "low")
+_SEVERITY_RANK = {s: i for i, s in enumerate(SEVERITIES)}
+
+# Finding status semantics. "acknowledged" means seen, not fixed: it stays
+# adverse. An accepted risk is residual risk, never remediation.
+ACTIVE_STATUSES = frozenset({"open", "in_progress", "acknowledged"})
+ACCEPTED_RISK_STATUSES = frozenset({"accepted_risk"})
+RESOLVED_STATUSES = frozenset({"remediated", "closed", "resolved"})
+
+_COLLECTED = frozenset({"COMPLETE"})
+_PARTIAL = frozenset({"PARTIAL"})
+_BLOCKED = frozenset({"DENIED", "TIMEOUT", "FAILED", "CANCELLED"})
+
+
+# ---------------------------------------------------------------------------
+# Mapping rules
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MappingRule:
+    rule_id: str
+    source: str
+    match: str  # "exact" | "source_scope" | "registry_family"
+    key: str  # finding_type (exact), "*" (source scope) or registry code prefix
+    primary_domain: str
+    secondary_domains: tuple[str, ...]
+    finding_class: str
+    rationale: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "rule_id": self.rule_id,
+            "source": self.source,
+            "match": self.match,
+            "key": self.key,
+            "primary_domain": self.primary_domain,
+            "secondary_domains": list(self.secondary_domains),
+            "finding_class": self.finding_class,
+            "rationale": self.rationale,
+            "version": MAPPING_AUTHORITY_VERSION,
+        }
+
+
+def _r(
+    rule_id: str,
+    source: str,
+    match: str,
+    key: str,
+    primary: str,
+    rationale: str,
+    *,
+    secondary: tuple[str, ...] = (),
+    cls: str = CLASS_SECURITY_WEAKNESS,
+) -> MappingRule:
+    return MappingRule(rule_id, source, match, key, primary, secondary, cls, rationale)
+
+
+# Expected finding_type prefix per collector. A finding whose type does not
+# carry its collector's prefix is a source-classification conflict.
+SOURCE_TYPE_PREFIXES: dict[str, tuple[str, ...]] = {
+    "entra_governance": ("entra_governance.",),
+    "endpoint_inventory": ("endpoint.",),
+    "network_scan": ("network.",),
+    "web_headers": ("web_headers.",),
+    "dns_email": ("dns_email.",),
+    "sharepoint_onedrive": ("sharepoint.",),
+    "oauth_inventory": ("oauth.",),
+    "oauth_risk": ("oauth_risk.",),
+    "microsoft_graph": ("msgraph.",),
+    "ai_tool_discovery": ("ai_tool_discovery.",),
+    "ai_data_access_mapping": ("ai_data_access.",),
+    "ai_vendor_governance": ("ai_vendor_governance.",),
+    "external_ai_risk_register": ("external_ai_risk.",),
+}
+
+MAPPING_RULES: tuple[MappingRule, ...] = (
+    # ── Single-purpose collectors: the collector's scope fixes the domain ──
+    _r(
+        "SRC-ENTRA-001",
+        "entra_governance",
+        "source_scope",
+        "*",
+        IAM,
+        "The Entra ID governance collector reads only identity-provider "
+        "configuration (authentication, conditional access, privileged roles, "
+        "access reviews).",
+    ),
+    _r(
+        "SRC-ENDPOINT-001",
+        "endpoint_inventory",
+        "source_scope",
+        "*",
+        ENDPOINT,
+        "The endpoint inventory collector reads only managed-device state.",
+    ),
+    _r(
+        "SRC-NETWORK-001",
+        "network_scan",
+        "source_scope",
+        "*",
+        NETWORK,
+        "The network scan collector observes only network-reachable services "
+        "of authorized targets.",
+    ),
+    _r(
+        "SRC-WEB-001",
+        "web_headers",
+        "source_scope",
+        "*",
+        APPSEC,
+        "The web header collector observes only HTTP response security headers "
+        "of authorized web applications.",
+    ),
+    _r(
+        "SRC-SHAREPOINT-001",
+        "sharepoint_onedrive",
+        "source_scope",
+        "*",
+        DATA,
+        "The SharePoint/OneDrive collector reads only content-sharing "
+        "configuration, which governs data exposure.",
+        secondary=(EMAIL,),
+    ),
+    _r(
+        "SRC-OAUTH-INV-001",
+        "oauth_inventory",
+        "source_scope",
+        "*",
+        IAM,
+        "OAuth application grants are delegated access to identities and data; "
+        "the grantee is a third party.",
+        secondary=(THIRD_PARTY,),
+    ),
+    _r(
+        "SRC-OAUTH-RISK-001",
+        "oauth_risk",
+        "source_scope",
+        "*",
+        IAM,
+        "OAuth consent risk concerns access granted to third-party applications.",
+        secondary=(THIRD_PARTY,),
+    ),
+    _r(
+        "SRC-AI-TOOL-001",
+        "ai_tool_discovery",
+        "source_scope",
+        "*",
+        AI_GOV,
+        "AI tool discovery reports which AI applications are in use and whether "
+        "they are governed.",
+        cls=CLASS_GOVERNANCE_WEAKNESS,
+    ),
+    _r(
+        "SRC-AI-DATA-001",
+        "ai_data_access_mapping",
+        "source_scope",
+        "*",
+        AI_SEC,
+        "AI data access mapping reports which data AI applications can reach.",
+    ),
+    _r(
+        "SRC-AI-VENDOR-001",
+        "ai_vendor_governance",
+        "source_scope",
+        "*",
+        AI_GOV,
+        "AI vendor governance records AI supplier oversight.",
+        secondary=(THIRD_PARTY,),
+        cls=CLASS_GOVERNANCE_WEAKNESS,
+    ),
+    _r(
+        "SRC-AI-RISKREG-001",
+        "external_ai_risk_register",
+        "source_scope",
+        "*",
+        AI_GOV,
+        "Entries imported from an external AI risk register are AI governance "
+        "risk records.",
+        cls=CLASS_GOVERNANCE_WEAKNESS,
+    ),
+    # ── Exact refinements inside single-purpose collectors ──
+    _r(
+        "EX-ENDPOINT-EDR-001",
+        "endpoint_inventory",
+        "exact",
+        "endpoint.missing_edr",
+        ENDPOINT,
+        "Missing EDR is an endpoint protection gap; EDR is also the endpoint "
+        "detection telemetry source.",
+        secondary=(MONITORING,),
+    ),
+    _r(
+        "EX-ENDPOINT-PATCH-001",
+        "endpoint_inventory",
+        "exact",
+        "endpoint.patch_management_incomplete",
+        ENDPOINT,
+        "Endpoint patch level is an endpoint control and a vulnerability "
+        "management outcome.",
+        secondary=(VULN,),
+    ),
+    _r(
+        "EX-ENDPOINT-ENCEVID-001",
+        "endpoint_inventory",
+        "exact",
+        "endpoint.encryption_evidence_incomplete",
+        ENDPOINT,
+        "Encryption state could not be evidenced: missing evidence, not an "
+        "observed encryption failure.",
+        secondary=(DATA,),
+        cls=CLASS_MISSING_EVIDENCE,
+    ),
+    _r(
+        "EX-ENDPOINT-UNENC-001",
+        "endpoint_inventory",
+        "exact",
+        "endpoint.unencrypted_devices",
+        ENDPOINT,
+        "Unencrypted devices expose stored data.",
+        secondary=(DATA,),
+    ),
+    _r(
+        "EX-NETWORK-OS-001",
+        "network_scan",
+        "exact",
+        "network.unsupported_os",
+        SERVER,
+        "An unsupported server operating system is a host weakness observed "
+        "over the network; it is also unpatchable.",
+        secondary=(VULN,),
+    ),
+    _r(
+        "EX-NETWORK-ADMIN-001",
+        "network_scan",
+        "exact",
+        "network.exposed_admin_service",
+        NETWORK,
+        "A remotely reachable administration service is a network exposure of "
+        "the host that runs it.",
+        secondary=(SERVER,),
+    ),
+    _r(
+        "EX-NETWORK-AIPORT-001",
+        "network_scan",
+        "exact",
+        "network.ai_ports_exposed",
+        NETWORK,
+        "Exposed AI service ports are network exposure of AI systems.",
+        secondary=(AI_SEC,),
+    ),
+    _r(
+        "EX-NETWORK-HTTP-001",
+        "network_scan",
+        "exact",
+        "network.plain_http_services",
+        NETWORK,
+        "Plain HTTP services expose application traffic in transit.",
+        secondary=(APPSEC,),
+    ),
+    _r(
+        "EX-OAUTH-AI-001",
+        "oauth_risk",
+        "exact",
+        "oauth_risk.ai_tool_oauth_data_access",
+        AI_SEC,
+        "An AI tool holding OAuth data access is AI data exposure granted "
+        "through identity consent.",
+        secondary=(IAM,),
+    ),
+    # ── dns_email covers DNS and mail: exact rules only, no source scope ──
+    *(
+        _r(
+            f"EX-DNS-EMAIL-{i:03d}",
+            "dns_email",
+            "exact",
+            f"dns_email.{t}",
+            EMAIL,
+            "Sender authentication (SPF, DKIM, DMARC) protects email against spoofing.",
+        )
+        for i, t in enumerate(
+            (
+                "missing_spf",
+                "spf_permissive",
+                "spf_no_all",
+                "missing_dmarc",
+                "dmarc_policy_none",
+                "dmarc_partial_coverage",
+                "dmarc_no_reporting",
+                "no_dkim_found",
+            ),
+            start=1,
+        )
+    ),
+    _r(
+        "EX-DNS-MX-001",
+        "dns_email",
+        "exact",
+        "dns_email.no_mx",
+        EMAIL,
+        "No MX record: an observed mail-routing condition, not a weakness by itself.",
+        cls=CLASS_OBSERVED_CONDITION,
+    ),
+    _r(
+        "EX-DNS-DNSSEC-001",
+        "dns_email",
+        "exact",
+        "dns_email.dnssec_not_enabled",
+        NETWORK,
+        "DNSSEC protects the integrity of the organization's DNS answers, a "
+        "network infrastructure service.",
+    ),
+    # ── microsoft_graph: canonical registry families (code prefix) ──
+    _r(
+        "REG-MSGRAPH-MFA-001",
+        "microsoft_graph",
+        "registry_family",
+        "MFA",
+        IAM,
+        "Registry family MFA: multi-factor authentication coverage.",
+    ),
+    _r(
+        "REG-MSGRAPH-CA-001",
+        "microsoft_graph",
+        "registry_family",
+        "CA",
+        IAM,
+        "Registry family CA: conditional access policy.",
+    ),
+    _r(
+        "REG-MSGRAPH-PRIV-001",
+        "microsoft_graph",
+        "registry_family",
+        "PRIV",
+        IAM,
+        "Registry family PRIV: privileged role assignment.",
+    ),
+    _r(
+        "REG-MSGRAPH-GUEST-001",
+        "microsoft_graph",
+        "registry_family",
+        "GUEST",
+        IAM,
+        "Registry family GUEST: external (guest) identities.",
+        secondary=(THIRD_PARTY,),
+    ),
+    _r(
+        "REG-MSGRAPH-APP-001",
+        "microsoft_graph",
+        "registry_family",
+        "APP",
+        IAM,
+        "Registry family APP: application permissions held by third-party "
+        "applications.",
+        secondary=(THIRD_PARTY,),
+    ),
+    _r(
+        "REG-MSGRAPH-OAUTH-001",
+        "microsoft_graph",
+        "registry_family",
+        "OAUTH",
+        IAM,
+        "Registry family OAUTH: user and admin consent grants.",
+        secondary=(THIRD_PARTY,),
+    ),
+    _r(
+        "REG-MSGRAPH-AIDLP-001",
+        "microsoft_graph",
+        "registry_family",
+        "AI-DLP",
+        AI_SEC,
+        "Registry codes AI-001 and AI-002: DLP exposure of AI applications.",
+    ),
+    _r(
+        "REG-MSGRAPH-AI-001",
+        "microsoft_graph",
+        "registry_family",
+        "AI",
+        AI_GOV,
+        "Registry codes AI-003 to AI-006: AI application approval and policy.",
+        cls=CLASS_GOVERNANCE_WEAKNESS,
+    ),
+)
+
+_EXACT: dict[tuple[str, str], MappingRule] = {
+    (r.source, r.key): r for r in MAPPING_RULES if r.match == "exact"
+}
+_SOURCE_SCOPE: dict[str, MappingRule] = {
+    r.source: r for r in MAPPING_RULES if r.match == "source_scope"
+}
+_REGISTRY: dict[str, MappingRule] = {
+    r.key: r for r in MAPPING_RULES if r.match == "registry_family"
+}
+_AI_DLP_CODES = frozenset({"AI-001", "AI-002"})
+
+
+def _msgraph_registry() -> dict[tuple[str, str], str]:
+    """(control_id, title) → registry code, from the canonical msgraph registry."""
+    from services.connectors.msgraph.findings import registry  # noqa: PLC0415
+
+    out: dict[tuple[str, str], str] = {}
+    for value in vars(registry).values():
+        if isinstance(value, registry.FindingDef):
+            out[(value.control_id, value.title)] = value.code
+    return out
+
+
+_MSGRAPH_REGISTRY = _msgraph_registry()
+
+
+@dataclass(frozen=True)
+class Classification:
+    mapping_state: str  # MAPPED | REVIEW_REQUIRED
+    rule: MappingRule | None
+    uncertainty_reason: str | None
+    registry_code: str | None = None
+
+
+def source_of(finding: Mapping[str, Any]) -> str:
+    """Collector identity from the persisted source attribution."""
+    return str(finding.get("source_attribution") or "").split(":", 1)[0]
+
+
+def classify_finding(finding: Mapping[str, Any]) -> Classification:
+    """Select the mapping rule for one finding, or REVIEW_REQUIRED.
+
+    Only the collector identity, the canonical finding_type and (for
+    microsoft_graph) the exact canonical registry entry are consulted.
+    """
+    source = source_of(finding)
+    finding_type = str(finding.get("finding_type") or "")
+    prefixes = SOURCE_TYPE_PREFIXES.get(source)
+    if prefixes is None:
+        return Classification("REVIEW_REQUIRED", None, "NO_RULE_FOR_SOURCE")
+    if not finding_type.startswith(prefixes):
+        return Classification("REVIEW_REQUIRED", None, "SOURCE_FINDING_TYPE_MISMATCH")
+    exact = _EXACT.get((source, finding_type))
+    if exact is not None:
+        return Classification("MAPPED", exact, None)
+    if source == "microsoft_graph":
+        control_id = finding_type.split(".", 1)[1]
+        code = _MSGRAPH_REGISTRY.get((control_id, str(finding.get("title") or "")))
+        if code is None:
+            return Classification(
+                "REVIEW_REQUIRED", None, "NO_CANONICAL_REGISTRY_ENTRY"
+            )
+        family = "AI-DLP" if code in _AI_DLP_CODES else code.split("-", 1)[0]
+        rule = _REGISTRY.get(family)
+        if rule is None:
+            return Classification(
+                "REVIEW_REQUIRED", None, "NO_RULE_FOR_REGISTRY_FAMILY", code
+            )
+        return Classification("MAPPED", rule, None, code)
+    scoped = _SOURCE_SCOPE.get(source)
+    if scoped is not None:
+        return Classification("MAPPED", scoped, None)
+    return Classification("REVIEW_REQUIRED", None, "NO_RULE_FOR_FINDING_TYPE")
+
+
+# ---------------------------------------------------------------------------
+# Framework applicability and control relationships
+# ---------------------------------------------------------------------------
+
+NIST_AI_RMF = "NIST-AI-RMF"
+_FRAMEWORK_ALIASES = {
+    "NIST-AI-RMF": NIST_AI_RMF,
+    "NIST_AI_RMF": NIST_AI_RMF,
+    "NIST AI RMF": NIST_AI_RMF,
+}
+
+# Framework selected by the engagement's assessment type. "comprehensive"
+# selects nothing: which frameworks apply is founder decision D-1.
+_SELECTED_BY_ASSESSMENT_TYPE: dict[str, tuple[str, ...]] = {
+    "ai_governance": (NIST_AI_RMF,),
+    "hipaa": ("HIPAA",),
+    "soc2": ("SOC2",),
+    "cmmc": ("CMMC",),
+    "iso27001": ("ISO-27001",),
+    "pci_dss": ("PCI-DSS",),
+    "dora": ("DORA",),
+    "fedramp": ("FEDRAMP",),
+    "nist_800_171": ("NIST-SP-800-171",),
+}
+
+# Approved control catalogs that a finding relationship can be validated
+# against. Only the NIST AI RMF registry lists individual controls; the other
+# frameworks have domain-level reference lists without finding-level rules.
+_CONTROL_CATALOGS: dict[str, frozenset[str]] = {
+    NIST_AI_RMF: frozenset(NIST_AI_RMF_CONTROLS),
+}
+_REFERENCE_ONLY_FRAMEWORKS = frozenset({"SOC2", "HIPAA", "CMMC"})
+
+# Domains inside each framework's subject scope. NIST AI RMF governs risk of
+# AI systems; an identity, network or endpoint weakness is not an AI RMF
+# control finding merely because the assessment concerns AI readiness.
+_FRAMEWORK_DOMAIN_SCOPE: dict[str, frozenset[str]] = {
+    NIST_AI_RMF: frozenset({AI_GOV, AI_SEC, AUTONOMOUS}),
+}
+
+
+def control_catalog_fingerprint() -> str:
+    payload = json.dumps(
+        {fw: sorted(ids) for fw, ids in sorted(_CONTROL_CATALOGS.items())},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _canonical_framework(value: Any) -> str | None:
+    return _FRAMEWORK_ALIASES.get(str(value or "").strip())
+
+
+def _canonical_nist_control(value: Any) -> str:
+    raw = str(value or "").strip()
+    if raw.startswith("NIST-AI-RMF-"):
+        raw = raw[len("NIST-AI-RMF-") :]
+    match = re.fullmatch(r"(GOVERN|MAP|MEASURE|MANAGE)[ -](\d+(?:\.\d+)?)", raw)
+    return f"{match.group(1)} {match.group(2)}" if match else raw
+
+
+def selected_frameworks(assessment_type: str) -> tuple[str, ...]:
+    return _SELECTED_BY_ASSESSMENT_TYPE.get(assessment_type, ())
+
+
+def framework_applicability(assessment_type: str) -> list[dict[str, Any]]:
+    selected = set(selected_frameworks(assessment_type))
+    selection_known = assessment_type in _SELECTED_BY_ASSESSMENT_TYPE
+    frameworks = sorted({NIST_AI_RMF, *_REFERENCE_ONLY_FRAMEWORKS, *selected})
+    out: list[dict[str, Any]] = []
+    for fw in frameworks:
+        if fw in selected:
+            selection = "SELECTED"
+        elif selection_known:
+            selection = "NOT_SELECTED"
+        else:
+            selection = "APPLICABILITY_UNKNOWN"
+        if fw in _CONTROL_CATALOGS:
+            catalog = "CONTROL_CATALOG_AVAILABLE"
+        elif fw in _REFERENCE_ONLY_FRAMEWORKS:
+            catalog = "REFERENCE_LIST_ONLY_NO_FINDING_MAPPING_RULES"
+        else:
+            catalog = "NOT_AVAILABLE"
+        out.append(
+            {
+                "framework": fw,
+                "selection": selection,
+                "selection_basis": (
+                    f"assessment_type={assessment_type}"
+                    if selection_known
+                    else "assessment type selects no framework; scope decision D-1 open"
+                ),
+                "control_catalog": catalog,
+                "control_evaluation_method": "NOT_IMPLEMENTED",
+                "compliance_conclusion": "NONE",
+                "compliance_conclusion_reason": (
+                    "No control-level evaluation method exists; related findings "
+                    "are not a compliance determination, certification or "
+                    "attestation."
+                ),
+            }
+        )
+    return out
+
+
+def evaluate_control_proposals(
+    proposals: Iterable[Mapping[str, Any]],
+    *,
+    primary_domain: str | None,
+    assessment_type: str,
+) -> list[dict[str, Any]]:
+    """Validate collector-proposed framework relationships for one finding."""
+    selected = set(selected_frameworks(assessment_type))
+    out: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for proposal in proposals:
+        if not isinstance(proposal, Mapping):
+            continue
+        raw_fw = str(proposal.get("framework") or "")
+        raw_ctrl = str(proposal.get("control") or proposal.get("control_id") or "")
+        framework = _canonical_framework(raw_fw)
+        control = _canonical_nist_control(raw_ctrl) if framework else raw_ctrl
+        if framework is None:
+            state = "REJECTED_UNKNOWN_FRAMEWORK"
+        elif framework not in selected:
+            state = "REJECTED_FRAMEWORK_NOT_SELECTED"
+        elif control not in _CONTROL_CATALOGS.get(framework, frozenset()):
+            state = "REJECTED_UNKNOWN_CONTROL"
+        elif primary_domain is None:
+            state = "REJECTED_FINDING_UNMAPPED"
+        elif primary_domain not in _FRAMEWORK_DOMAIN_SCOPE.get(framework, frozenset()):
+            state = "REJECTED_DOMAIN_OUTSIDE_FRAMEWORK_SCOPE"
+        else:
+            state = "ACCEPTED"
+        key = (framework or raw_fw, control, state)
+        out[key] = {
+            "framework": framework or raw_fw,
+            "control_id": control,
+            "origin": "COLLECTOR_PROPOSED",
+            "state": state,
+            "relationship": "RELATED_FINDING" if state == "ACCEPTED" else None,
+            "evaluation": "NOT_EVALUATED",
+        }
+    return [out[k] for k in sorted(out)]
+
+
+# ---------------------------------------------------------------------------
+# Aggregation
+# ---------------------------------------------------------------------------
+
+
+def _severity(value: Any) -> str:
+    sev = str(value or "").lower()
+    return sev if sev in _SEVERITY_RANK else "unrated"
+
+
+def _treatment(status: str) -> str:
+    if status in ACTIVE_STATUSES:
+        return "ACTIVE"
+    if status in ACCEPTED_RISK_STATUSES:
+        return "RISK_ACCEPTED_NOT_REMEDIATED"
+    if status in RESOLVED_STATUSES:
+        return "RESOLVED"
+    return "UNKNOWN_STATUS"
+
+
+def _is_adverse(entry: Mapping[str, Any]) -> bool:
+    return (
+        entry["finding_class"] != CLASS_INFORMATIONAL
+        and entry["aggregation_severity"] in _ADVERSE_SEVERITIES
+    )
+
+
+def _fingerprint(payload: Mapping[str, Any]) -> str:
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _source_domains() -> dict[str, frozenset[str]]:
+    reach: dict[str, set[str]] = {}
+    for rule in MAPPING_RULES:
+        reach.setdefault(rule.source, set()).add(rule.primary_domain)
+    return {k: frozenset(v) for k, v in reach.items()}
+
+
+SOURCE_PRIMARY_DOMAINS = _source_domains()
+DOMAINS_WITH_COLLECTOR = frozenset().union(*SOURCE_PRIMARY_DOMAINS.values())
+
+
+def build_assessment_intelligence(
+    *,
+    tenant_id: str,
+    engagement_id: str,
+    assessment_type: str,
+    report_proof: Mapping[str, Any],
+    collector_proposals: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    evidence_ids: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Derive the canonical assessment result from the signed report proof.
+
+    ``collector_proposals`` maps finding id → persisted ``framework_mappings``
+    (untrusted). ``evidence_ids`` is the engagement's eligible evidence
+    population (scan result ids); references outside it are reported as
+    unresolved, never trusted.
+    """
+    if report_proof.get("tenant_id") != tenant_id or (
+        report_proof.get("engagement_id") != engagement_id
+    ):
+        raise AssessmentScopeError("report proof scope does not match the request")
+    proposals = collector_proposals or {}
+    population = set(evidence_ids)
+
+    # ── Finding inventory (one canonical identity per finding) ──
+    inventory: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    by_content: dict[tuple[str, str, str, str], str] = {}
+    for f in sorted(
+        report_proof.get("findings") or [], key=lambda x: str(x.get("finding_id"))
+    ):
+        fid = str(f.get("finding_id") or "")
+        if not fid or fid in seen_ids:
+            continue
+        seen_ids.add(fid)
+        cls = classify_finding(f)
+        rule = cls.rule
+        severity = _severity(f.get("severity"))
+        finding_class = (
+            CLASS_INFORMATIONAL
+            if severity == "informational"
+            else (rule.finding_class if rule else CLASS_OBSERVED_CONDITION)
+        )
+        evidence = f.get("evidence") or {}
+        refs = sorted({str(e) for e in evidence.get("scan_result_ids") or []})
+        unresolved = sorted(r for r in refs if r not in population)
+        content_key = (
+            source_of(f),
+            str(f.get("finding_type") or ""),
+            str(f.get("title") or ""),
+            json.dumps(sorted(f.get("affected_resources") or []), default=str),
+        )
+        duplicate_of = by_content.get(content_key)
+        if duplicate_of is None:
+            by_content[content_key] = fid
+        primary = rule.primary_domain if rule else None
+        status = str(f.get("status") or "")
+        inventory.append(
+            {
+                "finding_id": fid,
+                "source": source_of(f),
+                "finding_type": str(f.get("finding_type") or ""),
+                "severity": severity,
+                # An unrated finding is aggregated as high (the grounded-summary
+                # precedent): missing severity data never improves posture.
+                "aggregation_severity": "high" if severity == "unrated" else severity,
+                "status": status,
+                "treatment": _treatment(status),
+                "finding_class": finding_class,
+                "mapping_state": cls.mapping_state,
+                "primary_domain": primary,
+                "secondary_domains": list(rule.secondary_domains) if rule else [],
+                "rule_id": rule.rule_id if rule else None,
+                "registry_code": cls.registry_code,
+                "mapping_rationale": rule.rationale if rule else None,
+                "uncertainty_reason": cls.uncertainty_reason,
+                "confidence_effective": str(f.get("confidence_effective") or "UNKNOWN"),
+                "evidence_scan_result_ids": refs,
+                "unresolved_evidence_ids": unresolved,
+                "evidence_provenance": str(evidence.get("provenance_status") or "NONE"),
+                "duplicate_of": duplicate_of,
+                "control_relationships": evaluate_control_proposals(
+                    proposals.get(fid, ()),
+                    primary_domain=primary,
+                    assessment_type=assessment_type,
+                ),
+            }
+        )
+
+    canonical = [e for e in inventory if e["duplicate_of"] is None]
+
+    # ── Domain results ──
+    coverage_scans = (report_proof.get("coverage") or {}).get("scans") or []
+    source_status: dict[str, set[str]] = {}
+    for scan in coverage_scans:
+        source_status.setdefault(str(scan.get("scanner") or ""), set()).add(
+            str(scan.get("collection_status") or "UNKNOWN")
+        )
+
+    domain_results: list[dict[str, Any]] = []
+    for did in (*DOMAIN_IDS, UNMAPPED_DOMAIN):
+        primary_entries = [
+            e for e in canonical if (e["primary_domain"] or UNMAPPED_DOMAIN) == did
+        ]
+        secondary_ids = sorted(
+            e["finding_id"] for e in canonical if did in e["secondary_domains"]
+        )
+        adverse = [e for e in primary_entries if _is_adverse(e)]
+        active = [e for e in adverse if e["treatment"] == "ACTIVE"]
+        accepted = [
+            e for e in adverse if e["treatment"] == "RISK_ACCEPTED_NOT_REMEDIATED"
+        ]
+        sources = sorted(
+            s for s, domains in SOURCE_PRIMARY_DOMAINS.items() if did in domains
+        )
+        statuses = sorted({st for s in sources for st in source_status.get(s, ())})
+        decision = DOMAIN_FOUNDER_DECISIONS.get(did)
+        if did == UNMAPPED_DOMAIN:
+            result = "REVIEW_REQUIRED" if primary_entries else "NOT_APPLICABLE"
+            reason = (
+                "Findings no mapping rule covers; an assessor must classify them."
+                if primary_entries
+                else "No unmapped finding."
+            )
+        elif active or accepted:
+            result, reason = "FAIL", "Adverse finding present in this domain."
+        elif any(st in _COLLECTED or st in _PARTIAL for st in statuses):
+            result = "INSUFFICIENT_EVIDENCE"
+            reason = (
+                "A collector covering this domain ran without an adverse finding; "
+                "control effectiveness was not evaluated."
+            )
+        elif any(st in _BLOCKED for st in statuses):
+            result = "BLOCKED"
+            reason = "Collection for this domain did not complete: " + ", ".join(
+                statuses
+            )
+        elif "UNKNOWN" in statuses:
+            result = "UNKNOWN"
+            reason = "Collection status for this domain is unknown."
+        elif statuses or did in DOMAINS_WITH_COLLECTOR:
+            result = "NOT_ASSESSED"
+            reason = (
+                "A collector exists for this domain but did not assess it."
+                if statuses
+                else "A collector exists for this domain but did not run."
+            )
+        else:
+            result = "NOT_IMPLEMENTED"
+            reason = "No assessment method for this domain exists (I-9, I-11)."
+        sev_counts = {s: 0 for s in (*SEVERITIES, "unrated")}
+        for e in primary_entries:
+            if e["severity"] in sev_counts:
+                sev_counts[e["severity"]] += 1
+        highest = min(
+            (e["aggregation_severity"] for e in active),
+            key=lambda s: _SEVERITY_RANK[s],
+            default=None,
+        )
+        domain_results.append(
+            {
+                "domain_id": did,
+                "name": DOMAIN_NAMES.get(did, "Unmapped findings (review required)"),
+                "applicability": (
+                    f"UNKNOWN_PENDING_FOUNDER_DECISION_{decision}"
+                    if decision
+                    else "UNKNOWN_PENDING_SCOPE_DECISION_D-1"
+                )
+                if did != UNMAPPED_DOMAIN
+                else "NOT_APPLICABLE",
+                "result": result,
+                "result_reason": reason,
+                "assessment_method": (
+                    "COLLECTOR_AVAILABLE"
+                    if did in DOMAINS_WITH_COLLECTOR
+                    else "NOT_IMPLEMENTED"
+                ),
+                "collectors": sources,
+                "collection_statuses": statuses,
+                "primary_finding_ids": sorted(e["finding_id"] for e in primary_entries),
+                "secondary_finding_ids": secondary_ids,
+                "severity_counts": sev_counts,
+                "active_adverse_count": len(active),
+                "accepted_risk_count": len(accepted),
+                "highest_active_severity": highest,
+            }
+        )
+
+    # ── Posture (severity only; confidence never consulted) ──
+    active_all = [e for e in canonical if _is_adverse(e) and e["treatment"] == "ACTIVE"]
+    accepted_all = [
+        e
+        for e in canonical
+        if _is_adverse(e) and e["treatment"] == "RISK_ACCEPTED_NOT_REMEDIATED"
+    ]
+    worst = min(
+        (e["aggregation_severity"] for e in active_all),
+        key=lambda s: _SEVERITY_RANK[s],
+        default=None,
+    )
+    if worst is not None:
+        posture = f"{worst.upper()}_EXPOSURE_IDENTIFIED"
+    elif accepted_all:
+        posture = "RESIDUAL_ACCEPTED_RISK_ONLY"
+    elif coverage_scans:
+        posture = "NO_ADVERSE_FINDINGS_IN_COLLECTED_SCOPE"
+    else:
+        posture = "NOT_ASSESSED"
+
+    # ── Coverage ──
+    states = [d["result"] for d in domain_results if d["domain_id"] != UNMAPPED_DOMAIN]
+    accepted_controls = sorted(
+        {
+            (rel["framework"], rel["control_id"])
+            for e in canonical
+            for rel in e["control_relationships"]
+            if rel["state"] == "ACCEPTED"
+        }
+    )
+    coverage = {
+        "domain": {
+            "taxonomy_total": len(DOMAIN_IDS),
+            "applicable": None,
+            "applicability_unknown": len(DOMAIN_IDS),
+            "not_applicable": 0,
+            "with_adverse_findings": states.count("FAIL"),
+            "collected_without_adverse_findings": states.count("INSUFFICIENT_EVIDENCE"),
+            "collection_blocked": states.count("BLOCKED"),
+            "not_assessed": states.count("NOT_ASSESSED"),
+            "no_assessment_method": states.count("NOT_IMPLEMENTED"),
+            "percentage": None,
+            "percentage_reason": (
+                "APPLICABLE_POPULATION_UNKNOWN: no domain applicability has been "
+                "decided for this engagement (founder decisions D-1 and D-6); an "
+                "unknown denominator is never replaced by the assessed domains."
+            ),
+        },
+        "control": {
+            "selected_frameworks": list(selected_frameworks(assessment_type)),
+            "applicable_control_population": None,
+            "evaluated_controls": 0,
+            "related_controls": len(accepted_controls),
+            "percentage": None,
+            "percentage_reason": (
+                "NO_APPLICABLE_CONTROL_POPULATION: no approved control catalog with "
+                "applicability rules exists for this scope (I-9) and no control "
+                "evaluation method is implemented (I-11)."
+            ),
+        },
+        "collection": {
+            "coverage_percentage": (report_proof.get("coverage") or {}).get(
+                "coverage_percentage"
+            ),
+            "coverage_statement": (report_proof.get("coverage") or {}).get(
+                "coverage_statement"
+            ),
+            "limitations_count": len(
+                (report_proof.get("coverage") or {}).get("limitations") or []
+            ),
+            "source": "report_proof.coverage",
+        },
+    }
+
+    # ── Evidence completeness ──
+    provenance = [e["evidence_provenance"] for e in canonical]
+    evidence_completeness = {
+        "status": "NOT_DETERMINABLE",
+        "percentage": None,
+        "reason": (
+            "NO_AUTHORITATIVE_EVIDENCE_REQUIREMENTS: no required-evidence set is "
+            "defined for this assessment scope, so received evidence cannot be "
+            "compared with required evidence."
+        ),
+        "counts": {
+            "evidence_items_in_population": len(population),
+            "findings_with_evidence": sum(
+                1 for e in canonical if e["evidence_scan_result_ids"]
+            ),
+            "findings_without_evidence": sum(
+                1 for e in canonical if not e["evidence_scan_result_ids"]
+            ),
+            "findings_with_unresolved_evidence": sum(
+                1 for e in canonical if e["unresolved_evidence_ids"]
+            ),
+            "findings_integrity_verified_only": provenance.count(
+                "VERIFIED_INTEGRITY_ONLY"
+            ),
+            "findings_authenticity_verified": provenance.count("VERIFIED_AUTHENTIC"),
+        },
+        "notes": [
+            "Integrity verification (digest match) does not establish source "
+            "authenticity or that the observed assertion is true.",
+            "Missing evidence lowers assurance; it never lowers risk.",
+        ],
+    }
+
+    conf_counts: dict[str, int] = {}
+    for e in canonical:
+        conf_counts[e["confidence_effective"]] = (
+            conf_counts.get(e["confidence_effective"], 0) + 1
+        )
+
+    body: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "versions": {
+            "taxonomy": TAXONOMY_VERSION,
+            "taxonomy_source": TAXONOMY_SOURCE,
+            "mapping_authority": MAPPING_AUTHORITY_VERSION,
+            "framework_applicability": FRAMEWORK_APPLICABILITY_VERSION,
+            "calculation": CALCULATION_VERSION,
+            "control_catalog_fingerprint": control_catalog_fingerprint(),
+            "report_proof_fingerprint": report_proof.get("proof_fingerprint"),
+        },
+        "scope": {
+            "tenant_id": tenant_id,
+            "engagement_id": engagement_id,
+            "assessment_type": assessment_type,
+        },
+        "finding_inventory": inventory,
+        "counts": {
+            "findings_in_proof": len(inventory),
+            "canonical_findings": len(canonical),
+            "duplicates_collapsed": len(inventory) - len(canonical),
+            "mapped": sum(1 for e in canonical if e["mapping_state"] == "MAPPED"),
+            "review_required": sum(
+                1 for e in canonical if e["mapping_state"] == "REVIEW_REQUIRED"
+            ),
+            "active_adverse": len(active_all),
+            "risk_accepted_not_remediated": len(accepted_all),
+            "severity_source": "report_proof.severity_counts",
+            "severity_counts": dict(report_proof.get("severity_counts") or {}),
+        },
+        "framework_applicability": framework_applicability(assessment_type),
+        "domain_results": domain_results,
+        "posture": {
+            "state": posture,
+            "basis": (
+                "Highest canonical severity among active adverse findings; "
+                "evidence confidence and coverage are never inputs."
+            ),
+        },
+        "confidence": {
+            "semantics": (
+                "Reliability of the evidence behind each finding (report_proof "
+                "confidence_effective). Not organizational health or security "
+                "posture."
+            ),
+            "finding_confidence_counts": dict(sorted(conf_counts.items())),
+        },
+        "coverage": coverage,
+        "evidence_completeness": evidence_completeness,
+        "limitations": [
+            "Domain applicability is undecided for every domain (D-1; D-6 for "
+            "physical security and autonomous systems).",
+            "No control-level evaluation method exists, so no control or domain is "
+            "ever reported as PASS.",
+            "Mapping rules classify by collector and finding type; they are "
+            "deterministic and do not replace qualified assessor judgment.",
+        ],
+    }
+    body["result_fingerprint"] = _fingerprint(body)
+    return body
+
+
+def engine_domain_results(intelligence: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """Per-domain inputs for ``GovernanceReportEngine.generate(domain_results=)``.
+
+    One entry per domain with an active adverse primary finding. ``confidence``
+    is the share of those findings whose effective confidence is CONFIRMED —
+    a defined, reproducible ratio, never a posture.
+    """
+    by_id = {e["finding_id"]: e for e in intelligence["finding_inventory"]}
+    out: dict[str, dict[str, Any]] = {}
+    for d in intelligence["domain_results"]:
+        active = [
+            by_id[fid]
+            for fid in d["primary_finding_ids"]
+            if _is_adverse(by_id[fid]) and by_id[fid]["treatment"] == "ACTIVE"
+        ]
+        if not active:
+            continue
+        confirmed = sum(1 for e in active if e["confidence_effective"] == "CONFIRMED")
+        evidence = sorted(
+            {
+                ref
+                for e in active
+                for ref in e["evidence_scan_result_ids"]
+                if ref not in e["unresolved_evidence_ids"]
+            }
+        )
+        out[d["domain_id"]] = {
+            "severity": d["highest_active_severity"],
+            "confidence": round(confirmed / len(active), 6),
+            "evidence_ids": evidence,
+            "description": (
+                f"{d['name']}: {len(active)} active adverse finding(s); highest "
+                f"severity {d['highest_active_severity']}. Domain result "
+                f"{d['result']} (mapping {MAPPING_AUTHORITY_VERSION})."
+            ),
+        }
+    return out
+
+
+def accepted_framework_summary(intelligence: Mapping[str, Any]) -> dict[str, list[str]]:
+    """Framework → related control ids, from ACCEPTED relationships only."""
+    summary: dict[str, set[str]] = {}
+    for e in intelligence["finding_inventory"]:
+        if e["duplicate_of"] is not None:
+            continue
+        for rel in e["control_relationships"]:
+            if rel["state"] == "ACCEPTED":
+                summary.setdefault(rel["framework"], set()).add(rel["control_id"])
+    return {k: sorted(v) for k, v in sorted(summary.items())}
+
+
+_POSTURE_SUMMARY = {
+    "NOT_ASSESSED": (
+        "not_assessed",
+        "No assessment data was collected for this engagement. No conclusion about "
+        "security posture can be drawn.",
+    ),
+    "NO_ADVERSE_FINDINGS_IN_COLLECTED_SCOPE": (
+        "undetermined",
+        "No adverse finding was recorded in the collected scope. This is not a "
+        "statement that the organization is secure: control effectiveness was not "
+        "evaluated and collection limitations apply.",
+    ),
+    "RESIDUAL_ACCEPTED_RISK_ONLY": (
+        "undetermined",
+        "Only risk-accepted findings remain. Accepted risk is residual risk, not "
+        "remediation.",
+    ),
+}
+
+
+def bind_summary_to_posture(
+    summary: Mapping[str, Any], intelligence: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Keep the advisory executive summary consistent with canonical posture.
+
+    Applied after grounded-claim enforcement. When no adverse finding exists the
+    advisory narrative cannot claim a risk level; it is replaced by the
+    canonical statement.
+    """
+    out = dict(summary)
+    state = intelligence["posture"]["state"]
+    override = _POSTURE_SUMMARY.get(state)
+    if override is not None:
+        out["risk_posture"], out["narrative"] = override
+        out["key_concerns"] = []
+    out["canonical_posture"] = state
+    return out
+
+
+def active_adverse_finding_ids(intelligence: Mapping[str, Any]) -> frozenset[str]:
+    """Canonical (non-duplicate) findings that are active and adverse."""
+    return frozenset(
+        e["finding_id"]
+        for e in intelligence["finding_inventory"]
+        if e["duplicate_of"] is None and _is_adverse(e) and e["treatment"] == "ACTIVE"
+    )
+
+
+def confidence_section(
+    confidence: Any, intelligence: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Report ``confidence`` section with truthful metric names (C1-GAP-0010).
+
+    The engine's ``evidence_completeness`` is the share of evidence references
+    marked validated and its ``control_coverage`` is the share not marked
+    missing. Neither is completeness or control coverage, so they are published
+    under their real meaning; completeness and coverage carry their canonical
+    NOT_DETERMINABLE values from the assessment result.
+    """
+    return {
+        "overall": confidence.overall,
+        "overall_semantics": (
+            "Evidence confidence index: weighted validation ratio, freshness, "
+            "presence ratio and reviewer validation. Not security posture, not "
+            "coverage, not completeness."
+        ),
+        "evidence_validation_ratio": confidence.evidence_completeness,
+        "evidence_presence_ratio": confidence.control_coverage,
+        "evidence_freshness": confidence.evidence_freshness,
+        "reviewer_validated": confidence.reviewer_validated,
+        "degradation_reasons": list(confidence.degradation_reasons),
+        "evidence_completeness_status": intelligence["evidence_completeness"]["status"],
+        "control_coverage_status": "NOT_DETERMINABLE",
+        "calculation_version": CALCULATION_VERSION,
+    }

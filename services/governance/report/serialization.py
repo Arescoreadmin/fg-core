@@ -229,9 +229,19 @@ def deserialize_report(data: dict[str, Any]) -> GovernanceReport:
     c = data["confidence"]
     confidence = ConfidenceScore(
         overall=float(c["overall"]),
-        evidence_completeness=float(c["evidence_completeness"]),
+        # FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001 publishes these ratios
+        # under their real names; reports signed before it keep the old keys.
+        evidence_completeness=float(
+            c["evidence_completeness"]
+            if "evidence_completeness" in c
+            else c["evidence_validation_ratio"]
+        ),
         evidence_freshness=float(c["evidence_freshness"]),
-        control_coverage=float(c["control_coverage"]),
+        control_coverage=float(
+            c["control_coverage"]
+            if "control_coverage" in c
+            else c["evidence_presence_ratio"]
+        ),
         reviewer_validated=bool(c["reviewer_validated"]),
         degradation_reasons=tuple(c.get("degradation_reasons", [])),
     )
@@ -523,6 +533,7 @@ def export_pdf_bytes(
     report_proof: dict[str, Any] | None = None,
     report_state: dict[str, Any] | None = None,
     assessment_type: str | None = None,
+    assessment_intelligence: dict[str, Any] | None = None,
 ) -> bytes:
     """Export the governance report as a client-ready PDF using reportlab.
 
@@ -643,6 +654,7 @@ def export_pdf_bytes(
                     engagement_name=engagement_name,
                     assessment_type=assessment_type,
                     connector_descriptions=_CONNECTOR_DATA_COLLECTED,
+                    assessment_intelligence=assessment_intelligence,
                 ),
                 canvasmaker=_canvas_cls,
             )
