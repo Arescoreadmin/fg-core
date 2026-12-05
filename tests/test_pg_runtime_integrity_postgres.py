@@ -414,24 +414,30 @@ def test_cross_tenant_write_is_denied_without_effect(pg) -> None:
 
 
 def test_client_supplied_tenant_never_rebinds_the_session(pg) -> None:
-    """A tenant named by the client (header or query) must neither move the
-    write to that tenant nor change the post-commit binding."""
+    """A tenant named by the client must neither move the write to that tenant
+    nor change the post-commit binding. A mismatched X-Tenant-Id is refused by
+    the gateway before the handler; a query parameter or any other header
+    reaches the handler and must be ignored by the binder."""
     a = released_engagement(pg, "A")
     obs = a["author"].post(f"{BASE}/{a['eid']}/observations", json=_OBSERVATION)
     oid = obs.json()["id"]
-    spoof = pg.client(**{"X-API-Key": pg.author["A"], "X-Tenant-Id": pg.tenants["B"]})
-    r = spoof.patch(
-        f"{BASE}/{a['eid']}/observations/{oid}",
-        params={"tenant_id": pg.tenants["B"]},
-        json={"title": "Spoofed"},
-    )
-    assert r.status_code in (200, 400, 403), r.text
-    if r.status_code == 200:
-        assert r.json()["tenant_id"] == pg.tenants["A"]
-    rows = pg.owner_sql(
-        "SELECT tenant_id FROM fa_field_observations WHERE id = :o", o=oid
-    )
-    assert [x[0] for x in rows] == [pg.tenants["A"]]
+    url = f"{BASE}/{a['eid']}/observations/{oid}"
+    other = pg.tenants["B"]
+    gated = pg.client(**{"X-API-Key": pg.author["A"], "X-Tenant-Id": other})
+    r = gated.patch(url, json={"title": "Spoof header"})
+    assert r.status_code == 403, r.text  # gateway: tenant mismatch
+    for label, headers, params in (
+        ("query", {}, {"tenant_id": other}),
+        ("other-header", {"X-FG-Tenant": other, "X-Tenant": other}, None),
+    ):
+        c = pg.client(**{"X-API-Key": pg.author["A"], **headers})
+        r = c.patch(url, params=params, json={"title": f"Spoof {label}"})
+        assert r.status_code == 200, (label, r.status_code, r.text)
+        assert r.json()["tenant_id"] == pg.tenants["A"], label
+        rows = pg.owner_sql(
+            "SELECT tenant_id, title FROM fa_field_observations WHERE id = :o", o=oid
+        )
+        assert [tuple(x) for x in rows] == [(pg.tenants["A"], f"Spoof {label}")]
 
 
 def test_concurrent_interleaved_tenants_stay_isolated(pg) -> None:
@@ -486,6 +492,31 @@ def test_concurrent_version_creation_recovers_after_rollback(pg) -> None:
         )
     ]
     assert len(nums) == len(set(nums)) == sum(1 for x in codes if x in (200, 201))
+
+
+def test_request_session_binding_survives_every_transaction(pg) -> None:
+    """The canonical binder re-applies the tenant at the start of every later
+    transaction of the request session (after each commit and rollback), not
+    only the next one, and never another tenant's."""
+    from types import SimpleNamespace as NS
+
+    from api.db import get_sessionmaker
+    from api.field_assessment import _resolve_caller_tenant
+
+    released_engagement(pg, "A")
+    released_engagement(pg, "B")
+    db = get_sessionmaker()()
+    try:
+        tenant = pg.tenants["A"]
+        req = NS(state=NS(tenant_id=tenant, auth=NS(tenant_id=tenant), db_session=db))
+        assert _resolve_caller_tenant(req) == tenant  # type: ignore[arg-type]
+        q = text("SELECT DISTINCT tenant_id FROM governance_reports")
+        for end in ("commit", "commit", "rollback", "commit", "rollback"):
+            assert [r[0] for r in db.execute(q)] == [tenant], end
+            getattr(db, end)()
+        assert [r[0] for r in db.execute(q)] == [tenant]
+    finally:
+        db.close()
 
 
 def test_pooled_connections_never_carry_a_tenant(pg) -> None:

@@ -399,6 +399,8 @@
       lane: "migrations-replay"
     - test_nodeid: "tests/test_pg_runtime_integrity_postgres.py::test_concurrent_version_creation_recovers_after_rollback"
       lane: "migrations-replay"
+    - test_nodeid: "tests/test_pg_runtime_integrity_postgres.py::test_request_session_binding_survives_every_transaction"
+      lane: "migrations-replay"
     - test_nodeid: "tests/test_pg_runtime_integrity_postgres.py::test_pooled_connections_never_carry_a_tenant"
       lane: "migrations-replay"
     - test_nodeid: "tests/test_pg_runtime_integrity_postgres.py::test_missing_tenant_context_sees_nothing"

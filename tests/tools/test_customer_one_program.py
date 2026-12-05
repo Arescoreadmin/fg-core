@@ -128,7 +128,7 @@ def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
         "C1-GAP-0028",
         "C1-GAP-0029",
     }
-    assert by_status.get("DISCOVERED", set()) == {"C1-GAP-0032"}
+    assert by_status.get("DISCOVERED", set()) == {"C1-GAP-0032", "C1-GAP-0033"}
     by_id = {g["id"]: g for g in register["gaps"]}
     assert by_id["C1-GAP-0002"]["independent_acceptance_status"] == "PENDING"
     assert by_id["C1-GAP-0002"]["assigned_pr"] == "#961"
@@ -159,6 +159,7 @@ def test_audit_baseline_is_preserved_by_reconciliation() -> None:
         "C1-GAP-0030",
         "C1-GAP-0031",
         "C1-GAP-0032",
+        "C1-GAP-0033",
     }
     found_by_961 = {
         "C1-GAP-0028": ("P1", "FG-C1-PG-RUNTIME-INTEGRITY-001"),
@@ -187,6 +188,9 @@ def test_audit_baseline_is_preserved_by_reconciliation() -> None:
         None,
     )
     assert "FG-C1-PG-RUNTIME-INTEGRITY-001" in g32["description"]
+    g33 = gaps["C1-GAP-0033"]
+    assert (g33["priority"], g33["status"]) == ("P2", "DISCOVERED")
+    assert "api/workforce.py" in g33["description"]
     assert register["retired_gaps"] == []
     audit_priorities = [gaps[f"C1-GAP-{n:04d}"]["priority"] for n in range(1, 27)]
     assert {p: audit_priorities.count(p) for p in set(audit_priorities)} == {

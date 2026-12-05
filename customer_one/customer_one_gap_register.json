@@ -1827,6 +1827,59 @@
       "production_acceptance_status": "NOT_STARTED",
       "remaining_limitations": [],
       "implementation_evidence": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_pr": null,
+      "status": "DISCOVERED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "dependencies": [],
+      "id": "C1-GAP-0033",
+      "audit_stream": "A06",
+      "secondary_streams": [
+        "A04"
+      ],
+      "classification": "CONFIRMED_DEFECT",
+      "milestone": "C1-05",
+      "title": "ORM JSON columns diverge from migration-declared JSONB on construct_schema databases (systemic; one confirmed failing query)",
+      "description": "Found by FG-C1-PG-RUNTIME-INTEGRITY-001 (schema inventory). On a fresh PostgreSQL 18 database built by api.db.construct_schema, 129 columns are json; a heuristic match finds 82 whose table a migration declares with the column as JSONB (ORM create_all runs first, so the migration's JSONB is skipped) — the mechanism of C1-GAP-0028, which this directive repairs only for governance_reports. Most such columns work as json; one confirmed failure: api/workforce.py:115 aggregates ai_query_log.sensitivity_flags with the JSONB-only operator @>, which fails with 'operator does not exist: json @> unknown' on such a database (executed read-only on PG18.4). No other trigger comparison or JSONB-only operator on a drifted column was found by a source scan. Each table needs the C1-GAP-0028 treatment (ORM JSONB variant plus an identity-safe governed conversion) after classification. Not repaired here (outside the authorized scope).",
+      "source_evidence": [
+        "~/Projects/frostgate-audits/FG-C1-PG-RUNTIME-INTEGRITY-001/20261205T035500Z/02_schema_inventory/orm_json_vs_migration_jsonb.txt",
+        "~/Projects/frostgate-audits/FG-C1-PG-RUNTIME-INTEGRITY-001/20261205T035500Z/02_schema_inventory/workforce_jsonb_operator_check.txt",
+        "api/workforce.py:115 (sensitivity_flags @> ...)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P2",
+      "severity": "MEDIUM",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "LOW",
+      "commercial_blocker": false,
+      "applicable_scope": "Every PostgreSQL database built through api.db.construct_schema (ORM create_all before migrations)",
+      "recommended_disposition": "Classify the 82 candidate columns (usage, triggers, operators, data volume); give the ORM a PostgreSQL JSONB variant and convert existing columns with an identity-safe governed migration where a JSONB declaration is canonical; repair api/workforce.py first (confirmed failure).",
+      "estimated_effort": "M",
+      "acceptance_criteria": [
+        "Every candidate column is classified with evidence",
+        "Confirmed failures (api/workforce.py) work on construct_schema databases on PostgreSQL 16 and 18",
+        "construct_schema and migrations-only databases converge on the same column types"
+      ],
+      "required_tests": [
+        "PostgreSQL 16/18 test of the workforce aggregation on a construct_schema database",
+        "A construction-convergence check of ORM vs migration column types"
+      ],
+      "required_evidence": [
+        "Classification matrix",
+        "PG16/PG18 JUnit"
+      ],
+      "assigned_directive": null,
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [],
+      "implementation_evidence": []
     }
   ],
   "retired_gaps": [],

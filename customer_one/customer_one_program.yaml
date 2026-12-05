@@ -575,6 +575,7 @@ implementation_roadmap:
     - {gap: C1-GAP-0022, reason: "P3; eligible as a REPAIR-class fix at any time"}
     - {gap: C1-GAP-0024, reason: "P3, phase C1-11 (evidence source attestation)"}
     - {gap: C1-GAP-0032, reason: "P2, found by the FG-C1-PG-RUNTIME-INTEGRITY-001 inventory outside its scope; classify each site before any repair (eligible as REPAIR once a site is a confirmed defect)"}
+    - {gap: C1-GAP-0033, reason: "P2, systemic ORM/migration JSONB drift found by the FG-C1-PG-RUNTIME-INTEGRITY-001 schema inventory; classify before repair; api/workforce.py is a confirmed failure"}
   critical_path:
     - "Founder lane: D-1, D-2 (scope and offer) in parallel with D-3, D-4 (production operations) and D-7 (commercial hand-off)"
     - "Lane A (portal and security): I-1 -> I-3 -> I-4 -> I-7 (or D-1 deferral) -> V-2"
