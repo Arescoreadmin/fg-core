@@ -280,3 +280,112 @@ def test_report_content_jsonb_returns_unchanged_is_accepted() -> None:
         "list": [None, True, "café", {"k": 0.1}],
     }
     assert GovernanceReportRecord(report_json=content).report_json == content
+
+
+# --------------------------------------------------------------------------
+# H-07 challenges: aliases, body subscripts, route parameters
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        """
+        def helper(db, obj):
+            s = db
+            s.commit()
+            db.refresh(obj)
+        """,
+        """
+        def helper(db, obj):
+            s = db
+            db.commit()
+            s.refresh(obj)
+        """,
+        """
+        def helper(db, obj):
+            a = db
+            b = a
+            b.rollback()
+            db.execute(q)
+        """,
+    ],
+)
+def test_session_alias_after_commit_is_detected(src: str) -> None:
+    assert _rules(src) == ["TTC001"]
+
+
+@pytest.mark.parametrize(
+    "tenant_expr",
+    [
+        'body["tenant_id"]',
+        'payload.get("tenant_id")',
+        'data["tenant"]',
+        'req_body.get("tenant")',
+    ],
+)
+def test_tenant_from_body_mapping_is_detected(tenant_expr: str) -> None:
+    src = f"""
+    def helper(db, body, payload, data, req_body):
+        set_tenant_context(db, {tenant_expr})
+    """
+    assert "TTC003" in _rules(src)
+
+
+@pytest.mark.parametrize(
+    "signature, tenant",
+    [
+        ("tenant_id: str, request: Request", "tenant_id"),
+        ("request: Request, tenant: str = Query(None)", "tenant"),
+        ("request: Request, x_tenant: str = Header(None)", "x_tenant"),
+        ("request: Request, body: TenantBody", "body.owner"),
+    ],
+)
+def test_tenant_from_route_parameter_is_detected(signature: str, tenant: str) -> None:
+    src = f"""
+    @router.patch("/x/{{tenant_id}}")
+    def route({signature}, db: Session = Depends(auth_ctx_db_session)):
+        bind_tenant_session(db, {tenant})
+    """
+    assert "TTC003" in _rules(src)
+
+
+def test_helper_parameter_tenant_is_server_supplied_and_accepted() -> None:
+    """A non-route helper receives its tenant from its (server-side) caller."""
+    src = """
+    def _record_failure(db, tenant_id, job_id):
+        db.rollback()
+        set_tenant_context(db, tenant_id)
+        db.execute(q)
+
+    @router.post("/x")
+    def route(request: Request, actor_ctx=Depends(require_permission("x")),
+              db: Session = Depends(auth_ctx_db_session)):
+        t = _resolve_caller_tenant(request, actor_ctx)
+        _record_failure(db, t, "j")
+        db.commit()
+        db.refresh(obj)
+    """
+    assert _rules(src) == []
+
+
+def test_reassigned_session_name_is_a_new_session() -> None:
+    src = """
+    def helper(obj):
+        db = SessionLocal()
+        db.commit()
+        db = SessionLocal()
+        db.execute(q)
+    """
+    assert _rules(src) == []
+
+
+def test_same_session_without_reassignment_is_still_detected() -> None:
+    src = """
+    def helper(obj):
+        db = SessionLocal()
+        db.commit()
+        other = SessionLocal()
+        db.execute(q)
+    """
+    assert _rules(src) == ["TTC001"]

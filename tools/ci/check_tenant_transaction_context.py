@@ -37,10 +37,22 @@ Rules (per function, statements in source order):
           (``_resolve_caller_tenant`` must call ``_bind_request_session_tenant``
           and that must call ``bind_tenant_session``).
 
-Known limits: calls are matched by name; session aliasing, sessions passed
-to helpers that commit, and commits inside other modules' services are not
-tracked (the lifetime binding covers them at runtime, and the runtime tests
-cover the audited sites). No exclusion list: a finding is fixed, not waived.
+Client input (TTC003) is: request headers, query/path parameters and
+cookies; ``.json()``; any expression over a body-like name (``body``,
+``payload``, ``data``, ``req_body``, ``request_body``); and a route's own
+parameters FastAPI fills from the request (no ``Depends``; ``Query``,
+``Path``, ``Header``, ``Cookie``, ``Body``, ``Form``, ``File`` or a path/body
+parameter), followed through up to three local assignments. Simple session
+aliases (``s = db``, chained) are resolved before TTC001; a name re-assigned
+to a new object (``db = SessionLocal()``) after a commit is a new session.
+
+Known limits: calls are matched by name; aliases through containers or
+attributes, sessions passed to helpers that commit, ``with db.begin():``
+blocks, dynamic ``getattr`` access and commits inside other modules'
+services are not tracked (the lifetime binding covers request sessions at
+runtime, and the runtime tests cover the audited sites). It does not prove
+arbitrary transaction correctness. No exclusion list: a finding is fixed,
+not waived.
 
 Exit 0 clean, 1 violations, 2 usage/parse error.
 """
@@ -77,6 +89,10 @@ REQUEST_SESSION_DEP = "auth_ctx_db_session"
 ROUTE_DECORATORS = {"get", "post", "put", "patch", "delete", "api_route"}
 CLIENT_INPUT_ATTRS = {"headers", "query_params", "path_params", "cookies"}
 BODY_NAMES = {"body", "payload", "data", "req_body", "request_body"}
+# FastAPI parameter sources that carry client input into a route.
+CLIENT_PARAM_SOURCES = {"Query", "Path", "Header", "Cookie", "Body", "Form", "File"}
+# Route parameters without a default that are framework objects, not input.
+FRAMEWORK_ANNOTATIONS = {"Request", "BackgroundTasks", "Response", "WebSocket"}
 
 
 @dataclass(frozen=True)
@@ -165,10 +181,63 @@ def _is_route(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return False
 
 
+def _client_params(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Route parameters FastAPI fills from the request (path, query, header,
+    cookie, body): any parameter without ``Depends`` that is not a framework
+    object. Non-route helpers receive their arguments from server code."""
+    if not _is_route(fn):
+        return set()
+    out: set[str] = set()
+    args = fn.args
+    positional = args.posonlyargs + args.args
+    defaults = [None] * (len(positional) - len(args.defaults)) + list(args.defaults)
+    pairs = list(zip(positional, defaults)) + list(
+        zip(args.kwonlyargs, args.kw_defaults)
+    )
+    for arg, default in pairs:
+        if isinstance(default, ast.Call):
+            if _call_name(default) in CLIENT_PARAM_SOURCES:
+                out.add(arg.arg)
+            continue
+        annotation = ast.unparse(arg.annotation) if arg.annotation else ""
+        if annotation.split(".")[-1] in FRAMEWORK_ANNOTATIONS or arg.arg == "self":
+            continue
+        out.add(arg.arg)
+    return out
+
+
+def _aliases(fn: ast.AST) -> dict[str, str]:
+    """Simple name aliases (``s = db``), resolved to their root name."""
+    direct: dict[str, str] = {}
+    for node in ast.walk(fn):
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Name)
+        ):
+            direct[node.targets[0].id] = node.value.id
+    out: dict[str, str] = {}
+    for name in direct:
+        root, seen = name, set()
+        while root in direct and root not in seen:
+            seen.add(root)
+            root = direct[root]
+        out[name] = root
+    return out
+
+
 def _client_tainted(
-    expr: ast.AST, assigns: dict[str, list[ast.AST]], depth: int = 0
+    expr: ast.AST,
+    assigns: dict[str, list[ast.AST]],
+    depth: int = 0,
+    client_names: frozenset[str] = frozenset(),
 ) -> bool:
     for node in ast.walk(expr):
+        if isinstance(node, ast.Name) and (
+            node.id in BODY_NAMES or node.id in client_names
+        ):
+            return True
         if isinstance(node, ast.Attribute):
             if node.attr in CLIENT_INPUT_ATTRS:
                 return True
@@ -182,7 +251,7 @@ def _client_tainted(
             return True
         if isinstance(node, ast.Name) and depth < 3:
             for value in assigns.get(node.id, []):
-                if _client_tainted(value, assigns, depth + 1):
+                if _client_tainted(value, assigns, depth + 1, client_names):
                     return True
     return False
 
@@ -211,6 +280,16 @@ def check_function(
     out: list[Violation] = []
     request_sessions = _request_sessions(fn)
     assigns = _assignments(fn)
+    aliases = _aliases(fn)
+    client_names = frozenset(_client_params(fn))
+    # A name re-assigned to anything else (``db = SessionLocal()``) after a
+    # commit names a different session from then on.
+    rebound_at: dict[str, list[int]] = {}
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Assign) and not isinstance(node.value, ast.Name):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name):
+                    rebound_at.setdefault(tgt.id, []).append(node.lineno)
     resolved = False
     lifetime: set[str] = set()
     ended: dict[str, tuple[str, int]] = {}
@@ -218,6 +297,7 @@ def check_function(
     for call in _ordered_calls(fn):
         name = _call_name(call)
         recv = _receiver(call)
+        recv = aliases.get(recv, recv) if recv is not None else None
         if name == RESOLVER:
             resolved = True
             if resolver_binds:  # only trusted while TTC004 holds
@@ -230,7 +310,9 @@ def check_function(
                 for kw in call.keywords:
                     if kw.arg == "tenant_id":
                         tenant_arg = kw.value
-            if tenant_arg is not None and _client_tainted(tenant_arg, assigns):
+            if tenant_arg is not None and _client_tainted(
+                tenant_arg, assigns, client_names=client_names
+            ):
                 out.append(
                     Violation(
                         path,
@@ -242,6 +324,7 @@ def check_function(
                 )
         if name in REBIND:
             target = _first_arg_name(call)
+            target = aliases.get(target, target) if target is not None else None
             if target is not None:
                 ended.pop(target, None)
                 if name == LIFETIME_BIND:
@@ -260,6 +343,8 @@ def check_function(
             continue
         if name in DB_ACCESS and recv in ended:
             what, line = ended.pop(recv)
+            if any(line < a <= call.lineno for a in rebound_at.get(recv, [])):
+                continue  # a new session object under the same name
             out.append(
                 Violation(
                     path,
