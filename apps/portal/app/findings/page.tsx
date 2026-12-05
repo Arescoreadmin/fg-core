@@ -3,7 +3,9 @@
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import DisclosureNotice from '@/components/portal/DisclosureNotice';
 import {
+  type DisclosureInfo,
   portalApi,
   PortalApiError,
   type FindingSummary,
@@ -250,6 +252,7 @@ function FindingsPageInner() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [severityFilter, setSeverityFilter] = useState('');
+  const [disclosure, setDisclosure] = useState<DisclosureInfo | undefined>();
 
   const load = useCallback(
     async (offset: number, severity: string) => {
@@ -267,7 +270,8 @@ function FindingsPageInner() {
             (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9),
         );
         setFindings(sorted);
-        setTotal(result.total_count);
+        setTotal(result.total_count ?? 0); // null = withheld; count text is hidden
+        setDisclosure(result.disclosure);
       } catch (e) {
         if (e instanceof PortalApiError && e.status === 404) {
           setError('Engagement not found.');
@@ -353,7 +357,9 @@ function FindingsPageInner() {
         </div>
       )}
 
-      {!loading && !error && findings.length === 0 && (
+      {!loading && !error && <DisclosureNotice disclosure={disclosure} />}
+
+      {!loading && !error && findings.length === 0 && disclosure?.state !== 'NOT_RELEASED' && (
         <div className="flex flex-col items-center justify-center py-16 text-center text-muted">
           <p className="text-sm font-medium">No findings</p>
           <p className="text-xs mt-1">

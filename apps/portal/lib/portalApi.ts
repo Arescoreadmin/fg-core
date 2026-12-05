@@ -25,6 +25,20 @@ export class PortalApiError extends Error {
   }
 }
 
+/** Server-decided customer disclosure state (FG-C1-PORTAL-RELEASE-BOUNDARY-001). */
+export interface DisclosureInfo {
+  state: 'RELEASED' | 'DRAFT_REVIEW' | 'NOT_RELEASED';
+  basis: string;
+  report_version: number | null;
+  report_generated_at: string | null;
+  is_draft: boolean;
+}
+
+/** Core withheld this surface from portal customers (operator-only). */
+export function isDisclosureWithheld(e: unknown): boolean {
+  return e instanceof PortalApiError && e.status === 403 && e.code === 'PORTAL_DISCLOSURE_DENIED';
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
@@ -88,7 +102,9 @@ export interface FindingSummary {
 
 export interface FindingListResponse {
   items: FindingSummary[];
-  total_count: number;
+  /** null when nothing is disclosed (withheld is not zero). */
+  total_count: number | null;
+  disclosure?: DisclosureInfo;
 }
 
 export interface ReportVersionSummary {
@@ -273,8 +289,10 @@ export interface RemediationRoadmap {
   current_coverage_pct: number | null;
   projected_coverage_pct: number | null;
   phases: RemediationPhase[];
-  total_open_findings: number;
+  /** null when nothing is disclosed (withheld is not zero). */
+  total_open_findings: number | null;
   schema_version: string;
+  disclosure?: DisclosureInfo;
 }
 
 export interface FindingStatusPatch {
@@ -359,6 +377,7 @@ export interface EngagementCounts {
   findings_by_severity: Record<string, number>;
   resolved_findings?: number | null;
   high_findings?: number | null;
+  disclosure?: DisclosureInfo;
 }
 
 interface BackendEngagementSummary {
@@ -375,6 +394,7 @@ interface BackendEngagementSummary {
   critical_findings?: number;
   high_findings_count?: number;
   resolved_findings_count?: number;
+  disclosure?: DisclosureInfo;
 }
 
 export interface ScanResult {
@@ -595,6 +615,7 @@ export const portalApi = {
       high_findings: raw.high_findings_count ?? severity.high ?? null,
       resolved_findings: raw.resolved_findings_count ?? null,
       findings_by_severity: severity,
+      disclosure: raw.disclosure,
     };
   },
 

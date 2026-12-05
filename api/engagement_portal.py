@@ -25,7 +25,9 @@ from api.field_assessment import (
     EngagementReportListResponse,
     EngagementReportSummary,
     _authoritative_report_state,
+    _customer_report_listing,
     _customer_report_status,
+    _is_portal_origin,
 )
 from services.field_assessment.store import EngagementNotFound, get_engagement
 from services.engagement_portal.engine import EngagementPortalEngine
@@ -174,12 +176,31 @@ def portal_engagement_reports(
     with Session(engine) as db:
         set_tenant_context(db, tenant_id)
         try:
-            get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
+            eng = get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
         except EngagementNotFound as exc:
             raise HTTPException(status_code=404, detail="Engagement not found") from exc
         from services.governance.report.versioning import list_versions
 
         versions = list_versions(db, tenant_id=tenant_id, engagement_id=engagement_id)
+        if _is_portal_origin(request):
+            # FG-C1-PORTAL-RELEASE-BOUNDARY-001 (H-02): the portal workspace
+            # listing is the same customer projection as the canonical
+            # Field Assessment listing — never every version with internal
+            # release blockers.
+            from fastapi.responses import JSONResponse  # noqa: PLC0415
+
+            return JSONResponse(
+                _customer_report_listing(
+                    db,
+                    actor_permissions=(),
+                    tenant_id=tenant_id,
+                    engagement=eng,
+                    versions=versions,
+                    limit=limit,
+                    offset=offset,
+                ),
+                headers={"Cache-Control": "no-store"},
+            )
         page = versions[offset : offset + limit]
         items = []
         for report in page:

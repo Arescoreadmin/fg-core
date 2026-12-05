@@ -25,7 +25,7 @@ import uuid as _uuid_module
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal, Mapping, cast
+from typing import Any, Literal, Mapping, Union, cast
 
 from fastapi import (
     APIRouter,
@@ -145,6 +145,7 @@ from services.field_assessment.progress import compute_next_actions
 from services.field_assessment.readiness import build_execution_state
 from services.field_assessment.redaction import redact_payload
 from services.field_assessment.scan_registry import validate_scan_payload
+from services.field_assessment import customer_disclosure as _CD
 from services.field_assessment.store import (
     compute_evidence_hash,
     create_document_analysis,
@@ -1486,7 +1487,7 @@ def _questionnaire_coverage_metrics(
 
 @router.get(
     "/engagements",
-    response_model=EngagementListResponse,
+    response_model=Union[EngagementListResponse, _CD.CustomerEngagementList],
     dependencies=[Depends(authz_scope("governance:read"))],
 )
 def list_engagements_route(
@@ -1522,6 +1523,19 @@ def list_engagements_route(
             total = db.execute(count_stmt).scalar_one()
     else:
         total = db.execute(count_stmt).scalar_one()
+    if _is_portal_origin(request):
+        from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+            project_engagement,
+        )
+
+        return _customer_json(
+            {
+                "items": [project_engagement(r) for r in rows],
+                "cursor": next_cursor,
+                "total_count": total,
+            },
+            model=_CD.CustomerEngagementList,
+        )
     return EngagementListResponse(
         items=[_engagement_to_response(r) for r in rows],
         cursor=next_cursor,
@@ -1677,7 +1691,7 @@ def create_engagement_route(
 
 @router.get(
     "/engagements/{engagement_id}",
-    response_model=EngagementResponse,
+    response_model=Union[EngagementResponse, _CD.CustomerEngagement],
     dependencies=[Depends(authz_scope("governance:read"))],
 )
 def get_engagement_route(
@@ -1693,6 +1707,12 @@ def get_engagement_route(
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
         )
+    if _is_portal_origin(request):
+        from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+            project_engagement,
+        )
+
+        return _customer_json(project_engagement(eng), model=_CD.CustomerEngagement)
     return _engagement_to_response(eng)
 
 
@@ -1743,6 +1763,13 @@ def patch_engagement_route(
         payload={"updated_fields": updated_fields},
     )
     db.commit()
+    from api.db import set_tenant_context  # noqa: PLC0415
+
+    # FG-C1-PORTAL-RELEASE-BOUNDARY-001 (H-04): the RLS tenant binding is
+    # transaction-local; re-bind the server-resolved tenant before the
+    # post-commit refresh, or forced RLS hides the row (Could not refresh
+    # instance -> 500 on PostgreSQL under the restricted runtime role).
+    set_tenant_context(db, tenant_id)
     db.refresh(eng)
     return _engagement_to_response(eng)
 
@@ -2665,7 +2692,7 @@ def delete_observation_route(
 
 @router.get(
     "/engagements/{engagement_id}/findings",
-    response_model=FindingListResponse,
+    response_model=Union[FindingListResponse, _CD.CustomerFindingList],
     dependencies=[Depends(authz_scope("governance:read"))],
 )
 def list_findings_route(
@@ -2680,10 +2707,44 @@ def list_findings_route(
 ) -> FindingListResponse:
     tenant_id = _resolve_caller_tenant(request, actor_ctx)
     try:
-        get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
+        eng = get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
     except EngagementNotFound as exc:
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
+        )
+    if _is_portal_origin(request):
+        from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+            disclosure_block,
+            project_findings,
+        )
+
+        decision = _customer_disclosure_snapshot(
+            db, actor_ctx=actor_ctx, tenant_id=tenant_id, engagement=eng
+        )
+        items = (
+            project_findings(
+                decision.record,
+                engagement_id=engagement_id,
+                severity=severity,
+                status=finding_status,
+            )
+            if decision.disclosed
+            else []
+        )
+        return _customer_disclosure_response(
+            db,
+            request=request,
+            actor_ctx=actor_ctx,
+            engagement=eng,
+            decision=decision,
+            route="findings",
+            model=_CD.CustomerFindingList,
+            body={
+                "items": items[offset : offset + limit],
+                # H-06: withheld is null, never a misleading zero.
+                "total_count": len(items) if decision.disclosed else None,
+                "disclosure": disclosure_block(decision),
+            },
         )
     rows = list_findings(
         db,
@@ -2711,7 +2772,7 @@ def list_findings_route(
 
 @router.get(
     "/engagements/{engagement_id}/findings/{finding_id}",
-    response_model=FindingResponse,
+    response_model=Union[FindingResponse, _CD.CustomerFinding],
     dependencies=[Depends(authz_scope("governance:read"))],
 )
 def get_finding_route(
@@ -2723,10 +2784,63 @@ def get_finding_route(
 ) -> FindingResponse:
     tenant_id = _resolve_caller_tenant(request, actor_ctx)
     try:
-        get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
+        eng = get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
     except EngagementNotFound as exc:
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
+        )
+    if _is_portal_origin(request):
+        from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+            disclosure_block,
+            project_finding,
+            snapshot_findings,
+        )
+
+        decision = _customer_disclosure_snapshot(
+            db, actor_ctx=actor_ctx, tenant_id=tenant_id, engagement=eng
+        )
+        match = next(
+            (
+                f
+                for f in (
+                    snapshot_findings(decision.record) if decision.disclosed else []
+                )
+                if f.get("id") == finding_id
+            ),
+            None,
+        )
+        if match is None:
+            # Unreleased and nonexistent findings are indistinguishable.
+            return _customer_disclosure_response(
+                db,
+                request=request,
+                actor_ctx=actor_ctx,
+                engagement=eng,
+                decision=decision,
+                route="finding",
+                model=_CD.CustomerFinding,
+                status_code=404,
+                body={
+                    "detail": {
+                        "code": "FINDING_NOT_FOUND",
+                        "message": "Finding not found.",
+                    },
+                    "code": "FINDING_NOT_FOUND",
+                },
+            )
+        body = project_finding(
+            match, engagement_id=engagement_id, record=decision.record
+        )
+        body["disclosure"] = disclosure_block(decision)
+        return _customer_disclosure_response(
+            db,
+            request=request,
+            actor_ctx=actor_ctx,
+            engagement=eng,
+            decision=decision,
+            route="finding",
+            model=_CD.CustomerFinding,
+            body=body,
         )
     try:
         finding = get_finding(
@@ -3175,7 +3289,7 @@ def list_evidence_links_route(
 
 @router.get(
     "/engagements/{engagement_id}/summary",
-    response_model=EngagementSummaryResponse,
+    response_model=Union[EngagementSummaryResponse, _CD.CustomerSummary],
     dependencies=[Depends(authz_scope("governance:read"))],
 )
 def get_engagement_summary_route(
@@ -3190,6 +3304,26 @@ def get_engagement_summary_route(
     except EngagementNotFound as exc:
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
+        )
+    if _is_portal_origin(request):
+        from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+            project_summary,
+        )
+
+        decision = _customer_disclosure_snapshot(
+            db, actor_ctx=actor_ctx, tenant_id=tenant_id, engagement=eng
+        )
+        body = project_summary(decision, engagement=eng)
+        body["tenant_id"] = tenant_id
+        return _customer_disclosure_response(
+            db,
+            request=request,
+            actor_ctx=actor_ctx,
+            engagement=eng,
+            decision=decision,
+            route="summary",
+            model=_CD.CustomerSummary,
+            body=body,
         )
 
     total_scan_results = db.execute(
@@ -12583,13 +12717,31 @@ def list_engagement_reports_route(
     tenant_id = _resolve_caller_tenant(request, actor_ctx)
 
     try:
-        get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
+        eng = get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
     except EngagementNotFound as exc:
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
         )
 
     versions = list_versions(db, tenant_id=tenant_id, engagement_id=engagement_id)
+    if _is_portal_origin(request):
+        # FG-C1-PORTAL-RELEASE-BOUNDARY-001 (H-02): a customer lists only the
+        # versions the canonical release / draft-review decision lets it open,
+        # through an explicit projection.  Hidden versions are omitted (no
+        # existence, count or blocker leak); internal release blockers and
+        # reviewer identities are never serialized; manifest hashes only for
+        # released versions (the verification contract).
+        return _customer_json(
+            _customer_report_listing(
+                db,
+                actor_permissions=actor_ctx.permissions,
+                tenant_id=tenant_id,
+                engagement=eng,
+                versions=versions,
+                limit=limit,
+                offset=offset,
+            )
+        )
     total = len(versions)
     page = versions[offset : offset + limit]
 
@@ -12694,7 +12846,12 @@ def get_engagement_report_route(
         "production_qualified": report_state.get("production_qualified"),
         "limited_coverage": report_state.get("limited_coverage"),
     }
-    return {
+    if _is_portal_origin(request):  # H-02: no internal release blockers
+        public_report_state = _CD.project_report_state(
+            {**public_report_state, "is_draft": report_state.get("is_draft")}
+        )
+        response.headers[_CD.PROJECTION_HEADER] = _CD.REPORT_STATE_PROJECTION
+    body = {
         "report_state": public_report_state,
         "report_id": record.id,
         "version": record.version,
@@ -12707,6 +12864,9 @@ def get_engagement_report_route(
         "schema_version": record.schema_version,
         "report": record.report_json,
     }
+    if _is_portal_origin(request):
+        body["report_state_projection"] = _CD.REPORT_STATE_PROJECTION
+    return body
 
 
 def _is_portal_origin(request: Request) -> bool:
@@ -12716,6 +12876,9 @@ def _is_portal_origin(request: Request) -> bool:
     if (request.headers.get("x-portal-source") or "") == "client-portal":
         return True
     state = getattr(request, "state", None)
+    # H-01: a portal-bound credential is customer access whatever the headers.
+    if "portal:bff" in set(getattr(getattr(state, "auth", None), "scopes", None) or ()):
+        return True
     return any(
         getattr(state, attr, None)
         for attr in (
@@ -12725,6 +12888,184 @@ def _is_portal_origin(request: Request) -> bool:
             "portal_membership_id",
         )
     )
+
+
+def _customer_disclosure_snapshot(
+    db: Session,
+    *,
+    actor_ctx: ActorContext,
+    tenant_id: str,
+    engagement: Any,
+) -> Any:
+    """FG-C1-PORTAL-RELEASE-BOUNDARY-001: the one report snapshot a portal
+    customer may see, chosen from canonical report state only.
+
+    Candidates are enumerated without truncation in a total order (version
+    is unique per tenant and engagement, index
+    uq_governance_reports_tenant_engagement_version; id breaks ties
+    defensively).  Only ids are listed; each record is loaded lazily and
+    evaluation stops at the first decisive version, so a still-valid release
+    can never be hidden behind any number of newer drafts.
+    """
+    from services.field_assessment.assessment_assurance import (  # noqa: PLC0415
+        draft_access_decision,
+    )
+    from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+        choose_disclosure_snapshot,
+    )
+
+    def _lazy(approved_only: bool) -> Any:
+        q = select(GovernanceReportRecord.id).where(
+            GovernanceReportRecord.tenant_id == tenant_id,
+            GovernanceReportRecord.engagement_id == engagement.id,
+        )
+        if approved_only:
+            q = q.where(GovernanceReportRecord.qa_approved_by.is_not(None))
+        q = q.order_by(
+            GovernanceReportRecord.version.desc(), GovernanceReportRecord.id.desc()
+        )
+        for (rid,) in db.execute(q).all():
+            rec = db.get(GovernanceReportRecord, rid)
+            if rec is not None:
+                yield rec
+
+    return choose_disclosure_snapshot(
+        _lazy(approved_only=False),
+        approved_records=_lazy(approved_only=True),
+        state_of=lambda rec: _authoritative_report_state(
+            db, tenant_id=tenant_id, engagement_id=engagement.id, record=rec
+        )[0].get("state"),
+        draft_access=lambda report_state: draft_access_decision(
+            actor_permissions=actor_ctx.permissions,
+            portal_origin=True,
+            engagement_metadata=getattr(engagement, "engagement_metadata", None),
+            report_state=report_state,
+        ),
+    )
+
+
+def _customer_disclosure_response(
+    db: Session,
+    *,
+    request: Request,
+    actor_ctx: ActorContext,
+    engagement: Any,
+    decision: Any,
+    route: str,
+    body: Any,
+    status_code: int = 200,
+    model: Any = None,
+) -> Any:
+    """Record the disclosure decision in the engagement ledger, then return
+    the already-projected customer body (no-store).  ``model`` is the
+    published customer contract; a body that does not match it fails closed
+    before anything is recorded or returned (H-06)."""
+    if model is not None and status_code == 200:
+        _CD.validate_customer_body(model, body)
+    from fastapi.responses import JSONResponse  # noqa: PLC0415
+
+    from api.db import set_tenant_context  # noqa: PLC0415
+
+    rec = decision.record
+    emit_engagement_audit_event(
+        db,
+        tenant_id=str(engagement.tenant_id),
+        engagement_id=engagement.id,
+        event_type="portal.disclosure_decided",
+        actor=(actor_ctx.subject or "anonymous")[:128],
+        reason_code=decision.reason_code,
+        payload={
+            "route": route,
+            "disclosure_state": decision.state,
+            "report_id": getattr(rec, "id", None),
+            "report_version": getattr(rec, "version", None),
+            "report_state": decision.report_state,
+            "evaluated_versions": list(decision.evaluated_versions),
+            "portal_origin": True,
+            "correlation_id": _request_correlation_id(request),
+        },
+        entity_type="engagement",
+        entity_id=engagement.id,
+        actor_type=_actor_type_from_context(actor_ctx),
+    )
+    _bound_tenant = str(engagement.tenant_id)
+    db.commit()
+    set_tenant_context(db, _bound_tenant)
+    return JSONResponse(
+        body,
+        status_code=status_code,
+        headers={
+            "Cache-Control": "no-store",
+            "X-FG-Disclosure-State": decision.state,
+        },
+    )
+
+
+def _customer_report_listing(
+    db: Session,
+    *,
+    actor_permissions: Any,
+    tenant_id: str,
+    engagement: Any,
+    versions: Any,
+    limit: int,
+    offset: int,
+) -> dict[str, Any]:
+    """Customer report listing: canonical FINAL versions plus drafts the
+    canonical draft-access decision permits, each through
+    ``project_report_listing_item``; pagination and total over visible
+    versions only."""
+    from services.field_assessment.assessment_assurance import (  # noqa: PLC0415
+        draft_access_decision,
+    )
+    from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+        project_report_listing_item,
+    )
+
+    visible: list[dict[str, Any]] = []
+    for report in versions:
+        state, _ = _authoritative_report_state(
+            db, tenant_id=tenant_id, engagement_id=engagement.id, record=report
+        )
+        state_name = str(state.get("state") or "UNKNOWN")
+        released = state_name == "FINAL"
+        if not released:
+            allowed, _basis = draft_access_decision(
+                actor_permissions=actor_permissions,
+                portal_origin=True,
+                engagement_metadata=getattr(engagement, "engagement_metadata", None),
+                report_state=state_name,
+            )
+            if not allowed:
+                continue
+        visible.append(
+            project_report_listing_item(
+                report_id=report.id,
+                version=report.version,
+                status=_customer_report_status(state),
+                compiled_at=report.generated_at,
+                report_type=report.report_type,
+                state=state_name,
+                marking=state.get("marking"),
+                released=released,
+                qa_approved_at=report.qa_approved_at,
+                manifest_hash=report.manifest_hash,
+            )
+        )
+    return {
+        "items": visible[offset : offset + limit],
+        "limit": limit,
+        "offset": offset,
+        "total": len(visible),
+    }
+
+
+def _customer_json(body: Any, model: Any = None) -> Any:
+    from fastapi.responses import JSONResponse  # noqa: PLC0415
+
+    if model is not None:
+        _CD.validate_customer_body(model, body)  # H-06: fail closed on drift
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
 
 def _authoritative_report_state(
@@ -13008,17 +13349,26 @@ def export_engagement_report_route(
     report_state["signed_manifest_hash"] = record.manifest_hash
 
     response.headers["Cache-Control"] = "no-store, private"
+    portal = _is_portal_origin(request)
+    if portal:
+        response.headers[_CD.PROJECTION_HEADER] = _CD.REPORT_STATE_PROJECTION
     if format == "json":
-        return {
+        body = {
             "report_id": record.id,
             "version": record.version,
             "report_type": record.report_type,
             "manifest_hash": record.manifest_hash,
             "signature": record.signature,
             "schema_version": record.schema_version,
-            "report_state": report_state,
+            # H-02: the unsigned state envelope is projected for customers.
+            "report_state": _CD.project_report_state(report_state)
+            if portal
+            else report_state,
             "report": record.report_json,
         }
+        if portal:
+            body["report_state_projection"] = _CD.REPORT_STATE_PROJECTION
+        return body
 
     # format == "pdf"
     report_data = record.report_json or {}
@@ -13071,7 +13421,9 @@ def export_engagement_report_route(
             report_proof=report_data.get("report_proof")
             if isinstance(report_data.get("report_proof"), dict)
             else None,
-            report_state=report_state,
+            report_state=_CD.customer_pdf_report_state(report_state)
+            if portal
+            else report_state,
             assessment_type=engagement.assessment_type,
         )
     except ExportUnavailableError:
@@ -13099,6 +13451,8 @@ def export_engagement_report_route(
         "X-Report-Version": str(record.version),
         "Cache-Control": "no-store, private",
     }
+    if portal:
+        export_headers[_CD.PROJECTION_HEADER] = _CD.REPORT_STATE_PROJECTION
     if record.signature:
         export_headers["X-Report-Signature"] = record.signature
         try:
@@ -13141,7 +13495,7 @@ def verify_engagement_report_route(
     tenant_id = _resolve_caller_tenant(request, actor_ctx)
 
     try:
-        get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
+        eng = get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
     except EngagementNotFound as exc:
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
@@ -13154,6 +13508,21 @@ def verify_engagement_report_route(
         raise HTTPException(
             status_code=404,
             detail=api_error("REPORT_VERSION_NOT_FOUND", "Report version not found."),
+        )
+    if _is_portal_origin(request):
+        # FG-C1-PORTAL-RELEASE-BOUNDARY-001: a customer may verify only a
+        # version the canonical draft-access policy lets them read.
+        _verify_state, _ = _authoritative_report_state(
+            db, tenant_id=tenant_id, engagement_id=engagement_id, record=record
+        )
+        _enforce_report_content_access(
+            db,
+            request=request,
+            actor_ctx=actor_ctx,
+            engagement=eng,
+            record=record,
+            report_state=_verify_state,
+            channel="verify",
         )
 
     now = __import__(
@@ -14134,7 +14503,7 @@ def list_questionnaires_route(
 
 @router.get(
     "/engagements/{engagement_id}/remediation-roadmap",
-    response_model=RemediationRoadmapResponse,
+    response_model=Union[RemediationRoadmapResponse, _CD.CustomerRoadmap],
     dependencies=[Depends(authz_scope("governance:read"))],
 )
 def get_remediation_roadmap(
@@ -14159,10 +14528,28 @@ def get_remediation_roadmap(
 
     tenant_id = _resolve_caller_tenant(request, actor_ctx)
     try:
-        get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
+        eng = get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
     except EngagementNotFound as exc:
         raise HTTPException(
             status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
+        )
+    if _is_portal_origin(request):
+        from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
+            project_remediation_roadmap,
+        )
+
+        decision = _customer_disclosure_snapshot(
+            db, actor_ctx=actor_ctx, tenant_id=tenant_id, engagement=eng
+        )
+        return _customer_disclosure_response(
+            db,
+            request=request,
+            actor_ctx=actor_ctx,
+            engagement=eng,
+            decision=decision,
+            route="remediation-roadmap",
+            model=_CD.CustomerRoadmap,
+            body=project_remediation_roadmap(decision, engagement_id=engagement_id),
         )
 
     # All open or in-progress findings for this engagement.
@@ -17644,6 +18031,9 @@ def create_report_version_route(
         actor_type=_actor_type_from_context(actor_ctx),
     )
     db.commit()
+    from api.db import set_tenant_context  # noqa: PLC0415
+
+    set_tenant_context(db, tenant_id)  # H-04: see patch_engagement_route
     db.refresh(rv)
     return _report_version_to_response(rv)
 
@@ -17783,6 +18173,9 @@ def submit_report_version_for_review_route(
         actor_type=_actor_type_from_context(actor_ctx),
     )
     db.commit()
+    from api.db import set_tenant_context  # noqa: PLC0415
+
+    set_tenant_context(db, tenant_id)  # H-04: see patch_engagement_route
     db.refresh(rv)
     return _report_version_to_response(rv)
 
@@ -17907,6 +18300,9 @@ def approve_report_version_route(
         actor_type=_actor_type_from_context(actor_ctx),
     )
     db.commit()
+    from api.db import set_tenant_context  # noqa: PLC0415
+
+    set_tenant_context(db, tenant_id)  # H-04: see patch_engagement_route
     db.refresh(rv)
     return _report_version_to_response(rv)
 

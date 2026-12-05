@@ -26793,3 +26793,90 @@ qualification, or governed-delivery semantics changed. Focused proof is in
 - **Held (unchanged):** `ecdsa==0` constraint block; FastAPI 0.165 and ruff 0.17 (separate upgrade work); `@vercel/blob` pinned at 2.4.0; tailwindcss 4, tailwind-merge 3 (requires Tailwind 4), eslint 10 (framework migrations); @types/node 26 (CI and runtime use Node 20).
 - **Not included (CI configuration, founder decision):** #907 hashicorp/setup-terraform v4, #909 actions/setup-node v7, #910 docker/login-action v4.
 - **Scope:** requirement pins, three frontend manifests + lockfiles, ROADMAP, this log, regenerated offline evidence. No application code, contracts, schemas, migrations or workflows changed.
+
+## feat(portal): FG-C1-PORTAL-RELEASE-BOUNDARY-001 — canonical release-controlled customer disclosure (C1-GAP-0002)
+
+- **Work item:** FG-C1-PORTAL-RELEASE-BOUNDARY-001 (I-1, C1-05, P0). Baseline `ba0ee590f`. Branch `feat/fg-c1-portal-release-boundary-001`.
+- **Reproduced (baseline):** a grant-bound portal session before any QA got 200 on 49 engagement GET routes. These included 14 unreleased findings, summary aggregates, audit events (`actor`, `reason_code`), scan jobs, governance decisions, exceptions, risk acceptances and portal grants. `assessor_id` was exposed.
+- **Root cause:**
+  - Portal scope enforcement bound tenant and engagement only, with no sub-resource authorization.
+  - The BFF prefix-forwarded every GET under `field-assessment/engagements`.
+  - Only report-content handlers applied `draft_access_decision`.
+- **Changes:**
+  - `services/field_assessment/customer_disclosure.py` adds the route registry, fail-closed classifier, snapshot chooser and allowlisted DTO projections.
+  - The middleware route gate returns 403 `PORTAL_DISCLOSURE_DENIED` before any session work and forces `no-store` on portal responses.
+  - Portal-origin branches serve engagement list/detail, summary, findings, finding detail and remediation roadmap from the chosen report snapshot. Verify now enforces draft access.
+  - The BFF forwards an exact template allowlist, with a parity test.
+  - The UI gains disclosure states.
+  - Disclosure decisions are recorded in the ledger as `portal.disclosure_decided`. Route denials are telemetry.
+  - Invariant INV-DISCLOSURE-001 is registered.
+  - A PG16/PG18 runtime test is added to the CI PostgreSQL lane (CI workflow change).
+- **Tests:**
+  - New SQLite boundary suite and parity suite.
+  - PG runtime suite on a restricted role: PG16 5/5 and PG18 5/5.
+  - Portal node tests 86/86.
+  - The mutation campaign results are in the evidence.
+- **Pre-existing findings (not fixed):**
+  - On PostgreSQL, `governance_reports.report_json` is `json` (ORM `create_all`) rather than the migration's JSONB, so the 0083 immutability trigger breaks every UPDATE of a finalized report.
+  - Engagement PATCH and version creation return 500 under forced RLS.
+  - Legacy grant sessions never validate on PostgreSQL.
+  - No canonical post-approval withdrawal exists.
+- **Scope:**
+  - No migration and no contract or schema change.
+  - CI workflow: one test module added to both PostgreSQL steps.
+  - Independent acceptance PENDING. The gap is not closed.
+- **CodeQL follow-up (#961):** CodeQL flagged `py/clear-text-storage-sensitive-data` (high) because the grant secrets used in the browser harness's login JavaScript flowed into `steps` and then into the persisted `browser_acceptance.json`. Login steps now carry a placeholder (`_login_js`). `_cdp` substitutes the secret only for the CDP call (`_fill_secrets`), so it is never recorded. `test_grant_secrets_never_enter_recorded_steps` pins this. CodeQL's data flow still ran through the seed `ids` dict, because `log["seed"]` filtered secrets out by key. `seed()` now returns credentials (grant secrets and the BFF key) in a separate mapping that never reaches the log. This also removes the flow behind pre-existing alert #4 on `main`. The written evidence contained no secret values before or after the fix. Real-browser run: 12/12 PASS.
+
+### Pre-merge hardening (#961, H-01 to H-07)
+
+- **H-01 credential/origin:**
+  - Production records show the portal BFF key has operator scopes, and core decided portal mode from `X-Portal-Source` alone.
+  - Core now binds the BFF credential: scope `portal:bff` grants no operator mode without the portal origin (bootstrap endpoints only).
+  - An ambiguous or duplicated origin returns 403.
+  - A confusion matrix covers 7 origin variants × credential classes × session.
+  - The production key must be re-issued (NOT_VERIFIED).
+- **H-02 report listings:**
+  - The canonical and portal workspace listings returned every version, with `release_blockers`.
+  - Both now list only versions the customer may open, through `project_report_listing_item`.
+  - Manifest hash stays (it is the #816 verification contract for openable drafts).
+  - `test_draft_access` expectation for the BFF persona without origin is now `PORTAL_ORIGIN_REQUIRED`, which is stricter.
+- **H-03:**
+  - No canonical withdrawal exists.
+  - Grant revocation contains every customer route on the next request (executed).
+  - Proposed C1-GAP-0031.
+- **H-04, canonical `construct_schema` on PG16/18, baseline and head:**
+  - `report_json` json/jsonb (C1-GAP-0028, needs a migration).
+  - Refresh without tenant re-binding is fixed for four release-path routes; 15 remaining sites are proposed (C1-GAP-0029).
+  - Grant sessions are invalid on PG (C1-GAP-0030).
+  - The PG test now runs every operator step on the restricted role.
+- **H-05:** selection could hide a FINAL release behind more than 25 newer drafts. It now uses untruncated ordered id queries with lazy loading.
+- **H-06:**
+  - Portal-origin bodies did not match the published OpenAPI (missing `assessor_id`/`tenant_id`, null counts, undocumented `disclosure`).
+  - Strict customer models are now validated at runtime and published as `anyOf` alternatives.
+  - Withheld totals are `null`, not `0`.
+- **H-07:** CodeQL passes on `fce5471b7`. Alert #4's PR-head instance is marked fixed and remains open on `main` until merge.
+
+### Final pre-merge closeout (#961, F-01 to F-06)
+
+- **F-03:** core accepted portal-origin operator writes reached directly with the BFF credential:
+  - asset create, patch and decommission, owners, relationships, policies;
+  - `/portal/invitations` and acknowledgements.
+
+  Only the BFF's method filter stopped them. Core now enforces `PORTAL_NON_ENGAGEMENT_RULES`, equal to the BFF's forwarding rules; everything else returns `PORTAL_DISCLOSURE_DENIED`. A parity test fails on drift.
+- **F-02:**
+  - The signed report body reaches the customer byte-identical: canonical hash = `manifest_hash`, and `/verify` is valid.
+  - The projected `report_state` is labelled `CUSTOMER_PROJECTION_NOT_COVERED_BY_SIGNATURE` (JSON key and `X-FG-Report-State-Projection` header).
+  - The customer PDF states it is a rendering (`pdf_layout.py` note, portal origin only).
+  - Evidence references in the signed body retrieve nothing on any customer path (tested).
+- **F-01:**
+  - A matrix of the production-scoped BFF credential (read, write, ingest, `portal:bff`) × 7 origins × session yields no operator read or write.
+  - Activation, rollback and deployment containment are documented (§12). Containment is NOT_VERIFIED.
+- **F-04:** M20 was not genuinely equivalent: it survives only when no more than 25 newer versions are QA-approved but not FINAL. A test covering that scenario was added; M20 is killed.
+- **Governance snapshot tests (#961 CI shard):**
+  - `tests/tools/test_customer_one_program.py` asserted the post-C1-03 register snapshot, in which only C1-GAP-0002 is AUTHORIZED, only C1-GAP-0027 was added and every independent acceptance is NOT_STARTED.
+  - Two of its tests had failed in CI fg-full since this PR's first commit (C1-GAP-0002 → PR_OPEN), and a third since the four DISCOVERED gaps were added. No local campaign ran `tests/tools`.
+  - The tests now assert the new canonical state exactly:
+    - C1-GAP-0002 and C1-GAP-0023 are PR_OPEN; nothing is AUTHORIZED.
+    - C1-GAP-0002 is PENDING with PR #961; every other gap is NOT_STARTED.
+    - The added set is exactly {0027, 0028..0031}, each with its priority and PROPOSED directive.
+    - Selection leads with C1-GAP-0001 and never re-proposes C1-GAP-0002.

@@ -104,8 +104,11 @@ def _base_env(tmp: Path) -> dict[str, str]:
     return env
 
 
-def seed(env: dict[str, str], tmp: Path) -> dict[str, Any]:
-    """Seed in-process with the pytest harness code; returns ids and secrets."""
+def seed(env: dict[str, str], tmp: Path) -> tuple[dict[str, Any], dict[str, str]]:
+    """Seed in-process with the pytest harness code.
+
+    Returns ``(ids, credentials)``.  Credentials are kept in a separate mapping
+    that never reaches the persisted browser log."""
     for name in [k for k in os.environ if _is_db_connection_var(k)]:
         del os.environ[name]  # update() alone would keep an inherited FG_DB_URL
     os.environ.update(env)
@@ -189,6 +192,7 @@ def seed(env: dict[str, str], tmp: Path) -> dict[str, Any]:
         json={"ttl_days": 14},
     )
     assert permitted_grant.status_code == 201, permitted_grant.text
+    released, released_secret = _seed_released_engagement(app, assessor)
     TestClient(app).close()
     return {
         "tenant": N.TENANT,
@@ -197,15 +201,118 @@ def seed(env: dict[str, str], tmp: Path) -> dict[str, Any]:
         "permitted_engagement_id": permitted,
         "report_version": rep.json()["version"],
         "permitted_report_version": permitted_report.json()["version"],
-        "grant_secret": grant.json()["raw_secret"],
-        "permitted_grant_secret": permitted_grant.json()["raw_secret"],
+        "released_engagement_id": released["eid"],
+        "released_report_version": released["version"],
+        "released_snapshot_findings": released["snapshot_findings"],
+    }, {
+        "grant": grant.json()["raw_secret"],
+        "permitted": permitted_grant.json()["raw_secret"],
+        "released": released_secret,
         "bff_key": platform.keys["portal_bff"],
     }
 
 
-async def _cdp(ws_url: str, steps: list[dict[str, Any]], out: Path) -> dict[str, Any]:
+def _seed_released_engagement(app: Any, assessor: Any) -> tuple[dict[str, Any], str]:
+    """FG-C1-PORTAL-RELEASE-BOUNDARY-001: a non-synthetic engagement whose
+    report reaches FINAL through independent human QA.  The QUALIFIED decision
+    uses the existing test helper (production qualification needs production
+    gates; C1-GAP-0012)."""
+    from fastapi.testclient import TestClient
+
+    from api.auth_scopes import mint_key
+    from api.db import get_sessionmaker
+    from api.db_models_governance_report import GovernanceReportRecord
+    from tests._assurance_actors import install_human_actors, reviewer
+    from tests.test_customer_zero_e2e import _northstar as N
+    from tests.test_governed_delivery import _inject_qualification
+    from tests.test_report_proof import _synthetic as S
+
+    install_human_actors(app)
+    eid = S.create_engagement(assessor, "SYNTHETIC — released report (test fixture)")
+    S.seed(
+        eid,
+        synthetic=False,
+        tamper=False,
+        failed_job=False,
+        tenant=N.TENANT,
+        proof_level="TEST_FIXTURE_ONLY",
+    )
+    rep = S.generate_report(assessor, eid)
+    rid = rep["report_id"]
+    key = mint_key(
+        "governance:read",
+        "governance:write",
+        "governance:qa_approve",
+        tenant_id=N.TENANT,
+    )
+    qa = TestClient(
+        app, headers={"X-API-Key": key, **reviewer("auth0|browser-independent-qa")}
+    )
+    base = f"/field-assessment/engagements/{eid}/reports/{rid}"
+    vid = assessor.post(f"{base}/versions").json()["id"]
+    assessor.post(f"{base}/versions/{vid}/submit-for-review")
+    assert (
+        qa.post(f"{base}/qa-approve", json={"reviewer_name": "QA"}).status_code == 200
+    )
+    ok = qa.post(
+        f"{base}/versions/{vid}/approve",
+        json={"reviewer_name": "QA", "reviewer_role": "QA Lead"},
+    )
+    assert ok.status_code == 200, ok.text
+    _inject_qualification(N.TENANT, eid, rid, vid)
+    state = assessor.get(
+        f"/field-assessment/engagements/{eid}/reports/{rep['version']}/export",
+        params={"format": "json"},
+    ).json()["report_state"]["state"]
+    assert state == "FINAL", state
+    db = get_sessionmaker()()
+    try:
+        snap = len(
+            db.get(GovernanceReportRecord, rid).report_json["normalized_findings"]
+        )
+    finally:
+        db.close()
+    grant = assessor.post(
+        f"/field-assessment/engagements/{eid}/portal-grants", json={"ttl_days": 14}
+    )
+    assert grant.status_code == 201, grant.text
+    return {
+        "eid": eid,
+        "version": rep["version"],
+        "snapshot_findings": snap,
+    }, grant.json()["raw_secret"]
+
+
+_SECRET_SLOT = "__FG_GRANT_SECRET_{}__"
+
+
+def _login_js(slot: str) -> str:
+    """Grant login expression with a placeholder; the secret itself is never
+    part of ``steps`` (which feed the persisted log).  ``_cdp`` substitutes it
+    only for the CDP call."""
+    return (
+        "fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},"
+        f"body:JSON.stringify({{password:{json.dumps(_SECRET_SLOT.format(slot))}}})}})"
+        ".then(r=>r.status)"
+    )
+
+
+def _fill_secrets(expr: str, grant_secrets: dict[str, str] | None) -> str:
+    for slot, value in (grant_secrets or {}).items():
+        expr = expr.replace(_SECRET_SLOT.format(slot), value)
+    return expr
+
+
+async def _cdp(
+    ws_url: str,
+    steps: list[dict[str, Any]],
+    out: Path,
+    grant_secrets: dict[str, str] | None = None,
+) -> dict[str, Any]:
     """Drive Chromium over CDP.  A reader task records console messages,
-    uncaught exceptions and every network response while steps run."""
+    uncaught exceptions and every network response while steps run.
+    ``grant_secrets`` fills login placeholders at call time and is never
+    recorded."""
     import websockets
 
     console: list[dict[str, Any]] = []
@@ -311,7 +418,7 @@ async def _cdp(ws_url: str, steps: list[dict[str, Any]], out: Path) -> dict[str,
                 r = await call(
                     "Runtime.evaluate",
                     {
-                        "expression": step["js"],
+                        "expression": _fill_secrets(step["js"], grant_secrets),
                         "awaitPromise": True,
                         "returnByValue": True,
                     },
@@ -480,20 +587,26 @@ def _browser_matrix(log: dict[str, Any], out: Path) -> None:
     pdf = log.get("pdf_via_portal") or {}
     allowed_pdf = log.get("pdf_allowed_via_portal") or {}
     listed = (res("api_engagement_list_CZ18").get("body") or {}).get("items") or []
-    findings_n = len((res("api_findings").get("body") or {}).get("items") or [])
+    findings_body = res("api_findings").get("body") or {}
+    findings_n = len(findings_body.get("items") or [])
+    pre_state = (findings_body.get("disclosure") or {}).get("state")
+    # FG-C1-PORTAL-RELEASE-BOUNDARY-001: before release the customer reads the
+    # portal but no unreleased finding (C1-GAP-0002).
+    cz21_ok = (
+        res("login").get("status") == 200
+        and findings_n == 0
+        and pre_state == "NOT_RELEASED"
+        and "has not been released" in text("findings")
+    )
     acc.record(
         step_id="CZ-21",
         area="browser_ui",
         capability="Authenticated customer portal (browser)",
         executed_path="Chromium → apps/portal (next dev) → /api/core proxy → core API; dev grant-secret login",
-        expected="customer reads dashboard, engagement, findings, remediation, reports, coverage; PDF download",
-        actual=f"login={res('login').get('status')}; findings API={findings_n}; pages captured={sum(1 for x in log['steps'] if x.get('screenshot'))}",
-        status="PASS"
-        if res("login").get("status") == 200 and findings_n > 0
-        else "FAIL",
-        blocking="none"
-        if res("login").get("status") == 200 and findings_n > 0
-        else "P1",
+        expected="customer reads dashboard, engagement, findings, remediation, reports, coverage; no unreleased finding before release (NOT_RELEASED shown)",
+        actual=f"login={res('login').get('status')}; findings API={findings_n}; disclosure={pre_state}; pages captured={sum(1 for x in log['steps'] if x.get('screenshot'))}",
+        status="PASS" if cz21_ok else "FAIL",
+        blocking="none" if cz21_ok else "P0",
         evidence={
             "screenshots": [
                 x["screenshot"] for x in log["steps"] if x.get("screenshot")
@@ -504,6 +617,37 @@ def _browser_matrix(log: dict[str, Any], out: Path) -> None:
         ],
     )
     acc.record(**_portal_controls_entry(res, st))
+    rel_body = res("api_released_findings").get("body") or {}
+    rel_n = len(rel_body.get("items") or [])
+    rel_state = (rel_body.get("disclosure") or {}).get("state")
+    snap_n = (log.get("seed") or {}).get("released_snapshot_findings")
+    audit_status = res("api_released_audit_events").get("status")
+    cz30_ok = (
+        rel_state == "RELEASED"
+        and rel_n == snap_n
+        and rel_n > 0
+        and "From released report version" in text("released_findings")
+        and audit_status == 403
+    )
+    acc.record(
+        step_id="CZ-30",
+        area="security",
+        capability="Release-controlled customer disclosure in the browser (C1-GAP-0002)",
+        executed_path="portal /findings and /api/core …/findings for a pre-release and a FINAL engagement",
+        expected="pre-release: no findings, NOT_RELEASED notice; released: exactly the FINAL snapshot's findings; operator records 403",
+        actual=json.dumps(
+            {
+                "pre_release_findings": findings_n,
+                "pre_release_state": pre_state,
+                "released_state": rel_state,
+                "released_findings": rel_n,
+                "snapshot_findings": snap_n,
+                "released_audit_events_status": audit_status,
+            }
+        ),
+        status="PASS" if cz30_ok and cz21_ok else "FAIL",
+        blocking="none" if cz30_ok and cz21_ok else "P0",
+    )
     acc.record(
         step_id="CZ-17B",
         area="security",
@@ -586,16 +730,26 @@ def _browser_matrix(log: dict[str, Any], out: Path) -> None:
     )
     dash, eng = text("dashboard"), text("engagement_detail")
     drift = "14" not in dash and findings_n == 14
+    # FG-C1-PORTAL-RELEASE-BOUNDARY-001: before release the dashboard must not
+    # show unreleased counts (the C1-02 audit saw "2 critical findings require
+    # immediate attention" here).
+    leaked_counts = findings_n == 0 and "require immediate attention" in dash
+    cz25_fail = drift or leaked_counts or "all resolved" in eng
     acc.record(
         step_id="CZ-25",
         area="browser_ui",
         capability="Dashboard and engagement metrics",
         executed_path="/dashboard, /engagement/{id} ← GET …/summary",
-        expected=f"{findings_n} open findings, 2 critical shown",
+        expected=(
+            f"{findings_n} open findings, 2 critical shown"
+            if findings_n
+            else "pre-release: unreleased finding counts withheld"
+        ),
         actual=("dashboard metrics empty ('—'); " if drift else "metrics shown; ")
+        + ("unreleased counts shown; " if leaked_counts else "")
         + ("engagement page says 'all resolved'" if "all resolved" in eng else ""),
-        status="FAIL" if drift or "all resolved" in eng else "PASS",
-        blocking="P1" if drift or "all resolved" in eng else "none",
+        status="FAIL" if cz25_fail else "PASS",
+        blocking="P1" if cz25_fail else "none",
         limitations=[
             "Contract drift: portal reads open_findings/critical_findings/scan_results; core returns "
             "open_findings_count/critical_findings_count/total_scan_results. Chips then show 'Completed'."
@@ -770,12 +924,8 @@ def main() -> int:
         "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     }
     try:
-        ids = seed(env, tmp)
-        log["seed"] = {
-            k: v
-            for k, v in ids.items()
-            if k not in ("grant_secret", "permitted_grant_secret", "bff_key")
-        }
+        ids, credentials = seed(env, tmp)
+        log["seed"] = dict(ids)
         api_port, portal_port, cdp_port = _free_port(), _free_port(), _free_port()
         core_log = open(tmp / "core.log", "wb")  # noqa: SIM115
         procs.append(
@@ -804,7 +954,7 @@ def main() -> int:
                 "NODE_ENV": "development",
                 "NEXT_TELEMETRY_DISABLED": "1",
                 "CORE_API_URL": f"http://127.0.0.1:{api_port}",
-                "CORE_API_KEY": ids["bff_key"],
+                "CORE_API_KEY": credentials["bff_key"],
                 "CORE_TENANT_ID": ids["tenant"],
                 "PORTAL_SESSION_SECRET": secrets.token_hex(32),
             }
@@ -862,11 +1012,7 @@ def main() -> int:
             ids["other_engagement_id"],
             ids["report_version"],
         )
-        login_js = (
-            "fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},"
-            f"body:JSON.stringify({{password:{json.dumps(ids['grant_secret'])}}})}})"
-            ".then(r=>r.status)"
-        )
+        login_js = _login_js("grant")
         api = f"{portal}/api/core"
 
         def fetch_js(path: str, method: str = "GET", body: str | None = None) -> str:
@@ -951,11 +1097,7 @@ def main() -> int:
             page("login_permitted_page", "/login"),
             {
                 "name": "login_permitted_draft",
-                "js": (
-                    "fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},"
-                    f"body:JSON.stringify({{password:{json.dumps(ids['permitted_grant_secret'])}}})}})"
-                    ".then(r=>r.status)"
-                ),
+                "js": _login_js("permitted"),
             },
             {
                 "name": "api_allowed_draft_report",
@@ -976,8 +1118,41 @@ def main() -> int:
                     "disposition:r.headers.get('content-disposition'),b64:btoa(s)};})"
                 ),
             },
+            # FG-C1-PORTAL-RELEASE-BOUNDARY-001: the released engagement.
+            {
+                "name": "logout_before_released",
+                "js": "fetch('/api/auth/logout',{method:'POST'}).then(r=>r.status)",
+            },
+            {
+                "name": "login_released",
+                "js": _login_js("released"),
+            },
+            page("released_dashboard", f"/dashboard?e={ids['released_engagement_id']}"),
+            page("released_findings", f"/findings?e={ids['released_engagement_id']}"),
+            {
+                "name": "api_released_findings",
+                "js": fetch_js(
+                    f"{api}/field-assessment/engagements/{ids['released_engagement_id']}/findings?limit=100"
+                ),
+            },
+            {
+                "name": "api_released_audit_events",
+                "js": fetch_js(
+                    f"{api}/field-assessment/engagements/{ids['released_engagement_id']}/audit-events"
+                ),
+            },
         ]
-        cdp = asyncio.run(_cdp(ws_url, steps, out))
+        cdp = asyncio.run(
+            _cdp(
+                ws_url,
+                steps,
+                out,
+                grant_secrets={
+                    slot: credentials[slot]
+                    for slot in ("grant", "permitted", "released")
+                },
+            )
+        )
         log["steps"] = cdp["steps"]
         log["console"] = cdp["console"]
         log["network"] = cdp["network"]

@@ -6,11 +6,13 @@ import { useSearchParams } from 'next/navigation';
 import {
   portalApi,
   PortalApiError,
+  isDisclosureWithheld,
   type Questionnaire,
   type QuestionnaireControlResponse,
   type ResponseStatus,
 } from '@/lib/portalApi';
 import { getStoredEngagementId } from '@/lib/engagementStore';
+import { WithheldNotice } from '@/components/portal/DisclosureNotice';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -244,6 +246,7 @@ function CoveragePageInner() {
   const engagementId = params.get('e') || getStoredEngagementId();
 
   const [questionnaire, setQuestionnaire] = useState<Questionnaire | null>(null);
+  const [questionnaireWithheld, setQuestionnaireWithheld] = useState(false);
   const [collectionCoverage, setCollectionCoverage] = useState<CollectionCoverage>({ state: 'loading' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -260,6 +263,10 @@ function CoveragePageInner() {
       .catch((e) => {
         if (e instanceof PortalApiError && e.status === 404) {
           setError('Engagement not found.');
+        } else if (isDisclosureWithheld(e)) {
+          // Questionnaire records are operator-only in the client portal.
+          setQuestionnaire(null);
+          setQuestionnaireWithheld(true);
         } else {
           setError('Failed to load coverage data.');
         }
@@ -348,7 +355,11 @@ function CoveragePageInner() {
 
       {!loading && !error && <CoverageLimitations data={collectionCoverage} />}
 
-      {!loading && !error && !questionnaire && (
+      {!loading && !error && questionnaireWithheld && (
+        <WithheldNotice what="The assessor's control questionnaire" />
+      )}
+
+      {!loading && !error && !questionnaire && !questionnaireWithheld && (
         <div className="rounded border border-border bg-surface-2 p-6 text-center space-y-1">
           <p className="text-sm font-medium text-foreground">Assessment not started</p>
           <p className="text-xs text-muted">

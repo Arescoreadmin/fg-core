@@ -50,12 +50,27 @@ test('BFF PORTAL_WRITE_PATTERNS is an explicit allowlist with no wildcard prefix
   assert.match(proxy, /const PORTAL_WRITE_PATTERNS/);
   // Attestations pattern present
   assert.match(proxy, /governance\/assets.*attestations/);
-  // Report verify pattern present
-  assert.match(proxy, /reports.*verify/);
-  // Finding PATCH pattern present (PR 32 closed-loop) — comment has PATCH before findings
-  assert.match(proxy, /PATCH.*findings/);
   // No blanket wildcard prefix
   assert.doesNotMatch(proxy, /prefix:\s*['"]\*/);
+});
+
+test('BFF forwards engagement routes only by exact disclosure allowlist (C1-GAP-0002)', () => {
+  const proxy = read('app/api/core/[...path]/route.ts');
+  const allow = read('lib/coreDisclosureAllowlist.ts');
+  // The engagement prefix is never prefix-forwarded.
+  assert.doesNotMatch(proxy, /prefix:\s*'field-assessment\/engagements'/);
+  assert.match(proxy, /if \(isEngagementPath\(path\)\) return isEngagementRouteAllowed\(path, method\)/);
+  // Report verify is allowlisted; customer finding PATCH is not.
+  assert.match(allow, /method: 'POST', template: 'field-assessment\/engagements\/\{engagement_id\}\/reports\/\{version\}\/verify'/);
+  assert.doesNotMatch(allow, /method: 'PATCH'/);
+  // Operator-only surfaces are absent.
+  for (const s of ['audit-events', 'scan-jobs', 'scan-results', 'observations', 'portal-grants', 'governance-decisions']) {
+    assert.ok(!allow.includes(`/${s}'`), s);
+  }
+  // Disclosure state header is relayed to the browser.
+  assert.match(proxy, /'x-fg-disclosure-state'/);
+  // BFF denials of engagement routes use core's disclosure denial code.
+  assert.match(proxy, /code: 'PORTAL_DISCLOSURE_DENIED'/);
 });
 
 test('BFF exports PATCH handler for finding closed-loop resolution', () => {

@@ -52,9 +52,15 @@ def test_cz17_customer_cannot_download_unapproved_draft(platform, northstar):
 
 def test_customer_roles_without_portal_header_are_still_denied(platform, northstar):
     eid, v = northstar["eid"], northstar["report"]["version"]
-    for persona in ("customer_executive", "customer_security_admin", "portal_bff"):
+    for persona in ("customer_executive", "customer_security_admin"):
         r = export(platform.client(persona), eid, v, "pdf")
         assert r.status_code == 403 and code(r) == "REPORT_DRAFT_ACCESS_DENIED", persona
+    # FG-C1-PORTAL-RELEASE-BOUNDARY-001 (H-01): the portal BFF credential is
+    # portal-bound (scope portal:bff), so without the portal origin it is now
+    # refused at the credential boundary, before any report handler — a
+    # stricter denial than the report-level REPORT_DRAFT_ACCESS_DENIED.
+    r = export(platform.client("portal_bff"), eid, v, "pdf")
+    assert r.status_code == 403 and r.json().get("code") == "PORTAL_ORIGIN_REQUIRED"
 
 
 def test_internal_assessment_team_can_review_marked_drafts(platform, northstar):

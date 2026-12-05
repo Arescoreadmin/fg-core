@@ -14,10 +14,23 @@ Security invariants:
   A valid session alone is insufficient; an active grant for the specific
   engagement must exist.
 - Any DB or validation exception → 403 fail-closed.
+- Disclosure (FG-C1-PORTAL-RELEASE-BOUNDARY-001): every portal-origin request
+  under /field-assessment/engagements is classified by the canonical customer
+  disclosure registry (services.field_assessment.customer_disclosure) before
+  any session work.  Unregistered or operator-only routes are denied
+  (403 PORTAL_DISCLOSURE_DENIED) — there is no permissive default.
+- Origin metadata only ever restricts (H-01): X-Portal-Source must be absent
+  or exactly one ``client-portal`` value; anything else (other value,
+  duplicates) is ambiguous and denied (403 PORTAL_ORIGIN_INVALID).  A
+  credential carrying the portal-bound scope ``portal:bff`` (the portal BFF
+  service identity) can never act in operator mode: without the portal
+  origin it may reach only the BFF bootstrap endpoints that run before a
+  customer session exists (403 PORTAL_ORIGIN_REQUIRED otherwise).
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Callable
 
@@ -32,7 +45,13 @@ from api.portal_user_authority import (
     SESSION_TOKEN_PREFIX,
     validate_session as validate_named_session,
 )
+from services.field_assessment.customer_disclosure import (
+    DENIAL_CODE as _DISCLOSURE_DENIAL_CODE,
+    classify_portal_route,
+)
 from services.portal_grant_service import portal_grant_svc
+
+log = logging.getLogger("frostgate.portal_disclosure")
 
 _PORTAL_ENGAGEMENT_RE = re.compile(r"^/field-assessment/engagements/([^/]+)")
 _PORTAL_ENGAGEMENT_LIST_RE = re.compile(r"^/field-assessment/engagements/?$")
@@ -43,6 +62,28 @@ _PORTAL_SOURCE_VALUE = "client-portal"
 _PORTAL_SESSION_HEADER = "x-fg-portal-session"
 _MEMBERSHIP_ID_HEADER = "x-fg-membership-id"
 _MEMBERSHIP_VERSION_HEADER = "x-fg-membership-version"
+
+# FG-C1-PORTAL-RELEASE-BOUNDARY-001 (H-01): scope that binds a credential to
+# portal (customer-bound) use.  Granted only to the portal BFF credential.
+PORTAL_BFF_SCOPE = "portal:bff"
+# Core endpoints the BFF calls before any customer session exists (login,
+# named-user enrolment, self-serve assessment purchase).  Exact method + path.
+_PORTAL_BFF_BOOTSTRAP: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("POST", re.compile(r"^/portal/authenticate$")),
+    ("POST", re.compile(r"^/portal/named-users/enroll$")),
+    ("POST", re.compile(r"^/ingest/assessment/orgs$")),
+    ("POST", re.compile(r"^/ingest/assessment/[A-Za-z0-9_-]{1,128}/checkout$")),
+)
+
+
+def _credential_scopes(request: Request) -> set[str]:
+    auth = getattr(getattr(request, "state", None), "auth", None)
+    return set(getattr(auth, "scopes", None) or ())
+
+
+def _is_bff_bootstrap(method: str, path: str) -> bool:
+    return any(m == method and rx.match(path) for m, rx in _PORTAL_BFF_BOOTSTRAP)
+
 
 _NAMED_USER_VERSION_SQL = text(
     """
@@ -72,10 +113,74 @@ class PortalClientScopeMiddleware(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        if request.headers.get(_PORTAL_SOURCE_HEADER) != _PORTAL_SOURCE_VALUE:
+        sources = request.headers.getlist(_PORTAL_SOURCE_HEADER)
+        path = request.scope.get("path", "")
+        if sources and sources != [_PORTAL_SOURCE_VALUE]:
+            return self._origin_denied(request, path, "PORTAL_ORIGIN_INVALID")
+        if not sources:
+            if PORTAL_BFF_SCOPE in _credential_scopes(
+                request
+            ) and not _is_bff_bootstrap(request.method, path):
+                return self._origin_denied(request, path, "PORTAL_ORIGIN_REQUIRED")
             return await call_next(request)
+        response = await self._dispatch_portal(request, call_next)
+        # FG-C1-PORTAL-RELEASE-BOUNDARY-001: customer-facing responses are
+        # never cacheable by browsers or intermediaries, whatever the handler.
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @staticmethod
+    def _origin_denied(request: Request, path: str, code: str) -> Response:
+        log.warning(
+            "portal_origin_denied",
+            extra={
+                "event": "portal.origin_denied",
+                "reason_code": code,
+                "method": request.method,
+                "path_prefix": "/".join(path.split("/")[:3])[:64],
+                "request_id": request.headers.get("x-request-id", "")[:64],
+            },
+        )
+        return JSONResponse(
+            {
+                "detail": "This request is not permitted for this credential.",
+                "code": code,
+            },
+            status_code=403,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def _dispatch_portal(self, request: Request, call_next: Callable) -> Response:
 
         path = request.scope.get("path", "")
+
+        # Disclosure route gate (fail closed, before any session work).  A
+        # denial here never touches the database, so it neither confirms an
+        # engagement's existence nor writes into another engagement's ledger;
+        # it is recorded as structured telemetry instead.
+        route_decision = classify_portal_route(request.method, path)
+        if not route_decision.allowed:
+            log.warning(
+                "portal_disclosure_denied",
+                extra={
+                    "event": "portal.disclosure_denied",
+                    "reason_code": route_decision.reason_code,
+                    "classification": route_decision.classification,
+                    "method": request.method,
+                    "route_template": route_decision.template,
+                    "request_id": request.headers.get("x-request-id", "")[:64],
+                },
+            )
+            return JSONResponse(
+                {
+                    "detail": "This information is not available in the client portal.",
+                    "code": _DISCLOSURE_DENIAL_CODE,
+                    "reason_code": route_decision.reason_code,
+                },
+                status_code=403,
+                headers={"Cache-Control": "no-store"},
+            )
+
         session_token_raw = request.headers.get(_PORTAL_SESSION_HEADER, "").strip()
 
         # ── pnu1. catch-all (P1-A) ────────────────────────────────────────────

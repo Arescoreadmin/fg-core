@@ -51,7 +51,9 @@ PERSONA_SCOPES: dict[str, list[str]] = {
     "assessor": ["governance:read", "governance:write"],
     "qa_reviewer": ["governance:read", "governance:qa_approve"],
     "qualifier": ["governance:read", "governance:write"],
-    "portal_bff": ["governance:read"],
+    # FG-C1-PORTAL-RELEASE-BOUNDARY-001 (H-01): the BFF credential is
+    # portal-bound — it can never act in operator mode.
+    "portal_bff": ["governance:read", "portal:bff"],
 }
 
 # ── Synthetic environment (fiction) ─────────────────────────────────────────
