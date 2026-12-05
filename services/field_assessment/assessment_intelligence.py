@@ -42,7 +42,24 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from services.governance.report.framework_mappings import NIST_AI_RMF_CONTROLS
+from services.governance.report import framework_mappings as _framework_registry
+from services.governance.report.framework_mappings import (
+    CROSS_AUTHORITY_SEMANTICS,
+    FROSTGATE_CONCLUSIONS,
+    CrossAuthorityRelationship,
+    FrameworkEdition,
+    edition_can_validate,
+)
+
+
+def _editions(
+    editions: Sequence[FrameworkEdition] | None,
+) -> tuple[FrameworkEdition, ...]:
+    """The edition registry in force at call time (never an import-time copy)."""
+    return tuple(
+        _framework_registry.FRAMEWORK_EDITIONS if editions is None else editions
+    )
+
 
 SCHEMA_VERSION = "fg.assessment_intelligence.v1"
 TAXONOMY_VERSION = "fg.c1.domain_taxonomy.v1"
@@ -624,17 +641,12 @@ def classify_finding(finding: Mapping[str, Any]) -> Classification:
 # Framework applicability and control relationships
 # ---------------------------------------------------------------------------
 
-NIST_AI_RMF = "NIST-AI-RMF"
-_FRAMEWORK_ALIASES = {
-    "NIST-AI-RMF": NIST_AI_RMF,
-    "NIST_AI_RMF": NIST_AI_RMF,
-    "NIST AI RMF": NIST_AI_RMF,
-}
 
-# Framework selected by the engagement's assessment type. "comprehensive"
-# selects nothing: which frameworks apply is founder decision D-1.
-_SELECTED_BY_ASSESSMENT_TYPE: dict[str, tuple[str, ...]] = {
-    "ai_governance": (NIST_AI_RMF,),
+# Frameworks that have only domain-level reference lists in the repository:
+# no edition, no requirement catalog, no finding-level mapping rules. An
+# assessment type may name one as its scope; nothing can be related to it.
+_REFERENCE_ONLY_FRAMEWORKS = frozenset({"SOC2", "HIPAA", "CMMC"})
+_REFERENCE_SELECTION: dict[str, tuple[str, ...]] = {
     "hipaa": ("HIPAA",),
     "soc2": ("SOC2",),
     "cmmc": ("CMMC",),
@@ -645,63 +657,165 @@ _SELECTED_BY_ASSESSMENT_TYPE: dict[str, tuple[str, ...]] = {
     "nist_800_171": ("NIST-SP-800-171",),
 }
 
-# Approved control catalogs that a finding relationship can be validated
-# against. Only the NIST AI RMF registry lists individual controls; the other
-# frameworks have domain-level reference lists without finding-level rules.
-_CONTROL_CATALOGS: dict[str, frozenset[str]] = {
-    NIST_AI_RMF: frozenset(NIST_AI_RMF_CONTROLS),
-}
-_REFERENCE_ONLY_FRAMEWORKS = frozenset({"SOC2", "HIPAA", "CMMC"})
 
-# Domains inside each framework's subject scope. NIST AI RMF governs risk of
-# AI systems; an identity, network or endpoint weakness is not an AI RMF
-# control finding merely because the assessment concerns AI readiness.
-_FRAMEWORK_DOMAIN_SCOPE: dict[str, frozenset[str]] = {
-    NIST_AI_RMF: frozenset({AI_GOV, AI_SEC, AUTONOMOUS}),
-}
-
-
-def control_catalog_fingerprint() -> str:
-    payload = json.dumps(
-        {fw: sorted(ids) for fw, ids in sorted(_CONTROL_CATALOGS.items())},
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(payload.encode()).hexdigest()
-
-
-def _canonical_framework(value: Any) -> str | None:
-    return _FRAMEWORK_ALIASES.get(str(value or "").strip())
-
-
-def _canonical_nist_control(value: Any) -> str:
-    raw = str(value or "").strip()
+def _nist_ai_rmf_core_id(value: str) -> str:
+    raw = value.strip()
     if raw.startswith("NIST-AI-RMF-"):
         raw = raw[len("NIST-AI-RMF-") :]
     match = re.fullmatch(r"(GOVERN|MAP|MEASURE|MANAGE)[ -](\d+(?:\.\d+)?)", raw)
     return f"{match.group(1)} {match.group(2)}" if match else raw
 
 
-def selected_frameworks(assessment_type: str) -> tuple[str, ...]:
-    return _SELECTED_BY_ASSESSMENT_TYPE.get(assessment_type, ())
+# Constrained extension interface: an authority names one of these formats in
+# its registry entry. Adding a format is a reviewed change to this table only.
+REQUIREMENT_ID_FORMATS = {
+    "verbatim": lambda value: value.strip(),
+    "nist_ai_rmf_core": _nist_ai_rmf_core_id,
+}
+
+_PROVENANCE_RANK = {"NONE": 0, "VERIFIED_INTEGRITY_ONLY": 1, "VERIFIED_AUTHENTIC": 2}
 
 
-def framework_applicability(assessment_type: str) -> list[dict[str, Any]]:
-    selected = set(selected_frameworks(assessment_type))
-    selection_known = assessment_type in _SELECTED_BY_ASSESSMENT_TYPE
-    frameworks = sorted({NIST_AI_RMF, *_REFERENCE_ONLY_FRAMEWORKS, *selected})
+def control_catalog_fingerprint(
+    editions: Sequence[FrameworkEdition] | None = None,
+) -> str:
+    editions = _editions(editions)
+    payload = json.dumps(
+        sorted((e.to_dict() for e in editions), key=lambda d: str(d["edition_id"])),
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _canonical_framework(
+    value: Any, editions: Sequence[FrameworkEdition]
+) -> str | None:
+    raw = str(value or "").strip()
+    for e in editions:
+        if raw == e.framework or raw in e.identifier_aliases:
+            return e.framework
+    return None
+
+
+def selected_frameworks(
+    assessment_type: str, editions: Sequence[FrameworkEdition] | None = None
+) -> tuple[str, ...]:
+    editions = _editions(editions)
+    chosen = set(_REFERENCE_SELECTION.get(assessment_type, ()))
+    chosen |= {
+        e.framework
+        for e in editions
+        if assessment_type in e.selected_by_assessment_types
+    }
+    return tuple(sorted(chosen))
+
+
+def _selection_known(
+    assessment_type: str, editions: Sequence[FrameworkEdition]
+) -> bool:
+    return bool(selected_frameworks(assessment_type, editions))
+
+
+def _by_id(editions: Sequence[FrameworkEdition]) -> dict[str, FrameworkEdition]:
+    return {e.edition_id: e for e in editions}
+
+
+def resolve_edition(
+    framework: str, editions: Sequence[FrameworkEdition]
+) -> tuple[FrameworkEdition | None, str | None]:
+    """The single edition that may validate new relationships, or a reason.
+
+    Exactly one ACTIVE edition of a FINAL publication must exist; a profile's
+    parent must itself be able to validate; an edition may only permit
+    conclusions FrostGate is entitled to draw. Ambiguity fails closed.
+    """
+    known = [e for e in editions if e.framework == framework]
+    if not known:
+        return None, "REJECTED_NO_FRAMEWORK_EDITION"
+    usable = [e for e in known if edition_can_validate(e)]
+    if len(usable) > 1:
+        return None, "REJECTED_AMBIGUOUS_ACTIVE_EDITION"
+    if not usable:
+        return None, "REJECTED_EDITION_NOT_ACTIVE"
+    edition = usable[0]
+    if edition.requirement_id_format not in REQUIREMENT_ID_FORMATS:
+        return None, "REJECTED_UNSUPPORTED_IDENTIFIER_FORMAT"
+    if not set(edition.permitted_conclusions) <= FROSTGATE_CONCLUSIONS:
+        return None, "REJECTED_CONCLUSION_NOT_PERMITTED_FOR_FROSTGATE"
+    if edition.parent_edition is not None:
+        parent = _by_id(editions).get(edition.parent_edition)
+        if parent is None or not edition_can_validate(parent):
+            return None, "REJECTED_PROFILE_PARENT_NOT_ACTIVE"
+    return edition, None
+
+
+def _domain_scope(
+    edition: FrameworkEdition, editions: Sequence[FrameworkEdition]
+) -> frozenset[str]:
+    if edition.domain_scope or edition.parent_edition is None:
+        return edition.domain_scope
+    parent = _by_id(editions).get(edition.parent_edition)
+    return parent.domain_scope if parent else frozenset()
+
+
+def edition_applicability(
+    edition: FrameworkEdition,
+    *,
+    selected: bool,
+    determinations: Mapping[str, str],
+) -> str:
+    """APPLICABLE, NOT_SELECTED, REVIEW_REQUIRED or a recorded determination.
+
+    Selecting an authority whose applicability is a legal question never makes
+    it applicable: an authorized determination must be recorded.
+    """
+    recorded = determinations.get(edition.edition_id)
+    if recorded in {"APPLICABLE", "NOT_APPLICABLE", "UNKNOWN"}:
+        return recorded
+    if not selected:
+        return "NOT_SELECTED"
+    if edition.applicability_basis == "LEGAL_REVIEW_REQUIRED":
+        return "REVIEW_REQUIRED"
+    return "APPLICABLE"
+
+
+def framework_applicability(
+    assessment_type: str,
+    *,
+    selected: Sequence[str] | None = None,
+    editions: Sequence[FrameworkEdition] | None = None,
+    determinations: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    editions = _editions(editions)
+    determinations = determinations or {}
+    chosen = set(
+        selected_frameworks(assessment_type, editions) if selected is None else selected
+    )
+    selection_known = selected is not None or _selection_known(
+        assessment_type, editions
+    )
+    frameworks = sorted(
+        {*(e.framework for e in editions), *_REFERENCE_ONLY_FRAMEWORKS, *chosen}
+    )
     out: list[dict[str, Any]] = []
     for fw in frameworks:
-        if fw in selected:
+        if fw in chosen:
             selection = "SELECTED"
         elif selection_known:
             selection = "NOT_SELECTED"
         else:
             selection = "APPLICABILITY_UNKNOWN"
-        if fw in _CONTROL_CATALOGS:
+        fw_editions = sorted(
+            (e for e in editions if e.framework == fw), key=lambda e: e.edition_id
+        )
+        active, reason = resolve_edition(fw, editions)
+        if active is not None and active.controls:
             catalog = "CONTROL_CATALOG_AVAILABLE"
         elif fw in _REFERENCE_ONLY_FRAMEWORKS:
             catalog = "REFERENCE_LIST_ONLY_NO_FINDING_MAPPING_RULES"
+        elif fw_editions:
+            catalog = "EDITION_REGISTERED_NO_ACTIVE_CATALOG"
         else:
             catalog = "NOT_AVAILABLE"
         out.append(
@@ -713,6 +827,40 @@ def framework_applicability(assessment_type: str) -> list[dict[str, Any]]:
                     if selection_known
                     else "assessment type selects no framework; scope decision D-1 open"
                 ),
+                "active_edition": active.edition_id if active else None,
+                "active_edition_reason": reason,
+                "applicability": (
+                    edition_applicability(
+                        active, selected=fw in chosen, determinations=determinations
+                    )
+                    if active is not None
+                    else (
+                        "UNKNOWN"
+                        if selection == "APPLICABILITY_UNKNOWN"
+                        else "NO_ACTIVE_EDITION"
+                    )
+                ),
+                "editions": [
+                    {
+                        "edition_id": e.edition_id,
+                        "kind": e.kind,
+                        "authority_type": e.authority_type,
+                        "jurisdiction": e.jurisdiction,
+                        "parent_edition": e.parent_edition,
+                        "publication_id": e.publication_id,
+                        "version": e.version,
+                        "publication_status": e.publication_status,
+                        "activation_status": e.activation_status,
+                        "requirement_hierarchy": list(e.requirement_hierarchy),
+                        "evaluation_semantics": e.evaluation_semantics,
+                        "applicability_basis": e.applicability_basis,
+                        "permitted_conclusions": list(e.permitted_conclusions),
+                        "source_digest": e.source_digest,
+                        "catalogued_controls": len(e.controls),
+                        "official_element_count": e.official_element_count,
+                    }
+                    for e in fw_editions
+                ],
                 "control_catalog": catalog,
                 "control_evaluation_method": "NOT_IMPLEMENTED",
                 "compliance_conclusion": "NONE",
@@ -726,44 +874,127 @@ def framework_applicability(assessment_type: str) -> list[dict[str, Any]]:
     return out
 
 
+def _evidence_sufficiency(
+    edition: FrameworkEdition, requirement: str, provenance: str
+) -> str:
+    minimum = dict(edition.evidence_requirements).get(requirement)
+    if minimum is None:
+        return "NOT_DEFINED"
+    have = _PROVENANCE_RANK.get(provenance, 0)
+    need = _PROVENANCE_RANK.get(minimum, len(_PROVENANCE_RANK))
+    return "SUFFICIENT_FOR_RELATIONSHIP" if have >= need else "INSUFFICIENT_EVIDENCE"
+
+
 def evaluate_control_proposals(
     proposals: Iterable[Mapping[str, Any]],
     *,
     primary_domain: str | None,
     assessment_type: str,
+    selected: Sequence[str] | None = None,
+    editions: Sequence[FrameworkEdition] | None = None,
+    determinations: Mapping[str, str] | None = None,
+    evidence_provenance: str = "NONE",
 ) -> list[dict[str, Any]]:
-    """Validate collector-proposed framework relationships for one finding."""
-    selected = set(selected_frameworks(assessment_type))
+    """Validate collector-proposed requirement relationships for one finding.
+
+    Every authority goes through the same steps; what differs between
+    authorities (identifier format, domain scope, applicability basis,
+    evidence expectations) is read from its registry entry. An accepted
+    relationship is bound to the exact edition that validated it.
+    """
+    editions = _editions(editions)
+    determinations = determinations or {}
+    chosen = set(
+        selected_frameworks(assessment_type, editions) if selected is None else selected
+    )
     out: dict[tuple[str, str, str], dict[str, Any]] = {}
     for proposal in proposals:
         if not isinstance(proposal, Mapping):
             continue
         raw_fw = str(proposal.get("framework") or "")
         raw_ctrl = str(proposal.get("control") or proposal.get("control_id") or "")
-        framework = _canonical_framework(raw_fw)
-        control = _canonical_nist_control(raw_ctrl) if framework else raw_ctrl
+        framework = _canonical_framework(raw_fw, editions)
+        edition: FrameworkEdition | None = None
+        control = raw_ctrl
+        applicability = None
         if framework is None:
             state = "REJECTED_UNKNOWN_FRAMEWORK"
-        elif framework not in selected:
+        elif framework not in chosen:
             state = "REJECTED_FRAMEWORK_NOT_SELECTED"
-        elif control not in _CONTROL_CATALOGS.get(framework, frozenset()):
-            state = "REJECTED_UNKNOWN_CONTROL"
-        elif primary_domain is None:
-            state = "REJECTED_FINDING_UNMAPPED"
-        elif primary_domain not in _FRAMEWORK_DOMAIN_SCOPE.get(framework, frozenset()):
-            state = "REJECTED_DOMAIN_OUTSIDE_FRAMEWORK_SCOPE"
         else:
-            state = "ACCEPTED"
+            edition, reason = resolve_edition(framework, editions)
+            if edition is None:
+                state = str(reason)
+            else:
+                control = REQUIREMENT_ID_FORMATS[edition.requirement_id_format](
+                    raw_ctrl
+                )
+                applicability = edition_applicability(
+                    edition, selected=True, determinations=determinations
+                )
+                if applicability != "APPLICABLE":
+                    state = f"REJECTED_APPLICABILITY_{applicability}"
+                elif control not in edition.controls:
+                    state = "REJECTED_UNKNOWN_CONTROL"
+                elif primary_domain is None:
+                    state = "REJECTED_FINDING_UNMAPPED"
+                elif primary_domain not in _domain_scope(edition, editions):
+                    state = "REJECTED_DOMAIN_OUTSIDE_FRAMEWORK_SCOPE"
+                else:
+                    state = "ACCEPTED"
         key = (framework or raw_fw, control, state)
+        accepted = state == "ACCEPTED" and edition is not None
         out[key] = {
             "framework": framework or raw_fw,
             "control_id": control,
+            "edition_id": edition.edition_id if edition else None,
+            "edition_kind": edition.kind if edition else None,
+            "authority_type": edition.authority_type if edition else None,
+            "parent_edition": edition.parent_edition if edition else None,
+            "applicability": applicability,
             "origin": "COLLECTOR_PROPOSED",
             "state": state,
-            "relationship": "RELATED_FINDING" if state == "ACCEPTED" else None,
+            "relationship": (
+                (
+                    "PROFILE_SUPPLEMENTAL"
+                    if edition.kind == "PROFILE"
+                    else "RELATED_FINDING"
+                )
+                if accepted and edition is not None
+                else None
+            ),
+            "evidence_sufficiency": (
+                _evidence_sufficiency(edition, control, evidence_provenance)
+                if accepted and edition is not None
+                else None
+            ),
             "evaluation": "NOT_EVALUATED",
         }
     return [out[k] for k in sorted(out)]
+
+
+def direct_cross_authority_relationships(
+    edition_id: str,
+    requirement: str,
+    relationships: Sequence[CrossAuthorityRelationship] | None = None,
+) -> list[dict[str, Any]]:
+    """Reviewed relationships starting at one requirement — never transitive.
+
+    Informational only: no relationship here relates a finding to the target
+    requirement or implies compliance with the target authority.
+    """
+    rels = (
+        _framework_registry.CROSS_AUTHORITY_RELATIONSHIPS
+        if relationships is None
+        else relationships
+    )
+    return [
+        dict(r.to_dict(), inferred_compliance=False, applied_to_findings=False)
+        for r in rels
+        if r.source_edition == edition_id
+        and r.source_requirement == requirement
+        and r.semantics in CROSS_AUTHORITY_SEMANTICS
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -817,6 +1048,9 @@ def build_assessment_intelligence(
     report_proof: Mapping[str, Any],
     collector_proposals: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
     evidence_ids: Iterable[str] = (),
+    selected: Sequence[str] | None = None,
+    editions: Sequence[FrameworkEdition] | None = None,
+    applicability_determinations: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Derive the canonical assessment result from the signed report proof.
 
@@ -825,6 +1059,7 @@ def build_assessment_intelligence(
     population (scan result ids); references outside it are reported as
     unresolved, never trusted.
     """
+    editions = _editions(editions)
     if report_proof.get("tenant_id") != tenant_id or (
         report_proof.get("engagement_id") != engagement_id
     ):
@@ -893,6 +1128,12 @@ def build_assessment_intelligence(
                     proposals.get(fid, ()),
                     primary_domain=primary,
                     assessment_type=assessment_type,
+                    selected=selected,
+                    editions=editions,
+                    determinations=applicability_determinations,
+                    evidence_provenance=str(
+                        evidence.get("provenance_status") or "NONE"
+                    ),
                 ),
             }
         )
@@ -1021,7 +1262,7 @@ def build_assessment_intelligence(
     states = [d["result"] for d in domain_results if d["domain_id"] != UNMAPPED_DOMAIN]
     accepted_controls = sorted(
         {
-            (rel["framework"], rel["control_id"])
+            (rel["edition_id"], rel["control_id"])
             for e in canonical
             for rel in e["control_relationships"]
             if rel["state"] == "ACCEPTED"
@@ -1046,10 +1287,26 @@ def build_assessment_intelligence(
             ),
         },
         "control": {
-            "selected_frameworks": list(selected_frameworks(assessment_type)),
+            "selected_frameworks": sorted(
+                selected_frameworks(assessment_type, editions)
+                if selected is None
+                else selected
+            ),
             "applicable_control_population": None,
             "evaluated_controls": 0,
             "related_controls": len(accepted_controls),
+            # Each authority keeps its own population; nothing is pooled.
+            "by_edition": {
+                edition_id: {
+                    "related_requirements": sum(
+                        1 for ed, _ in accepted_controls if ed == edition_id
+                    ),
+                    "evaluated_requirements": 0,
+                    "applicable_requirement_population": None,
+                    "percentage": None,
+                }
+                for edition_id in sorted({ed for ed, _ in accepted_controls})
+            },
             "percentage": None,
             "percentage_reason": (
                 "NO_APPLICABLE_CONTROL_POPULATION: no approved control catalog with "
@@ -1118,7 +1375,8 @@ def build_assessment_intelligence(
             "mapping_authority": MAPPING_AUTHORITY_VERSION,
             "framework_applicability": FRAMEWORK_APPLICABILITY_VERSION,
             "calculation": CALCULATION_VERSION,
-            "control_catalog_fingerprint": control_catalog_fingerprint(),
+            "control_catalog_fingerprint": control_catalog_fingerprint(editions),
+            "framework_editions": sorted(e.edition_id for e in editions),
             "report_proof_fingerprint": report_proof.get("proof_fingerprint"),
         },
         "scope": {
@@ -1140,7 +1398,12 @@ def build_assessment_intelligence(
             "severity_source": "report_proof.severity_counts",
             "severity_counts": dict(report_proof.get("severity_counts") or {}),
         },
-        "framework_applicability": framework_applicability(assessment_type),
+        "framework_applicability": framework_applicability(
+            assessment_type,
+            selected=selected,
+            editions=editions,
+            determinations=applicability_determinations,
+        ),
         "domain_results": domain_results,
         "posture": {
             "state": posture,

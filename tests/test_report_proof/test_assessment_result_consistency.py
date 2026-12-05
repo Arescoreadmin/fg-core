@@ -92,6 +92,28 @@ def test_historical_approved_report_is_not_rewritten_by_a_new_mapping_version(
         == ai.MAPPING_AUTHORITY_VERSION
     )
 
+    # A new mapping version and a framework registry change (1.0 retired, a
+    # synthetic successor activated; not a NIST publication) must not touch
+    # the approved revision or its signature.
+    import dataclasses
+
+    from services.governance.report import framework_mappings as fm
+
+    rmf = next(e for e in fm.FRAMEWORK_EDITIONS if e.edition_id == "NIST-AI-RMF@1.0")
+    monkeypatch.setattr(
+        fm,
+        "FRAMEWORK_EDITIONS",
+        tuple(e for e in fm.FRAMEWORK_EDITIONS if e is not rmf)
+        + (
+            dataclasses.replace(rmf, activation_status="RETIRED"),
+            dataclasses.replace(
+                rmf,
+                edition_id="NIST-AI-RMF@9.9-SYNTHETIC",
+                version="9.9-SYNTHETIC",
+                predecessor=rmf.edition_id,
+            ),
+        ),
+    )
     monkeypatch.setattr(ai, "MAPPING_AUTHORITY_VERSION", "fg.c1.finding_mapping.v999")
     new = S.generate_report(c, eid)
     assert new["version"] == version + 1
@@ -104,6 +126,22 @@ def test_historical_approved_report_is_not_rewritten_by_a_new_mapping_version(
     assert (
         latest["report"]["assessment_intelligence"]["versions"]["mapping_authority"]
         == "fg.c1.finding_mapping.v999"
+    )
+    assert (
+        "NIST-AI-RMF@9.9-SYNTHETIC"
+        in (
+            latest["report"]["assessment_intelligence"]["versions"][
+                "framework_editions"
+            ]
+        )
+    )
+    assert (
+        latest["report"]["assessment_intelligence"]["versions"][
+            "control_catalog_fingerprint"
+        ]
+        != old["report"]["assessment_intelligence"]["versions"][
+            "control_catalog_fingerprint"
+        ]
     )
 
 

@@ -45,6 +45,8 @@ services/governance/report/engine.py:
   - "INV-ASSESSMENT-RESULT-001"
 services/governance/report/pdf_layout.py:
   - "INV-ASSESSMENT-RESULT-001"
+services/governance/report/framework_mappings.py:
+  - "INV-ASSESSMENT-RESULT-001"
 tools/ci/check_tenant_transaction_context.py:
   - "INV-TENANT-TXN-001"
 api/deps.py:
