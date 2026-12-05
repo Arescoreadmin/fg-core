@@ -1,0 +1,555 @@
+"""FG-C1-PG-RUNTIME-INTEGRITY-001 — schema and tenant transaction integrity on PostgreSQL.
+
+This subsystem is NOT standalone. It is a tenant-scoped component of the Field Assessment Engagement Substrate.
+
+Executed on a real PostgreSQL major (16 and 18 in CI) built by the canonical
+``construct_schema`` path with no harness schema alteration, under FORCE RLS,
+with every workflow request over HTTP on a restricted runtime role
+(tests/pg_runtime_support.py). Proves:
+
+* C1-GAP-0028: governance_reports.report_json and section_hashes are JSONB on
+  a freshly constructed database; report QA approval and version approval
+  succeed; a finalized report's content stays immutable for the runtime role.
+* C1-GAP-0029: every audited Field Assessment write route that touches the
+  database after a commit or rollback answers with the committed state
+  (previously HTTP 500 after the commit had already landed), for two tenants,
+  with cross-tenant denial, a client-supplied tenant that cannot re-bind the
+  session, concurrent and interleaved tenants, and pooled connections that
+  never carry a tenant to their next user.
+
+Skips without FG_DB_URL (PostgreSQL); fails when FG_EXPECT_PG_MAJOR is set.
+All tenants, keys and rows are synthetic.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+
+from tests.pg_runtime_support import released_engagement, restricted_runtime
+
+BASE = "/field-assessment/engagements"
+APPROVE = {"reviewer_name": "QA", "reviewer_role": "QA Lead"}
+_OBSERVATION = {
+    "domain": "ai_governance",
+    "observation_type": "gap",
+    "severity": "high",
+    "title": "Missing AI policy",
+    "description": "No approved AI usage policy was produced.",
+}
+_SCAN = {
+    "source_type": "microsoft_graph",
+    "schema_version": "1.0",
+    "collected_at": "2026-05-25T00:00:00Z",
+    "raw_payload": {"users": []},
+    "object_count": 0,
+}
+
+
+@pytest.fixture(scope="module")
+def pg(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SimpleNamespace]:
+    artifacts = tmp_path_factory.mktemp("fa_artifacts")
+    with restricted_runtime(
+        "pgri",
+        extra_env={
+            "FG_ARTIFACTS_DIR": str(artifacts),
+            "FG_ALLOWED_CONTENT_TYPES": "application/json,multipart/form-data",
+        },
+    ) as ns:
+        yield ns
+
+
+def _qa(pg: SimpleNamespace, w: str = "A") -> Any:
+    from tests._assurance_actors import reviewer
+
+    return pg.client(
+        **{"X-API-Key": pg.author[w], **reviewer("auth0|pgri-independent-qa")}
+    )
+
+
+def _approved_version(pg: SimpleNamespace, e: dict[str, Any]) -> str:
+    """Create, submit, QA-approve and approve one version over HTTP."""
+    eid, rid = e["eid"], e["rep"]["report_id"]
+    created = e["author"].post(f"{BASE}/{eid}/reports/{rid}/versions")
+    assert created.status_code in (200, 201), created.text
+    vid = created.json()["id"]
+    sub = e["author"].post(
+        f"{BASE}/{eid}/reports/{rid}/versions/{vid}/submit-for-review"
+    )
+    assert sub.status_code == 200, sub.text
+    qa = _qa(pg, e["w"])
+    ok = qa.post(f"{BASE}/{eid}/reports/{rid}/qa-approve", json={"reviewer_name": "QA"})
+    # QA approval is once per report; a later version reuses it.
+    assert ok.status_code == 200 or (
+        ok.status_code == 409 and "REPORT_ALREADY_APPROVED" in ok.text
+    ), ok.text
+    ap = qa.post(f"{BASE}/{eid}/reports/{rid}/versions/{vid}/approve", json=APPROVE)
+    assert ap.status_code == 200, ap.text
+    return vid
+
+
+def _audit_tenants(pg: SimpleNamespace, eid: str, event_type: str) -> list[str]:
+    return [
+        r[0]
+        for r in pg.owner_sql(
+            "SELECT tenant_id FROM fa_engagement_audit_events"
+            " WHERE engagement_id = :e AND event_type = :t",
+            e=eid,
+            t=event_type,
+        )
+    ]
+
+
+def _first_finding(e: dict[str, Any]) -> str:
+    r = e["author"].get(f"{BASE}/{e['eid']}/findings", params={"limit": 1})
+    assert r.status_code == 200, r.text
+    return r.json()["items"][0]["id"]
+
+
+# --------------------------------------------------------------------------
+# C1-GAP-0028 — schema
+# --------------------------------------------------------------------------
+
+
+def test_report_json_columns_are_jsonb_on_canonical_construction(pg) -> None:
+    rows = dict(
+        pg.owner_sql(
+            "SELECT column_name, data_type FROM information_schema.columns"
+            " WHERE table_schema = 'public' AND table_name = 'governance_reports'"
+            " AND column_name IN ('report_json', 'section_hashes')"
+        )
+    )
+    assert rows == {"report_json": "jsonb", "section_hashes": "jsonb"}
+    (applied,) = pg.owner_sql(
+        "SELECT count(*) FROM schema_migrations WHERE version = '0215'"
+    )[0]
+    assert applied == 1
+
+
+def test_runtime_role_is_restricted_and_owns_nothing(pg) -> None:
+    attrs = pg.owner_sql(
+        "SELECT rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolinherit,"
+        " rolcanlogin FROM pg_roles WHERE rolname = :r",
+        r=pg.role,
+    )[0]
+    assert tuple(attrs) == (False, False, False, False, False, True)
+    owned = pg.owner_sql(
+        "SELECT count(*) FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner"
+        " WHERE r.rolname = :r",
+        r=pg.role,
+    )[0][0]
+    assert owned == 0
+    flags = pg.owner_sql(
+        "SELECT relrowsecurity, relforcerowsecurity FROM pg_class"
+        " WHERE oid = 'public.governance_reports'::regclass"
+    )[0]
+    assert tuple(flags) == (True, True)
+
+
+def test_qa_and_version_approval_on_restricted_role(pg) -> None:
+    e = released_engagement(pg)
+    _approved_version(pg, e)
+    rid = e["rep"]["report_id"]
+    (finalized, qa_by) = pg.owner_sql(
+        "SELECT is_finalized, qa_approved_by FROM governance_reports WHERE id = :r",
+        r=rid,
+    )[0]
+    assert finalized is True and qa_by
+    ver = e["author"].post(f"{BASE}/{e['eid']}/reports/{e['rep']['version']}/verify")
+    assert ver.status_code == 200 and ver.json()["valid"] is True, ver.text
+
+
+def test_finalized_report_content_is_immutable_for_runtime_role(pg) -> None:
+    from sqlalchemy.exc import DBAPIError
+
+    e = released_engagement(pg)
+    _approved_version(pg, e)
+    rid, tenant = e["rep"]["report_id"], pg.tenants["A"]
+    for stmt in (
+        "UPDATE governance_reports SET report_json = '{}'::jsonb WHERE id = :r",
+        "UPDATE governance_reports SET manifest_hash = 'x' WHERE id = :r",
+    ):
+        with pytest.raises(DBAPIError, match="REPORT_IMMUTABLE"):
+            pg.runtime_sql(stmt, tenant=tenant, r=rid)
+    # A non-content column of the finalized row stays updatable (QA metadata).
+    pg.runtime_sql(
+        "UPDATE governance_reports SET qa_approved_at = qa_approved_at WHERE id = :r",
+        tenant=tenant,
+        r=rid,
+    )
+
+
+# --------------------------------------------------------------------------
+# C1-GAP-0029 — post-commit tenant context, the fifteen audited sites
+# --------------------------------------------------------------------------
+
+
+def test_operator_write_sites_answer_with_committed_state(pg) -> None:
+    """Sites 2-11 of the C1-GAP-0029 inventory, each over HTTP on the
+    restricted role; each previously committed and then returned 500."""
+    from tests.test_report_proof import _synthetic as S
+
+    e = released_engagement(pg)
+    eid, c, t = e["eid"], e["author"], pg.tenants["A"]
+
+    scan = c.post(f"{BASE}/{eid}/scan-results", json=_SCAN)  # site 2
+    assert scan.status_code in (200, 201), scan.text
+    assert scan.json()["tenant_id"] == t
+
+    doc = c.post(  # site 3
+        f"{BASE}/{eid}/document-analyses",
+        json={"document_name": "AI Policy.pdf", "document_classification": "ai_policy"},
+    )
+    assert doc.status_code in (200, 201), doc.text
+
+    obs = c.post(f"{BASE}/{eid}/observations", json=_OBSERVATION)
+    assert obs.status_code in (200, 201), obs.text
+    oid = obs.json()["id"]
+    upd = c.patch(f"{BASE}/{eid}/observations/{oid}", json={"title": "Edited"})  # 4
+    assert upd.status_code == 200 and upd.json()["title"] == "Edited", upd.text
+
+    fid = _first_finding(e)
+    st = c.patch(  # site 5
+        f"{BASE}/{eid}/findings/{fid}",
+        json={
+            "status": "accepted",
+            "notes": "Synthetic",
+            "owner_email": "o@example.test",
+        },
+    )
+    assert st.status_code == 200, st.text
+    assert st.json()["finding"]["id"] == fid
+    rem = c.patch(  # site 6
+        f"{BASE}/{eid}/findings/{fid}/remediation",
+        json={"remediation_hint": "Rotate keys", "decision_reason": "synthetic"},
+    )
+    assert rem.status_code == 200, rem.text
+
+    link = c.post(  # site 7
+        f"{BASE}/{eid}/evidence-links",
+        json={
+            "source_entity_type": "finding",
+            "source_entity_id": fid,
+            "evidence_entity_type": "scan_result",
+            "evidence_entity_id": scan.json()["id"],
+        },
+    )
+    assert link.status_code in (200, 201), link.text
+
+    art = c.post(  # site 8
+        f"{BASE}/{eid}/artifacts",
+        json={"artifact_type": "document", "storage_key": f"syn/{uuid.uuid4().hex}"},
+    )
+    assert art.status_code in (200, 201), art.text
+    assert art.json()["engagement_id"] == eid
+
+    up = c.post(  # site 9
+        f"{BASE}/{eid}/artifacts/upload",
+        data={"artifact_type": "document"},
+        files={"file": ("evidence.pdf", b"%PDF-1.4\n% synthetic\n", "application/pdf")},
+    )
+    assert up.status_code in (200, 201), up.text
+
+    bundle = c.post(f"{BASE}/{eid}/verification-bundle/generate")  # site 10
+    assert bundle.status_code in (200, 201), bundle.text
+
+    rid = _seed_ai_risk(pg, t, eid)
+    from tests._assurance_actors import reviewer
+
+    compliance = pg.client(
+        **{
+            "X-API-Key": pg.author["A"],
+            **reviewer("auth0|pgri-compliance", "compliance_reviewer"),
+        }
+    )
+    risk = compliance.patch(  # site 11
+        f"{BASE}/{eid}/external-ai-risk-register/{rid}",
+        json={"business_owner": "Synthetic Owner"},
+    )
+    assert risk.status_code == 200, risk.text
+    assert risk.json()["business_owner"] == "Synthetic Owner"
+
+    # Committed state and audit attribution match the responses.
+    (title,) = pg.owner_sql(
+        "SELECT title FROM fa_field_observations WHERE id = :o", o=oid
+    )[0]
+    assert title == "Edited"
+    tenants = {
+        r[0]
+        for r in pg.owner_sql(
+            "SELECT DISTINCT tenant_id FROM fa_engagement_audit_events"
+            " WHERE engagement_id = :e",
+            e=eid,
+        )
+    }
+    assert tenants == {t}
+    del S
+
+
+def test_engagement_status_transition_site(pg) -> None:
+    """Site 1: PATCH /status commits and then refreshes the engagement."""
+    c = pg.client(**{"X-API-Key": pg.author["A"]})
+    from tests.test_report_proof import _synthetic as S
+
+    eid = S.create_engagement(c, f"Synthetic Transition {uuid.uuid4().hex[:6]}")
+    status = c.get(f"{BASE}/{eid}").json()["status"]
+    target = {"in_progress": "cancelled"}.get(status)
+    assert target, f"unexpected initial status {status}"
+    r = c.patch(f"{BASE}/{eid}/status", json={"new_status": target, "reason": "syn"})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == target
+    (persisted,) = pg.owner_sql(
+        "SELECT status FROM fa_engagements WHERE id = :e", e=eid
+    )[0]
+    assert persisted == target
+
+
+def test_release_path_sites_answer_with_committed_state(pg) -> None:
+    """Sites 12-15: governed delivery creation and execution, version
+    delivery and supersession (qualification injected: C1-GAP-0012)."""
+    from tests.test_governed_delivery import _inject_qualification
+
+    e = released_engagement(pg)
+    eid, rid, c, t = e["eid"], e["rep"]["report_id"], e["author"], pg.tenants["A"]
+    v1 = _approved_version(pg, e)
+    pg.as_owner(_inject_qualification, t, eid, rid, v1)
+    key = uuid.uuid4().hex
+    body = {
+        "report_version_id": v1,
+        "recipient_type": "operator_direct",
+        "channel": "direct_download",
+        "idempotency_key": key,
+    }
+    auth = c.post(f"{BASE}/{eid}/reports/{rid}/governed-delivery", json=body)  # 13
+    assert auth.status_code == 200, auth.text
+    dr = auth.json()["receipt"]["delivery_request_id"]
+    again = c.post(f"{BASE}/{eid}/reports/{rid}/governed-delivery", json=body)
+    assert again.status_code == 200, again.text
+    assert again.json()["receipt"]["delivery_request_id"] == dr  # idempotent retry
+    (n_auth,) = pg.owner_sql(
+        "SELECT count(*) FROM fa_governed_delivery_authorizations WHERE report_id = :r",
+        r=rid,
+    )[0]
+    assert n_auth == 1
+
+    ex = c.post(f"{BASE}/{eid}/reports/{rid}/governed-delivery/{dr}/execute")  # 14
+    assert ex.status_code == 200, (ex.status_code, ex.text[:300])
+
+    (v1_status,) = pg.owner_sql(
+        "SELECT status FROM fa_report_versions WHERE id = :v", v=v1
+    )[0]
+    assert v1_status == "delivered"
+
+    # Site 12 on its own report (one QUALIFIED decision per report).
+    d = released_engagement(pg)
+    d_rid = d["rep"]["report_id"]
+    dv_id = _approved_version(pg, d)
+    pg.as_owner(_inject_qualification, t, d["eid"], d_rid, dv_id)
+    dv = c.post(f"{BASE}/{d['eid']}/reports/{d_rid}/versions/{dv_id}/deliver")  # 12
+    assert dv.status_code == 200, dv.text
+    assert dv.json()["status"] == "delivered"
+
+    v2 = _approved_version(pg, e)
+
+    sup = c.post(  # site 15
+        f"{BASE}/{eid}/reports/{rid}/versions/{v1}/supersede",
+        json={"new_version_id": v2},
+    )
+    assert sup.status_code == 200, sup.text
+    (v1_after,) = pg.owner_sql(
+        "SELECT status FROM fa_report_versions WHERE id = :v", v=v1
+    )[0]
+    assert v1_after == "superseded" == sup.json()["status"]
+
+
+def test_each_successful_write_is_recorded_once(pg) -> None:
+    """The repair adds no commit and no write: one successful request leaves
+    exactly one row and one audit event (no duplicate effect), where the
+    baseline answered 500 after the same commit and invited a retry."""
+    e = released_engagement(pg)
+    eid, c = e["eid"], e["author"]
+
+    def count(sql: str) -> int:
+        return int(pg.owner_sql(sql, e=eid)[0][0])
+
+    scans = "SELECT count(*) FROM fa_scan_results WHERE engagement_id = :e"
+    audits = "SELECT count(*) FROM fa_engagement_audit_events WHERE engagement_id = :e"
+    scans0, audits0 = count(scans), count(audits)
+    r = c.post(f"{BASE}/{eid}/scan-results", json=_SCAN)
+    assert r.status_code in (200, 201), r.text
+    assert count(scans) == scans0 + 1
+    obs = c.post(f"{BASE}/{eid}/observations", json=_OBSERVATION)
+    assert obs.status_code in (200, 201), obs.text
+    mid = count(audits)
+    upd = c.patch(
+        f"{BASE}/{eid}/observations/{obs.json()['id']}", json={"title": "Once"}
+    )
+    assert upd.status_code == 200, upd.text
+    assert count(audits) == mid + 1
+    assert mid > audits0
+
+
+# --------------------------------------------------------------------------
+# Tenant integrity
+# --------------------------------------------------------------------------
+
+
+def test_cross_tenant_write_is_denied_without_effect(pg) -> None:
+    a = released_engagement(pg, "A")
+    obs = a["author"].post(f"{BASE}/{a['eid']}/observations", json=_OBSERVATION)
+    oid = obs.json()["id"]
+    b = pg.client(**{"X-API-Key": pg.author["B"]})
+    r = b.patch(f"{BASE}/{a['eid']}/observations/{oid}", json={"title": "B WAS HERE"})
+    assert r.status_code in (403, 404), r.text
+    (title,) = pg.owner_sql(
+        "SELECT title FROM fa_field_observations WHERE id = :o", o=oid
+    )[0]
+    assert title == _OBSERVATION["title"]
+
+
+def test_client_supplied_tenant_never_rebinds_the_session(pg) -> None:
+    """A tenant named by the client (header or query) must neither move the
+    write to that tenant nor change the post-commit binding."""
+    a = released_engagement(pg, "A")
+    obs = a["author"].post(f"{BASE}/{a['eid']}/observations", json=_OBSERVATION)
+    oid = obs.json()["id"]
+    spoof = pg.client(**{"X-API-Key": pg.author["A"], "X-Tenant-Id": pg.tenants["B"]})
+    r = spoof.patch(
+        f"{BASE}/{a['eid']}/observations/{oid}",
+        params={"tenant_id": pg.tenants["B"]},
+        json={"title": "Spoofed"},
+    )
+    assert r.status_code in (200, 400, 403), r.text
+    if r.status_code == 200:
+        assert r.json()["tenant_id"] == pg.tenants["A"]
+    rows = pg.owner_sql(
+        "SELECT tenant_id FROM fa_field_observations WHERE id = :o", o=oid
+    )
+    assert [x[0] for x in rows] == [pg.tenants["A"]]
+
+
+def test_concurrent_interleaved_tenants_stay_isolated(pg) -> None:
+    engs = {w: released_engagement(pg, w) for w in "AB"}
+    obs = {
+        w: e["author"]
+        .post(f"{BASE}/{e['eid']}/observations", json=_OBSERVATION)
+        .json()["id"]
+        for w, e in engs.items()
+    }
+
+    def patch(i: int) -> tuple[str, int, str]:
+        w = "AB"[i % 2]
+        e = engs[w]
+        r = e["author"].patch(
+            f"{BASE}/{e['eid']}/observations/{obs[w]}", json={"title": f"{w}-{i}"}
+        )
+        return (
+            w,
+            r.status_code,
+            r.json().get("tenant_id", "") if r.status_code == 200 else r.text,
+        )
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(patch, range(24)))
+    for w, code, tenant in results:
+        assert code == 200, (w, code, tenant)
+        assert tenant == pg.tenants[w]
+    for w, oid in obs.items():
+        (tid, title) = pg.owner_sql(
+            "SELECT tenant_id, title FROM fa_field_observations WHERE id = :o", o=oid
+        )[0]
+        assert tid == pg.tenants[w] and title.startswith(f"{w}-")
+
+
+def test_concurrent_version_creation_recovers_after_rollback(pg) -> None:
+    """Racing version creation exercises the IntegrityError rollback and
+    retry path; no request may fail with 500 and versions stay unique."""
+    e = released_engagement(pg)
+    eid, rid = e["eid"], e["rep"]["report_id"]
+
+    def create(_: int) -> int:
+        return e["author"].post(f"{BASE}/{eid}/reports/{rid}/versions").status_code
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        codes = list(pool.map(create, range(8)))
+    assert 500 not in codes, codes
+    nums = [
+        r[0]
+        for r in pg.owner_sql(
+            "SELECT version FROM fa_report_versions WHERE report_id = :r", r=rid
+        )
+    ]
+    assert len(nums) == len(set(nums)) == sum(1 for x in codes if x in (200, 201))
+
+
+def test_pooled_connections_never_carry_a_tenant(pg) -> None:
+    from api.db import get_engine
+
+    released_engagement(pg)
+    engine = get_engine()
+    conns = [engine.connect() for _ in range(engine.pool.size())]
+    try:
+        for conn in conns:
+            tenant = conn.execute(
+                text("SELECT current_setting('app.tenant_id', true)")
+            ).scalar()
+            assert tenant in (None, ""), tenant
+            visible = conn.execute(
+                text("SELECT count(*) FROM governance_reports")
+            ).scalar()
+            assert visible == 0
+            conn.rollback()
+    finally:
+        for conn in conns:
+            conn.close()
+
+
+def test_missing_tenant_context_sees_nothing(pg) -> None:
+    released_engagement(pg)
+    for table in ("governance_reports", "fa_engagements", "fa_field_observations"):
+        (n,) = pg.runtime_sql(f"SELECT count(*) FROM {table}")[0]
+        assert n == 0, table
+    (own,) = pg.runtime_sql(
+        "SELECT count(*) FROM governance_reports", tenant=pg.tenants["A"]
+    )[0]
+    assert own > 0
+
+
+# --------------------------------------------------------------------------
+# Synthetic seeding (owner connection; explicitly identified setup)
+# --------------------------------------------------------------------------
+
+
+def _seed_ai_risk(pg: SimpleNamespace, tenant: str, eid: str) -> str:
+    """One synthetic AI risk record through the ORM (its defaults fill the
+    review/governance columns), on the owner connection."""
+    from sqlalchemy.orm import Session
+
+    from api.db_models_external_ai_risk import FaExternalAiRiskRecord
+
+    rid = uuid.uuid4().hex
+    now = "2026-12-05T00:00:00Z"
+    with Session(pg.su) as db:
+        db.add(
+            FaExternalAiRiskRecord(
+                id=rid,
+                tenant_id=tenant,
+                engagement_id=eid,
+                tool_name="Synthetic AI",
+                vendor="Synthetic Vendor",
+                risk_score="medium",
+                risk_reason="synthetic",
+                risk_category="data_access",
+                recommended_action="review",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        db.commit()
+    return rid

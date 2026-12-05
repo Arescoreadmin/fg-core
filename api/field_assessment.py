@@ -304,7 +304,33 @@ def _resolve_caller_tenant(
                     "actor authority does not match requested tenant",
                 ),
             )
+    _bind_request_session_tenant(request, resolved)
     return resolved
+
+
+def _bind_request_session_tenant(request: Request, tenant_id: str) -> None:
+    """FG-C1-PG-RUNTIME-INTEGRITY-001 (C1-GAP-0029): bind the request's
+    database session to the resolved tenant for every transaction it opens.
+
+    The RLS tenant setting is transaction-local, so after a commit or rollback
+    the next statement (an explicit refresh, a query, or the lazy reload of an
+    attribute expired by the commit) ran with no tenant and forced RLS hid the
+    row: the mutation had committed but the route answered 500. The session
+    from ``api.deps.auth_ctx_db_session`` is published on
+    ``request.state.db_session``; ``api.db.bind_tenant_session`` (the existing
+    canonical binder) re-applies the same transaction-local setting at the
+    start of each later transaction of that session only, so the binding never
+    reaches a pooled connection's next user. The tenant is the one resolved
+    above from server-side authentication and checked against the actor,
+    never a header, query or body value. A session already bound to another
+    tenant raises (fail closed).
+    """
+    session = getattr(getattr(request, "state", None), "db_session", None)
+    if not isinstance(session, Session):
+        return
+    from api.db import bind_tenant_session  # noqa: PLC0415
+
+    bind_tenant_session(session, tenant_id)
 
 
 def _actor_from_context(actor_ctx: ActorContext) -> str:
