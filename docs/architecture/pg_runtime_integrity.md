@@ -140,6 +140,8 @@ Every Field Assessment handler calls `_resolve_caller_tenant`, so all 122 `auth_
 
 `api.deps.auth_ctx_db_session` itself is unchanged. It also serves non-Field-Assessment routers whose MSP flows switch tenants. Commit-then-access sequences outside Field Assessment are registered as C1-GAP-0032 and are not repaired here.
 
+The same ORM-before-migration mechanism affects other tables. A schema inventory found 82 candidate json-versus-JSONB columns, with one confirmed failure: `api/workforce.py:115` uses `json @> ...`. This is registered as C1-GAP-0033 and is not repaired here.
+
 ## 5. Failure and retry semantics
 
 - **Successful response.** The response now reflects the committed state. Each successful write is recorded once: one row and one audit event (tested).
@@ -161,6 +163,11 @@ Every Field Assessment handler calls `_resolve_caller_tenant`, so all 122 `auth_
 | TTC004 | The canonical resolver or binder no longer binding. While TTC004 fails, TTC001 stops trusting the resolver. |
 
 - **Result:** 23 violations on the baseline, 0 after the repair.
+- **Mutation campaigns** (evidence `11_mutation/`):
+  - Campaign 1 (`41ce2f2a7`): 21 of 23 killed. M05 and M07r survived.
+  - Campaign 2 (`87c1c71b0`): the tests were strengthened. M07r, M05q and M05h are killed.
+  - M05 is equivalent at runtime: the gateway refuses a mismatched `X-Tenant-Id` before the handler. It is killed statically.
+  - M14 was not executed (D-9).
 - **No exclusion list.**
 - **Limits:**
   - Calls are matched by name.
@@ -184,9 +191,29 @@ The full matrix, with evidence locations, is in the evidence archive under `10_s
 
 ## 8. Performance
 
-Measured locally on disposable PostgreSQL 16.13 and 18.4. Sample sizes and limits are in `12_performance/` of the evidence archive. These are not production SLOs.
+Measured locally on disposable PostgreSQL 18.4 (request costs) and 16.13 / 18.4 (migration), with synthetic data, sequential runs and no contention. These are not production SLOs.
 
-The binding adds one `SELECT set_config(...)` per request when the resolver binds the already-bound session, and one per later transaction. The 0215 conversion is a single table rewrite; an already-JSONB database costs only a catalog read.
+**Requests:** N=100 after 10 discarded warm-up requests, FastAPI TestClient, one connection pool.
+
+| Route | Baseline `c90ffe0db` | Repaired |
+|---|---|---|
+| GET engagement | 200; 9 statements; p50 34.9 ms; p95 37.5 ms | 200; 10 statements (+1 `set_config`); p50 35.6 ms; p95 37.1 ms |
+| PATCH observation | 500 on every request (13 statements, then failure) | 200; 15 statements; p50 38.0 ms; p95 39.6 ms |
+
+The binder re-applies the tenant once more when the resolver binds a session the dependency already set. Skipping that statement would mean trusting the transaction's current setting, so it is kept: a bounded, measured cost rather than a security shortcut.
+
+**Migration 0215:** 2,001 reports of about 41 KB each; 25.7 MB on disk before, 30.0 MB after.
+
+| Step | PostgreSQL 16.13 | PostgreSQL 18.4 |
+|---|---|---|
+| Total | 4.02 s | 4.17 s |
+| Identity preflight (ACCESS SHARE; readers and writers proceed) | 3.14 s | 3.33 s |
+| `ALTER ... TYPE jsonb` under ACCESS EXCLUSIVE | 0.75 s | 0.76 s |
+| Re-run on an already-JSONB table | 0.006 s | 0.006 s |
+
+Both scale with stored report volume. Size the maintenance window from the production row count, which is NOT_VERIFIED.
+
+**Report verification:** cost is unchanged. Verification parses the same value, and psycopg decodes json and jsonb alike.
 
 ## 9. Independent verification
 
