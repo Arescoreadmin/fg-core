@@ -26926,3 +26926,41 @@ qualification, or governed-delivery semantics changed. Focused proof is in
 - **H-09:** C1-GAP-0032 reclassified to VERIFICATION_REQUIRED (static only); C1-GAP-0033 re-derived identically.
 - **Mutation:** 38 of 38 killed.
 - **H-05:** the intermittent failure is UNRESOLVED (56 runs, not reproduced).
+
+## feat(assessment): FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001 — canonical evidence-driven assessment intelligence (I-2)
+
+This subsystem is NOT standalone. It is a tenant-scoped component of the Field Assessment Engagement Substrate.
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → exit 0. C1-GAP-0001 and C1-GAP-0010 are registered CONFIRMED_DEFECT, and the founder directive instructs I-2. This is defect repair, not a `next_sequence` authorization. D-1 and D-6 stay open: domain and framework applicability are explicitly UNKNOWN, never decided here.
+- **Baseline (main `b0d39bea8`, synthetic Customer Zero journey):** all reproduced.
+  - All 14 findings collapsed into one `data_governance` domain finding, scored as 100 minus confidence, carrying 21 CMMC, HIPAA, SOC 2 and NIST AI RMF mappings for a manufacturing comprehensive assessment.
+  - The JSON reported `control_coverage` 1.0 and `evidence_completeness` 1.0 while `report_proof` said coverage was not determinable, with 11 limitations.
+  - The JSON executive summary named Data Governance; the PDF never did.
+- **Fix:**
+  - `services/field_assessment/assessment_intelligence.py`: one versioned result derived from the signed `report_proof`.
+    - Taxonomy: the 25 program domains, verbatim.
+    - Mapping rules: keyed on collector and finding type; no default; unmatched findings are REVIEW_REQUIRED.
+    - Collector framework mappings: validated as untrusted proposals.
+    - Posture: from canonical severity only. Coverage and completeness keep unknown denominators unknown.
+    - Duplicates collapse. The result is order-independent and fingerprinted.
+  - Engine `domain_results` extension.
+  - Truthful confidence-section names; historical reports still deserialize.
+  - Summary posture binding.
+  - The PDF renders the signed result verbatim.
+- **Framework evolution (addendum):** `FrameworkEdition` registry; publication status is separate from activation.
+  - NIST AI RMF 1.0 is ACTIVE. Its 72 official subcategories were extracted from NIST AI 100-1; `MANAGE 3.3` is not one of them and is excluded.
+  - AI 600-1 and the critical-infrastructure concept note are registered, not activated.
+  - Relationships bind to their edition.
+- **Multi-authority (addendum):** authority-specific behaviour is registry data (type, jurisdiction, hierarchy, identifier format, domain scope, applicability basis, evaluation semantics, permitted conclusions, evidence expectations).
+  - Synthetic regulatory, management-system, certification and profile authorities evaluate with no source change.
+  - Cross-authority relationships reuse the canonical crosswalk (`services/readiness/framework_mapping`): direct-only, never applied to findings.
+- **Tests:**
+  - 65 new unit tests (40 corpus A–T and regression properties, 11 framework-evolution, 14 multi-authority).
+  - 5 route-level tests with a real PDF.
+  - 1 PostgreSQL RLS test.
+  - INV-ASSESSMENT-RESULT-001.
+  - One existing assertion changed: `test_exec_summary_readback_contains_section` now expects NOT_ASSESSED for an empty engagement.
+- **Not done:**
+  - No catalog content (I-9) and no assessment method (I-11).
+  - No production access, migration or schema change.
+  - Commercial gate NO_GO.

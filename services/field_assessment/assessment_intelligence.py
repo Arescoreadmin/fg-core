@@ -1151,7 +1151,6 @@ def build_assessment_intelligence(
                 "secondary_domains": list(rule.secondary_domains) if rule else [],
                 "rule_id": rule.rule_id if rule else None,
                 "registry_code": cls.registry_code,
-                "mapping_rationale": rule.rationale if rule else None,
                 "uncertainty_reason": cls.uncertainty_reason,
                 "confidence_effective": str(f.get("confidence_effective") or "UNKNOWN"),
                 "evidence_scan_result_ids": refs,
@@ -1419,6 +1418,12 @@ def build_assessment_intelligence(
             "assessment_type": assessment_type,
         },
         "finding_inventory": inventory,
+        # Each applied rule once (rationale is not repeated per finding).
+        "mapping_rules_applied": {
+            r.rule_id: r.to_dict()
+            for r in MAPPING_RULES
+            if r.rule_id in {e["rule_id"] for e in inventory}
+        },
         "counts": {
             "findings_in_proof": len(inventory),
             "canonical_findings": len(canonical),

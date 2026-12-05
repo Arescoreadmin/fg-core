@@ -553,6 +553,10 @@ def test_result_carries_versions_and_a_reproducible_fingerprint() -> None:
     body = {k: x for k, x in intel.items() if k != "result_fingerprint"}
     assert ai._fingerprint(body) == intel["result_fingerprint"]
     assert _entry(intel, "f1")["rule_id"] == "SRC-NETWORK-001"
+    applied = intel["mapping_rules_applied"]
+    assert set(applied) == {"SRC-NETWORK-001"}
+    assert applied["SRC-NETWORK-001"]["rationale"]
+    assert applied["SRC-NETWORK-001"]["version"] == ai.MAPPING_AUTHORITY_VERSION
 
 
 def test_confidence_section_never_publishes_coverage_or_completeness() -> None:
