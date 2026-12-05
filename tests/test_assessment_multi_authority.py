@@ -551,3 +551,38 @@ def test_cross_authority_relationships_reuse_the_canonical_crosswalk_direct_only
         determinations=APPROVED_REG,
     )
     assert set(ai.accepted_framework_summary(intel)) == {"SYNTH-REG"}
+
+
+def test_h02_rule_for_another_mapping_rule_never_relates_a_finding() -> None:
+    """Same in-scope domain, different mapping rule: the OAuth finding maps to
+    identity and access management (in scope for SYNTH-REG and SYNTH-MGMT), but
+    their rules cover only the Entra mapping rule, so nothing is related."""
+    oauth = _finding(
+        finding_type="oauth.consent_grant",
+        source_attribution="oauth_inventory:s",
+    )
+    intel = _run(findings=[oauth], determinations=APPROVED_REG)
+    entry = intel["finding_inventory"][0]
+    assert entry["primary_domain"] == ai.IAM
+    assert entry["rule_id"] == "SRC-OAUTH-INV-001"
+    assert entry["control_relationships"] == []
+    assert ai.accepted_framework_summary(intel) == {}
+
+
+def test_h02_relationship_rule_outside_the_authority_domain_scope_is_ignored() -> None:
+    """A registry entry whose rule names a mapping rule outside its own domain
+    scope (a misconfiguration) never relates findings: scope is enforced."""
+    misconfigured = dataclasses.replace(
+        MGMT,
+        relationship_rules=(("SRC-WEB-001", "A.5.15", "out of scope rule"),),
+    )
+    web = _finding(
+        finding_type="web_headers.missing_csp", source_attribution="web_headers:s"
+    )
+    intel = _run(
+        findings=[web],
+        registry=(*fm.FRAMEWORK_EDITIONS, misconfigured),
+        selected=("SYNTH-MGMT",),
+    )
+    assert intel["finding_inventory"][0]["primary_domain"] == ai.APPSEC
+    assert intel["finding_inventory"][0]["control_relationships"] == []
