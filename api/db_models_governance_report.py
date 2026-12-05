@@ -7,8 +7,8 @@ Infrastructure note (PR 98):
 
 Immutability contract:
   Once is_finalized=True, report_json and manifest_hash are treated as immutable.
-  This is enforced at the manager layer (governance_report_manager.py), not via
-  a DB trigger, to maintain portability across SQLite (dev) and PostgreSQL (prod).
+  Enforced at the manager layer (governance_report_manager.py) everywhere and,
+  on PostgreSQL, by the 0083 governance_report_immutability_guard trigger.
 
 Tenant isolation:
   All queries must include a tenant_id predicate.
@@ -45,15 +45,19 @@ Schema:
 
 from __future__ import annotations
 
-from sqlalchemy import Boolean, Index, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Index, Integer, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-try:
-    from sqlalchemy import JSON
-except ImportError:  # pragma: no cover
-    from sqlalchemy import JSON  # type: ignore[assignment]
-
 from api.db_models import Base
+
+# FG-C1-PG-RUNTIME-INTEGRITY-001 (C1-GAP-0028): the canonical schema (0055,
+# 0064) stores report content as JSONB. construct_schema runs ORM create_all
+# before the migrations, so the ORM must declare JSONB on PostgreSQL too: a
+# json column has no equality operator and breaks the 0083 immutability
+# trigger on every update of a finalized report. SQLite keeps generic JSON.
+# Migration 0215 converts existing json columns (identity-preserving or abort).
+ReportJSON = JSON().with_variant(JSONB(), "postgresql")
 
 
 class GovernanceReportRecord(Base):
@@ -79,8 +83,8 @@ class GovernanceReportRecord(Base):
     report_type: Mapped[str | None] = mapped_column(Text, nullable=True)
     compiled_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     manifest_hash: Mapped[str] = mapped_column(Text, nullable=False)
-    report_json: Mapped[dict] = mapped_column(JSON, nullable=False)
-    section_hashes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    report_json: Mapped[dict] = mapped_column(ReportJSON, nullable=False)
+    section_hashes: Mapped[dict | None] = mapped_column(ReportJSON, nullable=True)
     signature: Mapped[str | None] = mapped_column(Text, nullable=True)
     generated_at: Mapped[str] = mapped_column(String(64), nullable=False)
     is_finalized: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

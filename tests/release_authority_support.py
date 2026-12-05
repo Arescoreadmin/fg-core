@@ -32,6 +32,24 @@ REPO = "Arescoreadmin/fg-core"
 COMMIT = "c28a7a6788369f1b348efc98580a49e0daf8bea9"
 ARTIFACT = "sha256:" + hashlib.sha256(b"synthetic-oci-image").hexdigest()
 
+# Migration versions derived from the repository, so adding a migration does
+# not silently change what these release-authority proofs exercise: the
+# release-authority bootstrap is 0214; everything after 0213 is applied by a
+# governed release on the 0213 template; synthetic migrations use versions
+# above the real head.
+_MIGRATION_VERSIONS = sorted(
+    p.name.split("_", 1)[0]
+    for p in (Path(__file__).resolve().parents[1] / "migrations" / "postgres").glob(
+        "*.sql"
+    )
+    if not p.name.endswith(".rollback.sql")
+)
+HEAD = _MIGRATION_VERSIONS[-1]
+AFTER_0212 = [v for v in _MIGRATION_VERSIONS if v > "0212"]
+AFTER_0213 = [v for v in _MIGRATION_VERSIONS if v > "0213"]
+NEXT = f"{int(HEAD) + 1:04d}"
+NEXT2 = f"{int(HEAD) + 2:04d}"
+
 
 def ts(dt: datetime) -> str:
     return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

@@ -38,7 +38,10 @@ from sqlalchemy.pool import NullPool
 from api import release_protocol as rp
 from api.schema_migrator import Authorities, run
 from tests.release_authority_support import (
+    AFTER_0213,
     ARTIFACT,
+    NEXT,
+    NEXT2,
     COMMIT,
     FileReplayRegister,
     Key,
@@ -73,11 +76,14 @@ def world(tmp_path_factory) -> Iterator[dict[str, Any]]:
     mig.mkdir()
     for f in (REPO_ROOT / "migrations" / "postgres").glob("*.sql"):
         shutil.copy(f, mig / f.name)
-    held = base / "0214.held"
+    held = base / "held"
+    held.mkdir()
+    later = [f for f in mig.glob("*.sql") if f.name.split("_", 1)[0] in AFTER_0213]
     mp = pytest.MonkeyPatch()
     mp.setattr(dbm, "_migrations_dir", lambda: mig)
     try:
-        (mig / "0214_release_authority.sql").rename(held)
+        for f in later:  # build the template through 0213
+            f.rename(held / f.name)
         t0213 = cl.create_db()
         code, ev = run(
             ["--apply"],
@@ -88,7 +94,8 @@ def world(tmp_path_factory) -> Iterator[dict[str, Any]]:
             },
         )
         assert code == 0 and ev["database_head_after"] == "0213", ev
-        held.rename(mig / "0214_release_authority.sql")
+        for f in held.glob("*.sql"):
+            f.rename(mig / f.name)
         yield {"cluster": cl, "mig": mig, "base": base, "t0213": t0213}
     finally:
         mp.undo()
@@ -189,7 +196,7 @@ def migration(mig: Path, version: str, sql: str) -> Iterator[None]:
         p.unlink(missing_ok=True)
 
 
-def SYN(n: str = "0215") -> str:
+def SYN(n: str = NEXT) -> str:
     return (
         f"CREATE TABLE public.zz_synthetic_{n} (id int);\n"
         f"INSERT INTO public.schema_compatibility (version, min_artifact_head) VALUES ('{n}', '0213');\n"
@@ -238,7 +245,7 @@ def bootstrap(
         g.env(),
         g.auth(),
     )
-    assert code == 0 and ev["applied"] == ["0214"] and ev["receipt_sequence"] == 1, ev
+    assert code == 0 and ev["applied"] == AFTER_0213 and ev["receipt_sequence"] == 1, ev
     return g
 
 
@@ -268,18 +275,18 @@ def with_payload(doc: dict[str, Any], key: Key, **over: Any) -> dict[str, Any]:
 
 
 def test_valid_signed_release_executes_once_with_a_verifiable_receipt(gov: Gov) -> None:
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, st = gov.release()
-        assert st["pending_versions"] == ["0215"] and st["authority"] == "governed"
+        assert st["pending_versions"] == [NEXT] and st["authority"] == "governed"
         code, ev = gov.apply(appr, att)
         assert (
             code,
             ev["applied"],
             ev["receipt_sequence"],
             ev["release_authorization"],
-        ) == (0, ["0215"], 2, "verified"), ev
+        ) == (0, [NEXT], 2, "verified"), ev
         assert gov.cl.sql(
-            gov.db, "SELECT to_regclass('public.zz_synthetic_0215') IS NOT NULL"
+            gov.db, f"SELECT to_regclass('public.zz_synthetic_{NEXT}') IS NOT NULL"
         ) == [(True,)]
         rows = gov.cl.sql(
             gov.db,
@@ -347,7 +354,7 @@ def test_valid_signed_release_executes_once_with_a_verifiable_receipt(gov: Gov) 
 
 def test_out_of_band_schema_change_breaks_receipt_continuity(gov: Gov) -> None:
     gov.cl.sql(gov.db, "CREATE TABLE public.zz_out_of_band (id int)")  # DBA bypass
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         assert gov.apply(appr, att)[0] == 0
     code, export = run(["--export-receipts"], gov.env())
@@ -465,7 +472,7 @@ def _refusals(
             "migration_set_mismatch",
         ),
         "unordered migration set": (
-            with_payload(appr, A, migration_manifest__apply=["0216", "0215"]),
+            with_payload(appr, A, migration_manifest__apply=[NEXT2, NEXT]),
             att,
             "authorization_invalid",
         ),
@@ -557,7 +564,7 @@ def _refusals(
 
 
 def test_every_invalid_authorization_is_refused_without_any_effect(gov: Gov) -> None:
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, st = gov.release()
         before = gov.state()
         results = {}
@@ -575,7 +582,7 @@ def test_every_invalid_authorization_is_refused_without_any_effect(gov: Gov) -> 
 
 
 def test_artifact_identity_must_be_independently_verified(gov: Gov) -> None:
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         before = gov.state()
         # self-asserted identity (environment) is never read: default verifier refuses
@@ -610,9 +617,9 @@ def test_artifact_identity_must_be_independently_verified(gov: Gov) -> None:
 
 
 def test_migration_bytes_changed_after_approval_are_refused(gov: Gov) -> None:
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
-        (gov.mig / "0215_synthetic.sql").write_text(
+        (gov.mig / f"{NEXT}_synthetic.sql").write_text(
             SYN() + "DROP TABLE public.tenants CASCADE;\n"
         )
         before = gov.state()
@@ -626,7 +633,7 @@ def test_verified_bytes_are_the_executed_bytes(gov: Gov, monkeypatch) -> None:
     the canonical runner executes the verified snapshot, never the new file."""
     import api.db_migrations as dbm
 
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         real = dbm._apply_sql
         swapped = []
@@ -638,7 +645,7 @@ def test_verified_bytes_are_the_executed_bytes(gov: Gov, monkeypatch) -> None:
         def swap_before_execution(*a, **k):
             # after admission verified the manifest, before any SQL is read
             if not swapped:
-                (gov.mig / "0215_synthetic.sql").write_text(
+                (gov.mig / f"{NEXT}_synthetic.sql").write_text(
                     "CREATE TABLE public.zz_swapped (id int);\n"
                 )
                 swapped.append(True)
@@ -652,7 +659,7 @@ def test_verified_bytes_are_the_executed_bytes(gov: Gov, monkeypatch) -> None:
         assert swapped
     assert gov.cl.sql(
         gov.db,
-        "SELECT to_regclass('public.zz_synthetic_0215') IS NOT NULL, to_regclass('public.zz_swapped') IS NULL",
+        f"SELECT to_regclass('public.zz_synthetic_{NEXT}') IS NOT NULL, to_regclass('public.zz_swapped') IS NULL",
     ) == [(True, True)]
 
 
@@ -662,7 +669,7 @@ def test_verified_bytes_are_the_executed_bytes(gov: Gov, monkeypatch) -> None:
 
 
 def test_trust_root_substitution_is_refused(gov: Gov) -> None:
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         before = gov.state()
         code, ev = gov.apply(
@@ -733,7 +740,7 @@ def test_key_rotation_and_signer_revocation(gov: Gov) -> None:
     )
     assert (code, ev["code"]) == (6, "trust_policy_stale")
     T.version = 2
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         before = gov.state()
         code, ev = gov.apply(appr, att)  # signed by the rotated-out key
@@ -764,7 +771,7 @@ def test_key_rotation_and_signer_revocation(gov: Gov) -> None:
 
 
 def test_revoked_release_is_refused_and_recorded_externally(gov: Gov) -> None:
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, st = gov.release()
         rev = gov.trust.revocation(
             kind="release",
@@ -803,7 +810,7 @@ def test_revoked_release_is_refused_and_recorded_externally(gov: Gov) -> None:
 
 
 def test_cloned_database_is_a_different_target(world, gov: Gov) -> None:
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         clone = gov.cl.create_db(template=gov.db)
         g2 = Gov(world, clone, gov.trust, gov.register, gov.tmp, gov.policy)
@@ -830,14 +837,14 @@ def _restore_to_before(g: Gov, release_id: str) -> None:
         f" DELETE FROM fg_release_authority.releases WHERE release_id = '{release_id}';"
         " ALTER TABLE fg_release_authority.receipts ENABLE TRIGGER USER;"
         " ALTER TABLE fg_release_authority.releases ENABLE TRIGGER USER;"
-        " DROP TABLE public.zz_synthetic_0215;"
-        " DELETE FROM public.schema_compatibility WHERE version = '0215';"
-        " DELETE FROM schema_migrations WHERE version = '0215';",
+        f" DROP TABLE public.zz_synthetic_{NEXT};"
+        f" DELETE FROM public.schema_compatibility WHERE version = '{NEXT}';"
+        f" DELETE FROM schema_migrations WHERE version = '{NEXT}';",
     )
 
 
 def test_restore_cannot_resurrect_a_consumed_approval(gov: Gov) -> None:
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, st_before = gov.release()
         assert gov.apply(appr, att)[0] == 0
         _restore_to_before(gov, appr["payload"]["release_id"])
@@ -927,7 +934,7 @@ def _result(p: subprocess.Popen[str]) -> dict[str, Any]:
 def test_concurrent_identical_and_distinct_releases_execute_at_most_once(
     gov: Gov,
 ) -> None:
-    with migration(gov.mig, "0215", SLOW + SYN()):
+    with migration(gov.mig, NEXT, SLOW + SYN()):
         appr, att, _ = gov.release()
         appr_b = gov.trust.approval(
             status=gov.status(), attestation=att, runtime_role=gov.cl.role
@@ -960,7 +967,7 @@ def test_concurrent_identical_and_distinct_releases_execute_at_most_once(
         "lock_timeout",
     }, results
     assert gov.cl.sql(
-        gov.db, "SELECT count(*) FROM schema_migrations WHERE version = '0215'"
+        gov.db, f"SELECT count(*) FROM schema_migrations WHERE version = '{NEXT}'"
     ) == [(1,)]
     assert gov.cl.sql(
         gov.db,
@@ -971,7 +978,7 @@ def test_concurrent_identical_and_distinct_releases_execute_at_most_once(
 def test_lock_acquisition_is_bounded_and_reserves_nothing(gov: Gov) -> None:
     from api.schema_migrator import LOCK_KEY
 
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         before = gov.state()
         holder = create_engine(
@@ -1008,7 +1015,7 @@ def _wait_for_sleep(g: Gov) -> int:
 def test_lock_connection_loss_aborts_execution_and_consumes_the_release(
     gov: Gov,
 ) -> None:
-    with migration(gov.mig, "0215", SLOW + SYN()):
+    with migration(gov.mig, NEXT, SLOW + SYN()):
         appr, att, _ = gov.release()
         p = _spawn(
             gov,
@@ -1026,15 +1033,15 @@ def test_lock_connection_loss_aborts_execution_and_consumes_the_release(
     assert r["code"] == 5 and r["ev"]["code"] == "execution_interrupted", r
     assert gov.cl.sql(
         gov.db,
-        "SELECT to_regclass('public.zz_synthetic_0215') IS NULL,"
-        " NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '0215')",
+        f"SELECT to_regclass('public.zz_synthetic_{NEXT}') IS NULL,"
+        f" NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '{NEXT}')",
     ) == [(True, True)]
     rid = appr["payload"]["release_id"]
     assert gov.cl.sql(
         gov.db,
         f"SELECT state FROM fg_release_authority.releases WHERE release_id = '{rid}'",
     ) == [("failed",)]
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         assert gov.apply(appr, att)[1]["code"] in (
             "release_replayed",
             "manifest_mismatch",
@@ -1043,7 +1050,7 @@ def test_lock_connection_loss_aborts_execution_and_consumes_the_release(
 
 
 def test_revocation_cannot_interleave_with_execution(gov: Gov) -> None:
-    with migration(gov.mig, "0215", SLOW + SYN()):
+    with migration(gov.mig, NEXT, SLOW + SYN()):
         appr, att, st = gov.release()
         p = _spawn(
             gov,
@@ -1074,7 +1081,7 @@ def test_revocation_cannot_interleave_with_execution(gov: Gov) -> None:
         r = _result(p)
         assert (r["code"], r["ev"]["code"]) == (6, "security_state_changed"), r
         assert gov.cl.sql(
-            gov.db, "SELECT to_regclass('public.zz_synthetic_0215') IS NULL"
+            gov.db, f"SELECT to_regclass('public.zz_synthetic_{NEXT}') IS NULL"
         ) == [(True,)]
         # the database replica catches up only through --reconcile
         code, ev = run(
@@ -1097,7 +1104,7 @@ def test_revocation_cannot_interleave_with_execution(gov: Gov) -> None:
 
 
 def test_release_records_are_immutable_and_transitions_are_single(gov: Gov) -> None:
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         assert gov.apply(appr, att)[0] == 0
     rid = appr["payload"]["release_id"]
@@ -1154,7 +1161,7 @@ def test_execution_requires_its_own_live_reservation(gov: Gov) -> None:
                 r=kw["release_id"],
             )
 
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         catalog = gov.cl.fingerprint(gov.db)
         reg = Interloper(gov.register.path)
@@ -1162,7 +1169,7 @@ def test_execution_requires_its_own_live_reservation(gov: Gov) -> None:
         assert (code, ev["code"]) == (7, "lock_lost"), ev
         assert gov.cl.fingerprint(gov.db) == catalog
         assert gov.cl.sql(
-            gov.db, "SELECT to_regclass('public.zz_synthetic_0215') IS NULL"
+            gov.db, f"SELECT to_regclass('public.zz_synthetic_{NEXT}') IS NULL"
         ) == [(True,)]
 
 
@@ -1171,7 +1178,7 @@ def test_postflight_refuses_an_approved_migration_that_breaks_the_runtime(
 ) -> None:
     """An approved, correctly signed migration that leaves the schema
     unusable for the runtime is rolled back by the postflight check."""
-    with migration(gov.mig, "0215", "DROP TABLE public.tenant_credentials CASCADE;\n"):
+    with migration(gov.mig, NEXT, "DROP TABLE public.tenant_credentials CASCADE;\n"):
         appr, att, _ = gov.release()
         catalog = gov.cl.fingerprint(gov.db)
         code, ev = gov.apply(appr, att)
@@ -1183,7 +1190,7 @@ def test_postflight_refuses_an_approved_migration_that_breaks_the_runtime(
 def test_attestation_must_cover_the_approved_commit_and_artifact(gov: Gov) -> None:
     """Even with an honest runtime verifier, a build attestation for another
     commit or artifact never authorizes this approval."""
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         st = gov.status()
         T = gov.trust
         for over, code_ in (
@@ -1210,7 +1217,7 @@ def test_bootstrap_is_signed_bound_and_single_use(world, tmp_path) -> None:
     reg = FileReplayRegister(tmp_path / "reg.json")
     g = Gov(world, db, T, reg, tmp_path, T.policy())
     st = g.status()
-    assert st["authority"] == "absent" and st["pending_versions"] == ["0214"]
+    assert st["authority"] == "absent" and st["pending_versions"] == AFTER_0213
     att = T.attestation(st["migration_manifest_digest"])
     pdig = rp.digest(rp.TRUST_POLICY, g.policy["payload"])
     good = T.bootstrap(
@@ -1327,7 +1334,7 @@ def test_bootstrap_is_signed_bound_and_single_use(world, tmp_path) -> None:
         status=st, attestation=att, runtime_role=cl.role, policy_digest=pdig
     )
     code, ev = boot(fresh)
-    assert (code, ev["applied"]) == (0, ["0214"]), ev
+    assert (code, ev["applied"]) == (0, AFTER_0213), ev
     assert (
         boot(
             T.bootstrap(
@@ -1442,7 +1449,7 @@ def test_production_like_environment_is_governed_before_bootstrap(world) -> None
 
 
 def test_failed_migration_is_recorded_consumed_and_rolled_back(gov: Gov) -> None:
-    with migration(gov.mig, "0215", SYN() + "SELECT 1 / 0;\n"):
+    with migration(gov.mig, NEXT, SYN() + "SELECT 1 / 0;\n"):
         appr, att, _ = gov.release()
         before_catalog = gov.cl.fingerprint(gov.db)
         code, ev = gov.apply(appr, att)
@@ -1458,7 +1465,7 @@ def test_failed_migration_is_recorded_consumed_and_rolled_back(gov: Gov) -> None
             gov.cl.fingerprint(gov.db) == before_catalog
         )  # rolled back: only authority rows changed
         assert gov.cl.sql(
-            gov.db, "SELECT to_regclass('public.zz_synthetic_0215') IS NULL"
+            gov.db, f"SELECT to_regclass('public.zz_synthetic_{NEXT}') IS NULL"
         ) == [(True,)]
         assert (
             gov.apply(appr, att)[1]["code"] == "release_replayed"
@@ -1466,7 +1473,7 @@ def test_failed_migration_is_recorded_consumed_and_rolled_back(gov: Gov) -> None
 
 
 def test_commit_without_register_finalization_is_reconciled(gov: Gov) -> None:
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, st = gov.release()
         gov.register.fail_on = {"finalize"}
         code, ev = gov.apply(appr, att)
@@ -1476,7 +1483,7 @@ def test_commit_without_register_finalization_is_reconciled(gov: Gov) -> None:
             "committed",
         ), ev
         gov.register.fail_on = set()
-        with migration(gov.mig, "0216", SYN("0216")):
+        with migration(gov.mig, NEXT2, SYN(NEXT2)):
             nxt_appr, nxt_att, _ = gov.release()
             assert gov.apply(nxt_appr, nxt_att)[1]["code"] == "recovery_required"
             code, ev = run(["--reconcile"], gov.env(), gov.auth())
@@ -1488,7 +1495,7 @@ def test_commit_without_register_finalization_is_reconciled(gov: Gov) -> None:
 def test_lost_outcome_requires_a_bound_signed_recovery(gov: Gov) -> None:
     import api.schema_migrator as sm
 
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, st = gov.release()
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(
@@ -1508,7 +1515,7 @@ def test_lost_outcome_requires_a_bound_signed_recovery(gov: Gov) -> None:
             f"SELECT state FROM fg_release_authority.releases WHERE release_id = '{rid}'",
         ) == [("executing",)]
         assert gov.cl.sql(
-            gov.db, "SELECT to_regclass('public.zz_synthetic_0215') IS NULL"
+            gov.db, f"SELECT to_regclass('public.zz_synthetic_{NEXT}') IS NULL"
         ) == [(True,)]
         blocked_appr, blocked_att, st2 = gov.release()
         assert gov.apply(blocked_appr, blocked_att)[1]["code"] in (
@@ -1580,7 +1587,7 @@ def test_lost_outcome_requires_a_bound_signed_recovery(gov: Gov) -> None:
 def test_process_crash_during_execution_is_recoverable_only_by_signature(
     gov: Gov,
 ) -> None:
-    with migration(gov.mig, "0215", SLOW + SYN()):
+    with migration(gov.mig, NEXT, SLOW + SYN()):
         appr, att, st = gov.release()
         p = _spawn(
             gov,
@@ -1608,7 +1615,7 @@ def test_process_crash_during_execution_is_recoverable_only_by_signature(
             f"SELECT state FROM fg_release_authority.releases WHERE release_id = '{rid}'",
         ) == [("executing",)]
         assert gov.cl.sql(
-            gov.db, "SELECT to_regclass('public.zz_synthetic_0215') IS NULL"
+            gov.db, f"SELECT to_regclass('public.zz_synthetic_{NEXT}') IS NULL"
         ) == [(True,)]
         nxt, natt, st2 = gov.release()
         assert gov.apply(nxt, natt)[1]["code"] in ("release_busy", "recovery_required")
@@ -1691,7 +1698,7 @@ def test_legacy_schema_paths_cannot_change_a_governed_database(gov: Gov) -> None
     from api.db_migrations import main as legacy_cli
     from api.release_protocol import ReleaseAuthorityError
 
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         before = gov.state()
         with pytest.MonkeyPatch.context() as mp:
             mp.delenv("FG_DB_EXECUTION_MODE", raising=False)
@@ -1743,14 +1750,14 @@ def test_legacy_cli_invoked_by_path_reaches_the_governance_guard(world) -> None:
         timeout=120,
     )
     assert out.returncode == 0, out.stderr
-    assert "Applied migrations: 0214" in out.stdout
+    assert "Applied migrations: " + ", ".join(AFTER_0213) in out.stdout
 
 
 def test_status_is_read_only_and_needs_no_write_authority(gov: Gov) -> None:
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         before = gov.state()
         st = gov.status()
-        assert st["pending_versions"] == ["0215"] and st["authority"] == "governed"
+        assert st["pending_versions"] == [NEXT] and st["authority"] == "governed"
         assert gov.state() == before
         reader, pw = gov.cl.create_role()
         gov.cl.sql(
@@ -1783,14 +1790,16 @@ def test_restricted_runtime_requires_declared_compatibility_for_newer_schemas(
 ) -> None:
     from api.schema_authority import verify_restricted_runtime
 
-    with migration(gov.mig, "0215", SYN()):
+    with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         assert gov.apply(appr, att)[0] == 0
     rt = create_engine(gov.cl.rt(gov.db), poolclass=NullPool)
     try:
-        # this artifact (head 0214) on a schema with the declared 0215: accepted
+        # this artifact (repository head) on a schema with the declared NEXT: accepted
         assert verify_restricted_runtime(rt, {}).analysis.code == "schema_ahead"
-        gov.cl.sql(gov.db, "INSERT INTO schema_migrations (version) VALUES ('0216')")
+        gov.cl.sql(
+            gov.db, "INSERT INTO schema_migrations (version) VALUES (:v)", v=NEXT2
+        )
         from api.schema_authority import SchemaAuthorityError
 
         with pytest.raises(SchemaAuthorityError) as ei:
