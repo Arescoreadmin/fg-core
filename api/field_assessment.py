@@ -12113,7 +12113,9 @@ def _build_engagement_report_json(
         section_content["confidence"] = _ai_authority.confidence_section(
             report.confidence, intelligence
         )
-    section_content["assessment_intelligence"] = intelligence
+    # H-04: the signed body carries the customer-safe projection only.
+    signed_intelligence = _ai_authority.signed_projection(intelligence)
+    section_content["assessment_intelligence"] = signed_intelligence
     from services.governance.report.epistemic import determine_epistemic_state
     from services.governance.report.grounded import (
         build_material_claims,
@@ -12170,8 +12172,11 @@ def _build_engagement_report_json(
         "canonical_posture": {
             "active_adverse_count": len(_adverse_active),
             "domain_scores": scores,
-            "posture": intelligence["posture"]["state"],
-            "assessment_result_fingerprint": intelligence["result_fingerprint"],
+            "posture": intelligence["posture"]["observed_exposure"],
+            "overall_assessment_posture": intelligence["posture"][
+                "overall_assessment_posture"
+            ],
+            "assessment_result_fingerprint": signed_intelligence["result_fingerprint"],
         },
         "evidence_state_hash": evidence_population["fingerprint"],
         "evidence_appendix": [_serialize_evidence_ref(r) for r in evidence_refs],

@@ -1924,25 +1924,27 @@
       "secondary_streams": [],
       "classification": "CONFIRMED_DEFECT",
       "milestone": "C1-04",
-      "title": "NIST AI RMF catalogs diverge from the official AI RMF 1.0 Core",
-      "description": "NIST AI 100-1 defines 72 subcategories (GOVERN 19, MAP 18, MEASURE 22, MANAGE 13). The governance-report catalog (services/governance/report/framework_mappings.NIST_AI_RMF_CONTROLS) lists 37 entries including MANAGE 3.3, which is not an AI RMF 1.0 subcategory, and uses it in the am_010 question and the ai_maturity domain list. The assessor questionnaire (69 controls) omits GOVERN 2.3, GOVERN 4.3 and MEASURE 4.3. FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001 excludes MANAGE 3.3 from the validated NIST-AI-RMF@1.0 edition; the questionnaire-based governance report still emits it.",
+      "title": "NIST AI RMF catalogs diverge from the official AI RMF 1.0 Core (identifiers and meanings)",
+      "description": "NIST AI 100-1 defines 72 subcategories (GOVERN 19, MAP 18, MEASURE 22, MANAGE 13). (1) Identifiers: the governance-report catalog (services/governance/report/framework_mappings.NIST_AI_RMF_CONTROLS, 37 entries) includes MANAGE 3.3, which is not an AI RMF 1.0 subcategory, and uses it in the am_010 question and the ai_maturity domain list; the assessor questionnaire (69 controls) omits GOVERN 2.3, GOVERN 4.3 and MEASURE 4.3. (2) Meanings: 34 of the 36 official identifiers in the governance-report catalog carry internal titles and descriptions that do not match the official subcategory text (confirmed by reading, e.g. MANAGE 3.1 titled 'Privileged Access Management' is officially third-party AI risk monitoring; MANAGE 4.1 'Network Security and Encryption Controls' is officially post-deployment monitoring; GOVERN 1.1/1.2 titled for policies and accountability are officially legal/regulatory requirements and trustworthy-AI characteristics). Questionnaire-based governance reports present these titles as NIST AI RMF content. A screening heuristic additionally flags 36 of 69 questionnaire control names for verification. FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001 excludes MANAGE 3.3 from the validated NIST-AI-RMF@1.0 edition, validates identifiers only, and accepts no relationship without a reviewed semantic rule (none exist), so the field-assessment report path does not use these titles; the questionnaire-based governance report still does.",
       "source_evidence": [
         "services/governance/report/framework_mappings.py (MANAGE 3.3)",
         "services/field_assessment/questionnaire_framework.py (69 controls)",
-        "~/Projects/frostgate-audits/FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001/20261205T214413Z/05_framework_applicability/nist/ai_rmf_1_0_reconciliation.json"
+        "~/Projects/frostgate-audits/FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001/20261205T214413Z/05_framework_applicability/nist/ai_rmf_1_0_reconciliation.json",
+        "~/Projects/frostgate-audits/FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001/20261205T214413Z/05_framework_applicability/nist/ai_rmf_inventory_accuracy.json (official text per subcategory; per-entry comparison)"
       ],
       "capability_state": "IMPLEMENTED",
-      "priority": "P2",
-      "severity": "MEDIUM",
+      "priority": "P1",
+      "severity": "HIGH",
       "security_impact": "NONE",
       "security_blocker": false,
-      "customer_impact": "MEDIUM",
-      "commercial_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
       "applicable_scope": "Questionnaire-based governance reports and any consumer of NIST_AI_RMF_CONTROLS",
-      "recommended_disposition": "Content reconciliation under I-9: remove or remap MANAGE 3.3 in the governance-report catalog, add the three missing subcategories to the questionnaire, extend the edition catalog toward all 72 subcategories with reviewed content.",
+      "recommended_disposition": "Content reconciliation under I-9 with qualified review: correct every internal title/description to the official subcategory meaning (or label it explicitly as a FrostGate internal control mapped to the official id with a reviewed rationale), remove or remap MANAGE 3.3, add GOVERN 2.3, GOVERN 4.3 and MEASURE 4.3 to the questionnaire or document exclusions, and add reviewed relationship rules to the NIST-AI-RMF@1.0 edition.",
       "estimated_effort": "S",
       "acceptance_criteria": [
         "Every catalogued AI RMF identifier is an official AI RMF 1.0 subcategory",
+        "Every presented title/description matches the official meaning or is explicitly labelled as an internal control with reviewed rationale",
         "Questionnaire covers the official Core or documents exclusions"
       ],
       "required_tests": [

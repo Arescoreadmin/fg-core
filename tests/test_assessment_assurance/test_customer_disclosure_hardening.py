@@ -688,3 +688,35 @@ def test_production_scoped_bff_credential_never_gets_operator_privileges(
     ):
         r = c.request(method, path, headers=headers, json=body)
         assert r.status_code in (401, 403), (method, path, origin, r.status_code)
+
+
+def test_snapshot_choice_never_reuses_a_freed_record_state() -> None:
+    """Root cause of the intermittent release-hiding failure (I-12 H-05):
+    states were cached by id(), and lazily produced records that the ORM holds
+    weakly can be freed and their id() reused by a later record, which then
+    inherited the earlier record's state. Records produced and dropped one by
+    one reproduce it deterministically on CPython."""
+    from services.field_assessment.customer_disclosure import (
+        choose_disclosure_snapshot,
+    )
+
+    class _Rec:
+        __slots__ = ("version", "qa_approved_by", "state")
+
+        def __init__(self, v: int, st: str) -> None:
+            self.version, self.qa_approved_by, self.state = v, "qa", st
+
+    def lazy(n: int):
+        for v in range(n, 0, -1):
+            yield _Rec(v, "FINAL" if v == 1 else "DRAFT")
+
+    for _ in range(50):
+        d = choose_disclosure_snapshot(
+            lazy(27),
+            state_of=lambda r: r.state,
+            draft_access=lambda _s: (False, ""),
+            approved_records=lazy(27),
+        )
+        assert d.state == "RELEASED"
+        assert d.record.version == 1
+        assert d.evaluated_versions == tuple(range(27, 0, -1))

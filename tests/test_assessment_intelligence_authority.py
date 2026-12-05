@@ -157,7 +157,10 @@ def test_audited_customer_zero_findings_map_to_their_real_domains() -> None:
 def test_a_collected_without_findings_is_insufficient_evidence_never_pass() -> None:
     intel = _run(scans=[("entra_governance", "COMPLETE")])
     assert _domain(intel, ai.IAM)["result"] == "INSUFFICIENT_EVIDENCE"
-    assert intel["posture"]["state"] == "NO_ADVERSE_FINDINGS_IN_COLLECTED_SCOPE"
+    assert (
+        intel["posture"]["observed_exposure"]
+        == "NO_ADVERSE_FINDINGS_IN_COLLECTED_SCOPE"
+    )
     assert all(d["result"] != "PASS" for d in intel["domain_results"])
 
 
@@ -176,7 +179,7 @@ def test_b_weak_control_with_evidence_fails_its_domain() -> None:
     iam = _domain(intel, ai.IAM)
     assert iam["result"] == "FAIL"
     assert iam["highest_active_severity"] == "critical"
-    assert intel["posture"]["state"] == "CRITICAL_EXPOSURE_IDENTIFIED"
+    assert intel["posture"]["observed_exposure"] == "CRITICAL_EXPOSURE_IDENTIFIED"
 
 
 def test_c_missing_evidence_never_yields_completeness() -> None:
@@ -305,7 +308,7 @@ def test_m_low_confidence_never_lowers_risk() -> None:
     intel = _run(
         [_f("f1", "network_scan", "network.x", sev="critical", conf="SUSPECTED")]
     )
-    assert intel["posture"]["state"] == "CRITICAL_EXPOSURE_IDENTIFIED"
+    assert intel["posture"]["observed_exposure"] == "CRITICAL_EXPOSURE_IDENTIFIED"
     inputs = ai.engine_domain_results(intel)[ai.NETWORK]
     assert inputs["severity"] == "critical" and inputs["confidence"] == 0.0
 
@@ -344,19 +347,50 @@ def test_o_unsupported_control_relationships_are_rejected() -> None:
         (r["framework"], r["control_id"]): r["state"]
         for r in _entry(intel, "ai1")["control_relationships"]
     }
+    # H-02: a catalogued identifier is not a semantic basis. The official
+    # NIST AI RMF 1.0 edition has no relationship rule for AI tool discovery,
+    # so the collector suggestion goes to review instead of being accepted.
     assert states == {
-        ("NIST-AI-RMF", "GOVERN 1.2"): "ACCEPTED",
+        ("NIST-AI-RMF", "GOVERN 1.2"): "REVIEW_REQUIRED_NO_SEMANTIC_BASIS",
         ("NIST-AI-RMF", "GOVERN 99.9"): "REJECTED_UNKNOWN_CONTROL",
         ("HIPAA-164.312(d)", "NIST-AI-RMF-GOVERN-1.2"): "REJECTED_UNKNOWN_FRAMEWORK",
     }
-    assert ai.accepted_framework_summary(intel) == {"NIST-AI-RMF": ["GOVERN 1.2"]}
+    assert ai.accepted_framework_summary(intel) == {}
+
+    # With an authorized semantic rule (SYNTHETIC test basis, not reviewed NIST
+    # content) the relationship comes from the rule; the suggestion corroborates.
+    import dataclasses
+
+    from services.governance.report import framework_mappings as fm
+
+    ruled = dataclasses.replace(
+        fm.FRAMEWORK_EDITIONS[0],
+        relationship_rules=(("SRC-AI-TOOL-001", "GOVERN 1.2", "SYNTHETIC basis"),),
+    )
+    intel = ai.build_assessment_intelligence(
+        tenant_id=T,
+        engagement_id=E,
+        assessment_type="ai_governance",
+        report_proof=_proof(
+            [_f("ai1", "ai_tool_discovery", "ai_tool_discovery.shadow_ai")]
+        ),
+        collector_proposals={"ai1": proposals["ai1"]},
+        evidence_ids={"sr-1"},
+        editions=(ruled, *fm.FRAMEWORK_EDITIONS[1:]),
+    )
     accepted = [
         r
         for r in _entry(intel, "ai1")["control_relationships"]
         if r["state"] == "ACCEPTED"
     ]
-    assert accepted[0]["relationship"] == "RELATED_FINDING"
-    assert accepted[0]["evaluation"] == "NOT_EVALUATED"
+    assert len(accepted) == 1
+    rel = accepted[0]
+    assert rel["origin"] == "AUTHORITY_RULE" and rel["corroborated_by_collector"]
+    assert rel["mapping_rule_id"] == "SRC-AI-TOOL-001"
+    assert rel["rationale"] == "SYNTHETIC basis"
+    assert rel["relationship"] == "RELATED_FINDING"
+    assert rel["evaluated_requirement"] is False
+    assert rel["evaluation"] == "NOT_EVALUATED" and rel["assessment_method_limitation"]
 
 
 def test_p_accepted_risk_is_residual_risk_not_remediation() -> None:
@@ -365,7 +399,7 @@ def test_p_accepted_risk_is_residual_risk_not_remediation() -> None:
     assert entry["treatment"] == "RISK_ACCEPTED_NOT_REMEDIATED"
     assert _domain(intel, ai.NETWORK)["result"] == "FAIL"
     assert _domain(intel, ai.NETWORK)["accepted_risk_count"] == 1
-    assert intel["posture"]["state"] == "RESIDUAL_ACCEPTED_RISK_ONLY"
+    assert intel["posture"]["observed_exposure"] == "RESIDUAL_ACCEPTED_RISK_ONLY"
     assert ai.engine_domain_results(intel) == {}
     assert "f1" not in ai.active_adverse_finding_ids(intel)
 
@@ -387,7 +421,7 @@ def test_q_partial_and_blocked_collection() -> None:
 
 def test_r_empty_assessment_is_not_assessed_and_never_healthy() -> None:
     intel = _run()
-    assert intel["posture"]["state"] == "NOT_ASSESSED"
+    assert intel["posture"]["observed_exposure"] == "NOT_ASSESSED"
     assert intel["coverage"]["domain"]["percentage"] is None
     assert intel["coverage"]["control"]["percentage"] is None
     assert intel["evidence_completeness"]["percentage"] is None
@@ -535,7 +569,7 @@ def test_informational_observation_is_not_a_weakness() -> None:
 def test_unrated_severity_never_improves_posture() -> None:
     intel = _run([_f("f1", "network_scan", "network.x", sev="bogus")])
     assert _entry(intel, "f1")["severity"] == "unrated"
-    assert intel["posture"]["state"] == "HIGH_EXPOSURE_IDENTIFIED"
+    assert intel["posture"]["observed_exposure"] == "HIGH_EXPOSURE_IDENTIFIED"
 
 
 def test_acknowledged_findings_remain_active() -> None:
@@ -716,7 +750,7 @@ def test_pdf_renders_the_signed_domain_results_verbatim() -> None:
     from services.governance.report.pdf_layout import DOMAIN_SECTION_TITLE
 
     assert DOMAIN_SECTION_TITLE in text
-    assert f"Canonical posture: {intel['posture']['state']}" in text
+    assert f"Observed exposure: {intel['posture']['observed_exposure']}" in text
     counts = intel["counts"]
     assert f"{counts['canonical_findings']} canonical" in text
     assert f"{counts['review_required']} require assessor review" in text
@@ -740,3 +774,105 @@ def test_pdf_of_a_historical_revision_states_the_section_is_absent() -> None:
 def test_intelligence_is_json_safe_for_the_signed_report() -> None:
     intel = _run([_f("f1", "network_scan", "network.x")])
     assert json.loads(json.dumps(intel, sort_keys=True)) == intel
+
+
+# ── H-01 posture truthfulness ───────────────────────────────────────────────
+
+
+def _posture(findings=(), scans=()) -> dict[str, Any]:
+    return _run(list(findings), list(scans))["posture"]
+
+
+def test_h01_1_no_findings_no_coverage_is_never_healthy() -> None:
+    p = _posture()
+    assert p["observed_exposure"] == "NOT_ASSESSED"
+    assert p["overall_assessment_posture"] == "NOT_ASSESSED"
+    assert p["comprehensive_assurance"] is False
+
+
+def test_h01_2_no_findings_with_limited_coverage_is_not_assurance() -> None:
+    p = _posture(scans=[("entra_governance", "COMPLETE")])
+    assert p["observed_exposure"] == "NO_ADVERSE_FINDINGS_IN_COLLECTED_SCOPE"
+    assert p["overall_assessment_posture"] == "NOT_DETERMINABLE"
+    assert "ASSESSMENT_COVERAGE_UNKNOWN" in p["overall_not_determinable_reasons"]
+    assert p["comprehensive_assurance"] is False
+
+
+def test_h01_3_and_6_critical_finding_visible_under_limited_or_blocked_collection() -> (
+    None
+):
+    crit = _f("f1", "network_scan", "network.exposed_admin_service", sev="critical")
+    for scans in ([], [("network_scan", "DENIED")], [("network_scan", "PARTIAL")]):
+        intel = _run([crit], scans)
+        assert intel["posture"]["observed_exposure"] == "CRITICAL_EXPOSURE_IDENTIFIED"
+        assert intel["posture"]["overall_assessment_posture"] == "NOT_DETERMINABLE"
+        assert _domain(intel, ai.NETWORK)["result"] == "FAIL"
+        assert _entry(intel, "f1")["severity"] == "critical"
+
+
+def test_h01_4_unknown_coverage_stays_unknown() -> None:
+    p = _posture(
+        [_f("f1", "network_scan", "network.x")], [("network_scan", "COMPLETE")]
+    )
+    assert p["assessment_coverage"] == "NOT_DETERMINABLE"
+    assert p["evidence_completeness"] == "NOT_DETERMINABLE"
+    assert p["organizational_risk"] == "NOT_DETERMINABLE"
+
+
+def test_h01_5_missing_evidence_never_improves_the_conclusion() -> None:
+    with_ev = _posture([_f("f1", "network_scan", "network.x", sev="high")])
+    without = _posture([_f("f1", "network_scan", "network.x", sev="high", refs=())])
+    assert with_ev == without
+
+
+def test_h01_7_confidence_never_becomes_organizational_health() -> None:
+    sure = _posture([_f("f1", "network_scan", "network.x", conf="CONFIRMED")])
+    unsure = _posture([_f("f1", "network_scan", "network.x", conf="UNKNOWN")])
+    assert sure == unsure
+    assert sure["evidence_confidence"].startswith("REPORTED_SEPARATELY")
+
+
+def test_h01_8_unimplemented_methods_never_pass() -> None:
+    intel = _run(
+        [_f("f1", "web_headers", "web_headers.x", sev="informational")],
+        [(s, "COMPLETE") for s in ai.SOURCE_TYPE_PREFIXES],
+    )
+    assert all(d["result"] != "PASS" for d in intel["domain_results"])
+    assert intel["posture"]["control_effectiveness"] == "NOT_EVALUATED"
+    assert intel["posture"]["overall_assessment_posture"] == "NOT_DETERMINABLE"
+
+
+def test_h01_summary_states_the_posture_limitation_with_findings() -> None:
+    intel = _run([_f("f1", "network_scan", "network.x", sev="critical")])
+    out = ai.bind_summary_to_posture({"risk_posture": "critical"}, intel)
+    assert out["risk_posture"] == "critical"  # observed severity is kept
+    assert out["overall_assessment_posture"] == "NOT_DETERMINABLE"
+    assert "not determinable" in out["posture_limitation"]
+
+
+# ── H-04 signed customer-safe projection ────────────────────────────────────
+
+
+def test_h04_projection_removes_diagnostics_and_restricted_identities() -> None:
+    intel = _run(
+        [_f("f1", "network_scan", "network.x", refs=("sr-1", "foreign-sr"))],
+        proposals={"f1": [{"framework": "NIST-AI-RMF", "control": "GOVERN 1.2"}]},
+    )
+    proj = ai.signed_projection(intel)
+    entry = next(e for e in proj["finding_inventory"] if e["finding_id"] == "f1")
+    assert "unresolved_evidence_ids" not in entry
+    assert entry["unresolved_evidence_count"] == 1
+    assert entry["evidence_scan_result_ids"] == ["sr-1"]
+    assert entry["control_relationships"] == []
+    assert entry["collector_suggestions_not_accepted"] == 1
+    assert proj["collector_suggestion_dispositions"] == {
+        "REJECTED_FRAMEWORK_NOT_SELECTED": 1
+    }
+    assert proj["full_result_fingerprint"] == intel["result_fingerprint"]
+    body = {k: v for k, v in proj.items() if k != "result_fingerprint"}
+    assert ai._fingerprint(body) == proj["result_fingerprint"]
+    assert "foreign-sr" not in json.dumps(proj)
+    # Customer-facing conclusions are unchanged by the projection.
+    for key in ("counts", "domain_results", "posture", "coverage"):
+        assert proj[key] == intel[key]
+    assert ai.engine_domain_results(proj) == ai.engine_domain_results(intel)

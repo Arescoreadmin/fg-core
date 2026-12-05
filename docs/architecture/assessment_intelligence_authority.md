@@ -23,10 +23,20 @@ The module is pure and deterministic, with no I/O. It is not a second report aut
 |---|---|---|
 | Domain taxonomy | `PROPOSED_DOMAIN_NAMES` | The 25 program domains, verbatim; a test binds them to `customer_one_program.yaml`. |
 | Finding → domain | `MAPPING_RULES` (`fg.c1.finding_mapping.v1`) | Keyed on the collector (`source_attribution`) and the canonical `finding_type`. Microsoft Graph findings match the canonical registry exactly. Free text never selects a rule. No rule → `REVIEW_REQUIRED`; there is no default domain. |
-| Finding → requirement | `evaluate_control_proposals` | Collector `framework_mappings` are untrusted proposals. A proposal is accepted only if the framework is selected, exactly one edition is ACTIVE and FINAL, applicability is established, the requirement is catalogued and the domain is in scope. The result is `RELATED_FINDING` / `PROFILE_SUPPLEMENTAL`, `NOT_EVALUATED`, never compliance. |
+| Finding → requirement | `evaluate_control_proposals` | A relationship exists only where an authorized semantic rule exists. The rule lives in the edition's `relationship_rules` as (mapping rule, requirement, rationale). It also needs: a selected framework, exactly one ACTIVE and FINAL edition, established applicability, a catalogued requirement, an in-scope domain, and evidence meeting the authority's expectation (provenance and point-in-time or period). A valid identifier is never a basis. Collector `framework_mappings` are untrusted: one matching an authorized relationship corroborates it, and any other is rejected or `REVIEW_REQUIRED_NO_SEMANTIC_BASIS`. An accepted relationship is `RELATED_FINDING` / `PROFILE_SUPPLEMENTAL` with `evaluated_requirement: false`, `NOT_EVALUATED` and an assessment-method limitation. It is never compliance. The official NIST AI RMF 1.0 edition has no rule yet (C1-GAP-0034, I-9). |
 | Results | `build_assessment_intelligence` | Domain results: `FAIL`, `INSUFFICIENT_EVIDENCE`, `BLOCKED`, `UNKNOWN`, `NOT_ASSESSED`, `NOT_IMPLEMENTED`, `REVIEW_REQUIRED`. `PASS` exists but nothing emits it until a control evaluation method exists (I-11). |
-| Posture | same | Highest canonical severity among active adverse findings. Evidence confidence and coverage are never inputs. An empty assessment is `NOT_ASSESSED`. |
+| Posture | `overall_posture` | Separate dimensions: **observed exposure**, from the highest canonical severity of active adverse findings; it establishes weaknesses only. **Overall assessment posture** is `NOT_ASSESSED`, or `NOT_DETERMINABLE` with reasons (coverage unknown, control effectiveness not evaluated, completeness not determinable, no organizational-risk context). `comprehensive_assurance` is always false. Confidence, coverage, completeness, control effectiveness and organizational risk are reported separately and never feed exposure. |
 | Coverage, completeness | same | Unknown populations stay `null` with a reason, and counts are reported alongside. Coverage is never computed over the assessed subset. |
+
+## 2a. Signed customer-safe projection
+
+The report stores `signed_projection(result)`, produced before signing and never after, because the signed body is what a customer receives after release.
+- **Replaced by counts:** collector mapping diagnostics (rejected or unreviewed suggestions; OPERATOR_ONLY) and unresolved evidence identities (which may name another engagement's or tenant's evidence; RESTRICTED).
+- **Kept:** findings, domains, rule identifiers and explanations, authorized relationships and every conclusion.
+- **Fingerprints:** `full_result_fingerprint` links the projection to the full result, which an operator can re-derive from persisted inputs.
+- **Classification:** every field's disclosure class is recorded in `FIELD_DISCLOSURE`.
+- **Founder decision (2026-12-05):** customer-safe rule identifiers and evidence-supported mapping explanations are authorized in the signed result. Operator-only diagnostics, reviewer identities, proprietary implementation logic, credentials, restricted evidence identifiers, unauthorized source metadata and cross-tenant information are not.
+- **#961 AC-03 stays open:** the pre-existing signed sections (`normalized_findings`, `report_proof`, record metadata) still expose `asset_id`, `compiled_by`, `evidence_envelope_id`, `evidence_ref_ids` and `source_attribution` in the customer report detail, identically to the pre-I-2 baseline. It must be reconciled before affected governed delivery paths are accepted. The assessment result adds none of these.
 
 ## 3. Framework editions and the extension interface
 
@@ -53,7 +63,9 @@ Adding an authority is a registry entry. Everything that differs between authori
 | `evaluation_semantics` | Risk-based, requirement-based, maturity, design, operating effectiveness, point-in-time, period-based, management-system, or certification preparation. |
 | `permitted_conclusions` | Must be a subset of `READINESS_GAP_ASSESSMENT` / `INTERNAL_EVALUATION`. Certification and attestation are refused. |
 | `required_reviewer_qualification`, `license_restriction` | Who may review, and any content licensing limit. |
-| `evidence_requirements` | Per-requirement minimum provenance (`NONE` < `VERIFIED_INTEGRITY_ONLY` < `VERIFIED_AUTHENTIC`). |
+| `evidence_requirements` | Per-requirement minimum provenance (`NONE` < `VERIFIED_INTEGRITY_ONLY` < `VERIFIED_AUTHENTIC`) and timing (`POINT_IN_TIME` or `PERIOD:<days>`; collector evidence is point-in-time). |
+| `relationship_rules` | Authorized semantic basis: (mapping rule id, requirement, rationale). |
+| `result_vocabulary` | The authority's result states once a method exists (e.g. MET/NOT_MET, maturity levels). Nothing is evaluated today. |
 
 `tests/test_assessment_multi_authority.py::test_10_new_authority_is_data_only` registers synthetic regulatory, management-system, certification and profile authorities and evaluates them with no source change.
 
@@ -82,4 +94,4 @@ The AI RMF 1.0 revision announced by NIST has no published content, so it is not
 - Two `dns_email` types in the synthetic journey (`weak_email_authentication`, `dnssec_absent`) are not collector vocabulary, so they correctly enter `REVIEW_REQUIRED`.
 - Grounded-claim wording ("… has a verified … governance deficiency", title-cased ids) is unchanged; it belongs to I-6.
 - The crosswalk vocabulary has no "conflicting" relationship type.
-- `assessment_intelligence`, including rule ids and rationale, is part of the signed body a customer receives after release. It contains no operator notes or reviewer identities.
+- The governance-report AI RMF catalog's internal titles diverge from the official text for 34 of 36 identifiers (C1-GAP-0034). The field-assessment path does not use them.

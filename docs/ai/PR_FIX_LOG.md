@@ -26964,3 +26964,12 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - No catalog content (I-9) and no assessment method (I-11).
   - No production access, migration or schema change.
   - Commercial gate NO_GO.
+
+## feat(assessment): FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001 — final hardening (PR #966)
+
+- **H-01:** posture is split into observed exposure (severity) and an overall assessment posture that is NOT_ASSESSED or NOT_DETERMINABLE with stated reasons; comprehensive assurance is never claimed. Confidence, coverage, completeness, control effectiveness and organizational risk are separate dimensions.
+- **H-02:** a finding relates to a requirement only through an authorized semantic rule on the edition, with sufficient evidence (provenance; point-in-time vs period). A valid identifier is never a basis; collector suggestions corroborate or go to REVIEW_REQUIRED. The official NIST AI RMF 1.0 edition has no rule yet, so nothing is related to it.
+- **H-04:** the signed body stores a customer-safe projection made before signing; operator diagnostics and unresolved evidence identities are reduced to counts. Founder decision 2026-12-05 authorizes rule identifiers and explanations. #961 AC-03 remains open (pre-existing operator fields, unchanged from baseline).
+- **H-05:** C1-GAP-0034 raised to P1: 34 of 36 governance-report AI RMF identifiers carry titles that do not match the official text.
+- **Root cause of the #965 H-05 intermittent failure:** `choose_disclosure_snapshot` cached states by `id()` while records arrive lazily and are held weakly by the ORM; a freed record's id could be reused by a later record, hiding a FINAL release. Evaluated records are now pinned; a deterministic regression test reproduces the old behaviour 200/200.
+- **H-08:** a report released by the pre-I-2 code verifies under I-2 with identical signed content (cross-codebase, PostgreSQL 18).

@@ -879,13 +879,69 @@ def framework_applicability(
 
 def _evidence_sufficiency(
     edition: FrameworkEdition, requirement: str, provenance: str
-) -> str:
-    minimum = dict(edition.evidence_requirements).get(requirement)
-    if minimum is None:
-        return "NOT_DEFINED"
+) -> tuple[str, str | None]:
+    """Authority-specific evidence sufficiency for a relationship.
+
+    Collector evidence is point-in-time: a requirement that needs evidence over
+    a period is never satisfied by it.
+    """
+    spec = next((r for r in edition.evidence_requirements if r[0] == requirement), None)
+    if spec is None:
+        return "NOT_DEFINED", None
+    minimum = spec[1] if len(spec) > 1 else "NONE"
+    timing = spec[2] if len(spec) > 2 else "POINT_IN_TIME"
+    if timing != "POINT_IN_TIME":
+        return "INSUFFICIENT_EVIDENCE", f"PERIOD_EVIDENCE_REQUIRED:{timing}"
     have = _PROVENANCE_RANK.get(provenance, 0)
     need = _PROVENANCE_RANK.get(minimum, len(_PROVENANCE_RANK))
-    return "SUFFICIENT_FOR_RELATIONSHIP" if have >= need else "INSUFFICIENT_EVIDENCE"
+    if have >= need:
+        return "SUFFICIENT_FOR_RELATIONSHIP", None
+    return "INSUFFICIENT_EVIDENCE", f"PROVENANCE_BELOW:{minimum}"
+
+
+METHOD_LIMITATION = (
+    "No assessment method exists for this requirement (I-11): the finding is "
+    "related to it; the requirement was not evaluated."
+)
+
+
+def _relationship_entry(
+    edition: FrameworkEdition | None,
+    *,
+    framework: str,
+    control: str,
+    state: str,
+    origin: str,
+    applicability: str | None,
+    mapping_rule_id: str | None = None,
+    rationale: str | None = None,
+    sufficiency: tuple[str, str | None] | None = None,
+) -> dict[str, Any]:
+    accepted = state == "ACCEPTED" and edition is not None
+    return {
+        "framework": framework,
+        "control_id": control,
+        "edition_id": edition.edition_id if edition else None,
+        "edition_kind": edition.kind if edition else None,
+        "authority_type": edition.authority_type if edition else None,
+        "parent_edition": edition.parent_edition if edition else None,
+        "applicability": applicability,
+        "origin": origin,
+        "state": state,
+        "mapping_rule_id": mapping_rule_id,
+        "rationale": rationale,
+        "relationship": (
+            ("PROFILE_SUPPLEMENTAL" if edition.kind == "PROFILE" else "RELATED_FINDING")
+            if accepted and edition is not None
+            else None
+        ),
+        "evaluated_requirement": False,
+        "evidence_sufficiency": sufficiency[0] if sufficiency else None,
+        "evidence_sufficiency_reason": sufficiency[1] if sufficiency else None,
+        "corroborated_by_collector": False,
+        "evaluation": "NOT_EVALUATED",
+        "assessment_method_limitation": METHOD_LIMITATION if accepted else None,
+    }
 
 
 def evaluate_control_proposals(
@@ -893,17 +949,22 @@ def evaluate_control_proposals(
     *,
     primary_domain: str | None,
     assessment_type: str,
+    mapping_rule_id: str | None = None,
     selected: Sequence[str] | None = None,
     editions: Sequence[FrameworkEdition] | None = None,
     determinations: Mapping[str, str] | None = None,
     evidence_provenance: str = "NONE",
 ) -> list[dict[str, Any]]:
-    """Validate collector-proposed requirement relationships for one finding.
+    """Requirement relationships for one finding.
 
-    Every authority goes through the same steps; what differs between
-    authorities (identifier format, domain scope, applicability basis,
-    evidence expectations) is read from its registry entry. An accepted
-    relationship is bound to the exact edition that validated it.
+    A relationship exists only where an ACTIVE edition of a selected, applicable
+    authority holds a semantic rule for the finding's mapping rule
+    (``relationship_rules``), the requirement is catalogued, the finding's
+    domain is in scope and the evidence meets the authority's expectation.
+    Collector-suggested mappings are untrusted: one that matches an authority
+    relationship corroborates it; any other is rejected or REVIEW_REQUIRED and
+    never creates a relationship. Every authority takes the same path; what
+    differs is read from its registry entry.
     """
     editions = _editions(editions)
     determinations = determinations or {}
@@ -911,13 +972,53 @@ def evaluate_control_proposals(
         selected_frameworks(assessment_type, editions) if selected is None else selected
     )
     out: dict[tuple[str, str, str], dict[str, Any]] = {}
+    derived: dict[tuple[str, str], tuple[str, str, str]] = {}
+
+    # ── Authority-derived relationships (the only source of ACCEPTED) ──
+    for framework in sorted(chosen):
+        edition, _reason = resolve_edition(framework, editions)
+        if edition is None or primary_domain is None or mapping_rule_id is None:
+            continue
+        applicability = edition_applicability(
+            edition, selected=True, determinations=determinations
+        )
+        if applicability != "APPLICABLE":
+            continue
+        if primary_domain not in _domain_scope(edition, editions):
+            continue
+        for rule_id, requirement, rationale in edition.relationship_rules:
+            if rule_id != mapping_rule_id or requirement not in edition.controls:
+                continue
+            sufficiency = _evidence_sufficiency(
+                edition, requirement, evidence_provenance
+            )
+            state = (
+                "REVIEW_REQUIRED_EVIDENCE_INSUFFICIENT"
+                if sufficiency[0] == "INSUFFICIENT_EVIDENCE"
+                else "ACCEPTED"
+            )
+            key = (framework, requirement, state)
+            derived[(framework, requirement)] = key
+            out[key] = _relationship_entry(
+                edition,
+                framework=framework,
+                control=requirement,
+                state=state,
+                origin="AUTHORITY_RULE",
+                applicability=applicability,
+                mapping_rule_id=rule_id,
+                rationale=rationale,
+                sufficiency=sufficiency,
+            )
+
+    # ── Collector suggestions: corroborate, or reject / review ──
     for proposal in proposals:
         if not isinstance(proposal, Mapping):
             continue
         raw_fw = str(proposal.get("framework") or "")
         raw_ctrl = str(proposal.get("control") or proposal.get("control_id") or "")
         framework = _canonical_framework(raw_fw, editions)
-        edition: FrameworkEdition | None = None
+        edition = None
         control = raw_ctrl
         applicability = None
         if framework is None:
@@ -943,36 +1044,22 @@ def evaluate_control_proposals(
                     state = "REJECTED_FINDING_UNMAPPED"
                 elif primary_domain not in _domain_scope(edition, editions):
                     state = "REJECTED_DOMAIN_OUTSIDE_FRAMEWORK_SCOPE"
+                elif (framework, control) in derived:
+                    out[derived[(framework, control)]]["corroborated_by_collector"] = (
+                        True
+                    )
+                    continue
                 else:
-                    state = "ACCEPTED"
+                    state = "REVIEW_REQUIRED_NO_SEMANTIC_BASIS"
         key = (framework or raw_fw, control, state)
-        accepted = state == "ACCEPTED" and edition is not None
-        out[key] = {
-            "framework": framework or raw_fw,
-            "control_id": control,
-            "edition_id": edition.edition_id if edition else None,
-            "edition_kind": edition.kind if edition else None,
-            "authority_type": edition.authority_type if edition else None,
-            "parent_edition": edition.parent_edition if edition else None,
-            "applicability": applicability,
-            "origin": "COLLECTOR_PROPOSED",
-            "state": state,
-            "relationship": (
-                (
-                    "PROFILE_SUPPLEMENTAL"
-                    if edition.kind == "PROFILE"
-                    else "RELATED_FINDING"
-                )
-                if accepted and edition is not None
-                else None
-            ),
-            "evidence_sufficiency": (
-                _evidence_sufficiency(edition, control, evidence_provenance)
-                if accepted and edition is not None
-                else None
-            ),
-            "evaluation": "NOT_EVALUATED",
-        }
+        out[key] = _relationship_entry(
+            edition,
+            framework=framework or raw_fw,
+            control=control,
+            state=state,
+            origin="COLLECTOR_PROPOSED",
+            applicability=applicability,
+        )
     return [out[k] for k in sorted(out)]
 
 
@@ -1161,6 +1248,7 @@ def build_assessment_intelligence(
                     proposals.get(fid, ()),
                     primary_domain=primary,
                     assessment_type=assessment_type,
+                    mapping_rule_id=rule.rule_id if rule else None,
                     selected=selected,
                     editions=editions,
                     determinations=applicability_determinations,
@@ -1282,14 +1370,16 @@ def build_assessment_intelligence(
         key=lambda s: _SEVERITY_RANK[s],
         default=None,
     )
+    # Observed exposure: what the findings establish. It is never a statement
+    # about the organization as a whole (see overall_assessment_posture).
     if worst is not None:
-        posture = f"{worst.upper()}_EXPOSURE_IDENTIFIED"
+        exposure = f"{worst.upper()}_EXPOSURE_IDENTIFIED"
     elif accepted_all:
-        posture = "RESIDUAL_ACCEPTED_RISK_ONLY"
+        exposure = "RESIDUAL_ACCEPTED_RISK_ONLY"
     elif coverage_scans:
-        posture = "NO_ADVERSE_FINDINGS_IN_COLLECTED_SCOPE"
+        exposure = "NO_ADVERSE_FINDINGS_IN_COLLECTED_SCOPE"
     else:
-        posture = "NOT_ASSESSED"
+        exposure = "NOT_ASSESSED"
 
     # ── Coverage ──
     states = [d["result"] for d in domain_results if d["domain_id"] != UNMAPPED_DOMAIN]
@@ -1444,13 +1534,12 @@ def build_assessment_intelligence(
             determinations=applicability_determinations,
         ),
         "domain_results": domain_results,
-        "posture": {
-            "state": posture,
-            "basis": (
-                "Highest canonical severity among active adverse findings; "
-                "evidence confidence and coverage are never inputs."
-            ),
-        },
+        "posture": overall_posture(
+            exposure=exposure,
+            coverage=coverage,
+            evidence_completeness=evidence_completeness,
+            active_adverse=len(active_all),
+        ),
         "confidence": {
             "semantics": (
                 "Reliability of the evidence behind each finding (report_proof "
@@ -1472,6 +1561,60 @@ def build_assessment_intelligence(
     }
     body["result_fingerprint"] = _fingerprint(body)
     return body
+
+
+def overall_posture(
+    *,
+    exposure: str,
+    coverage: Mapping[str, Any],
+    evidence_completeness: Mapping[str, Any],
+    active_adverse: int,
+) -> dict[str, Any]:
+    """Distinct posture dimensions; organizational security is never inferred.
+
+    Severity establishes observed weaknesses. A comprehensive conclusion would
+    need known assessment coverage, evaluated control effectiveness, known
+    evidence completeness and business context; while any is missing the
+    overall posture is NOT_DETERMINABLE (or NOT_ASSESSED when nothing was
+    collected), and observed findings stay visible either way.
+    """
+    reasons: list[str] = []
+    if coverage["domain"]["percentage"] is None:
+        reasons.append("ASSESSMENT_COVERAGE_UNKNOWN")
+    if coverage["control"]["evaluated_controls"] == 0:
+        reasons.append("CONTROL_EFFECTIVENESS_NOT_EVALUATED")
+    if evidence_completeness["status"] == "NOT_DETERMINABLE":
+        reasons.append("EVIDENCE_COMPLETENESS_NOT_DETERMINABLE")
+    reasons.append("ORGANIZATIONAL_RISK_CONTEXT_ABSENT")
+    if exposure == "NOT_ASSESSED":
+        overall = "NOT_ASSESSED"
+    elif reasons:
+        overall = "NOT_DETERMINABLE"
+    else:  # pragma: no cover - unreachable until I-11 evaluation exists
+        overall = "REVIEW_REQUIRED"
+    return {
+        "observed_exposure": exposure,
+        "observed_exposure_basis": (
+            "Highest canonical severity among active adverse findings. Establishes "
+            "observed weaknesses only; evidence confidence and coverage are never "
+            "inputs."
+        ),
+        "active_adverse_findings": active_adverse,
+        "overall_assessment_posture": overall,
+        "overall_not_determinable_reasons": reasons
+        if overall != "NOT_ASSESSED"
+        else [],
+        "comprehensive_assurance": False,
+        "assessment_coverage": (
+            "NOT_DETERMINABLE"
+            if coverage["domain"]["percentage"] is None
+            else coverage["domain"]["percentage"]
+        ),
+        "evidence_completeness": evidence_completeness["status"],
+        "control_effectiveness": "NOT_EVALUATED",
+        "organizational_risk": "NOT_DETERMINABLE",
+        "evidence_confidence": "REPORTED_SEPARATELY (confidence section)",
+    }
 
 
 def engine_domain_results(intelligence: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -1497,7 +1640,7 @@ def engine_domain_results(intelligence: Mapping[str, Any]) -> dict[str, dict[str
                 ref
                 for e in active
                 for ref in e["evidence_scan_result_ids"]
-                if ref not in e["unresolved_evidence_ids"]
+                if ref not in e.get("unresolved_evidence_ids", ())
             }
         )
         out[d["domain_id"]] = {
@@ -1555,12 +1698,21 @@ def bind_summary_to_posture(
     canonical statement.
     """
     out = dict(summary)
-    state = intelligence["posture"]["state"]
-    override = _POSTURE_SUMMARY.get(state)
+    posture = intelligence["posture"]
+    exposure = posture["observed_exposure"]
+    override = _POSTURE_SUMMARY.get(exposure)
     if override is not None:
         out["risk_posture"], out["narrative"] = override
         out["key_concerns"] = []
-    out["canonical_posture"] = state
+    out["canonical_posture"] = exposure
+    out["overall_assessment_posture"] = posture["overall_assessment_posture"]
+    if posture["overall_assessment_posture"] == "NOT_DETERMINABLE":
+        out["posture_limitation"] = (
+            "Observed findings establish weaknesses; overall security posture is "
+            "not determinable ("
+            + ", ".join(posture["overall_not_determinable_reasons"])
+            + ")."
+        )
     return out
 
 
@@ -1600,3 +1752,71 @@ def confidence_section(
         "control_coverage_status": "NOT_DETERMINABLE",
         "calculation_version": CALCULATION_VERSION,
     }
+
+
+# ---------------------------------------------------------------------------
+# Signed, customer-safe projection (H-04)
+# ---------------------------------------------------------------------------
+
+PROJECTION_VERSION = "fg.assessment_intelligence.signed_projection.v1"
+
+# Disclosure class of every field the authority emits. The signed report body
+# is what a customer receives after release (#961 release authority), so only
+# CUSTOMER_SAFE content is placed in it; the rest is replaced by counts before
+# signing and stays reproducible from persisted inputs (full_result_fingerprint).
+# Founder decision 2026-12-05 (PR #966): customer-safe mapping rule identifiers
+# and evidence-supported mapping explanations are authorized in the signed
+# result; operator-only diagnostics, reviewer identities, proprietary
+# implementation logic, credentials, restricted evidence identifiers,
+# unauthorized source metadata and cross-tenant information are not.
+FIELD_DISCLOSURE: dict[str, str] = {
+    "schema_version": "CUSTOMER_SAFE",
+    "versions": "CUSTOMER_SAFE",
+    "scope": "CUSTOMER_SAFE (own tenant and engagement)",
+    "finding_inventory[].finding_id/source/finding_type/severity/status/treatment": "CUSTOMER_SAFE",
+    "finding_inventory[].finding_class/mapping_state/primary_domain/secondary_domains/rule_id/registry_code": "CUSTOMER_SAFE",
+    "finding_inventory[].uncertainty_reason": "CUSTOMER_SAFE (explains why review is required)",
+    "finding_inventory[].confidence_effective/evidence_provenance": "CUSTOMER_SAFE (already in report_proof)",
+    "finding_inventory[].evidence_scan_result_ids (resolved only)": "CUSTOMER_SAFE (already in report_proof)",
+    "finding_inventory[].unresolved_evidence_ids": "RESTRICTED (may identify another engagement's or tenant's evidence) — count only",
+    "finding_inventory[].control_relationships (AUTHORITY_RULE)": "CUSTOMER_SAFE (rule id, rationale, edition)",
+    "finding_inventory[].control_relationships (COLLECTOR_PROPOSED, not accepted)": "OPERATOR_ONLY (internal mapping diagnostics) — count only",
+    "finding_inventory[].duplicate_of": "CUSTOMER_SAFE",
+    "mapping_rules_applied": "CUSTOMER_SAFE (rule id and evidence-supported explanation; founder-authorized disclosure policy, 2026-12-05)",
+    "counts/domain_results/posture/confidence/coverage/evidence_completeness/limitations": "CUSTOMER_SAFE",
+    "framework_applicability": "CUSTOMER_SAFE",
+    "result_fingerprint/full_result_fingerprint": "CUSTOMER_SAFE (digests only)",
+}
+
+
+def signed_projection(intelligence: Mapping[str, Any]) -> dict[str, Any]:
+    """The customer-safe form stored in the signed report body.
+
+    Applied before signing, never after: the signature covers exactly this
+    content. Operator diagnostics are reduced to counts; the full result's
+    fingerprint lets an operator re-derive and verify them.
+    """
+    proj = json.loads(json.dumps(intelligence))
+    dispositions: dict[str, int] = {}
+    for entry in proj["finding_inventory"]:
+        unresolved = set(entry.pop("unresolved_evidence_ids", []))
+        entry["evidence_scan_result_ids"] = [
+            r for r in entry["evidence_scan_result_ids"] if r not in unresolved
+        ]
+        entry["unresolved_evidence_count"] = len(unresolved)
+        kept = []
+        for rel in entry["control_relationships"]:
+            if rel["origin"] == "AUTHORITY_RULE":
+                kept.append(rel)
+            else:
+                dispositions[rel["state"]] = dispositions.get(rel["state"], 0) + 1
+        entry["collector_suggestions_not_accepted"] = sum(
+            1 for r in entry["control_relationships"] if r["origin"] != "AUTHORITY_RULE"
+        )
+        entry["control_relationships"] = kept
+    proj["collector_suggestion_dispositions"] = dict(sorted(dispositions.items()))
+    proj["projection"] = PROJECTION_VERSION
+    proj["full_result_fingerprint"] = intelligence["result_fingerprint"]
+    proj.pop("result_fingerprint", None)
+    proj["result_fingerprint"] = _fingerprint(proj)
+    return proj

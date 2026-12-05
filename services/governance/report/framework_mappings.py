@@ -766,7 +766,16 @@ class FrameworkEdition:
     effective_to: str | None = None
     # requirement id -> minimum evidence provenance for a relationship to be
     # supported (NONE < VERIFIED_INTEGRITY_ONLY < VERIFIED_AUTHENTIC).
-    evidence_requirements: tuple[tuple[str, str], ...] = ()
+    # requirement id -> (minimum provenance, evidence timing). Timing is
+    # POINT_IN_TIME or PERIOD:<days>; collector evidence is point-in-time.
+    evidence_requirements: tuple[tuple[str, ...], ...] = ()
+    # Authorized semantic basis for finding -> requirement relationships:
+    # (mapping rule id, requirement id, rationale). A relationship exists only
+    # when such a rule exists; a valid identifier alone is never a basis.
+    relationship_rules: tuple[tuple[str, str, str], ...] = ()
+    # Result vocabulary this authority's evaluation would use once an
+    # assessment method exists (I-11). Nothing is evaluated today.
+    result_vocabulary: tuple[str, ...] = ("NOT_EVALUATED",)
 
     def to_dict(self) -> dict[str, object]:
         out = {k: getattr(self, k) for k in self.__dataclass_fields__}
@@ -781,6 +790,8 @@ class FrameworkEdition:
         out["applicability_criteria"] = list(self.applicability_criteria)
         out["permitted_conclusions"] = list(self.permitted_conclusions)
         out["evidence_requirements"] = [list(p) for p in self.evidence_requirements]
+        out["relationship_rules"] = [list(r) for r in self.relationship_rules]
+        out["result_vocabulary"] = list(self.result_vocabulary)
         return out
 
 
@@ -861,6 +872,11 @@ FRAMEWORK_EDITIONS: tuple[FrameworkEdition, ...] = (
         selected_by_assessment_types=frozenset({"ai_governance"}),
         evaluation_semantics="RISK_BASED",
         license_restriction="US Government work; public",
+        # No relationship rule: none of the collector-suggested subcategories
+        # matches the official text for the observed condition (e.g. AI
+        # inventory is GOVERN 1.6, third-party AI risk GOVERN 6.1, neither
+        # catalogued). Reviewed content is I-9 (C1-GAP-0034).
+        relationship_rules=(),
     ),
     FrameworkEdition(
         edition_id="NIST-AI-600-1@2024-07",

@@ -20,8 +20,18 @@ from services.field_assessment import assessment_intelligence as ai
 from services.governance.report import framework_mappings as fm
 
 T, E = "tenant-a", "eng-1"
-RMF_1 = next(e for e in fm.FRAMEWORK_EDITIONS if e.edition_id == "NIST-AI-RMF@1.0")
+RMF_1_REAL = next(e for e in fm.FRAMEWORK_EDITIONS if e.edition_id == "NIST-AI-RMF@1.0")
+# The real edition has no semantic relationship rule (H-02). The mechanism is
+# exercised with a SYNTHETIC rule on a test copy; it is not reviewed NIST content.
+RMF_1 = dataclasses.replace(
+    RMF_1_REAL,
+    relationship_rules=(
+        ("SRC-AI-TOOL-001", "GOVERN 1.2", "SYNTHETIC test basis"),
+        ("SRC-AI-TOOL-001", "GOVERN 9.9", "SYNTHETIC test basis"),
+    ),
+)
 GAI = next(e for e in fm.FRAMEWORK_EDITIONS if e.framework == "NIST-AI-600-1")
+BASE = tuple(RMF_1 if e is RMF_1_REAL else e for e in fm.FRAMEWORK_EDITIONS)
 
 RMF_NEXT = dataclasses.replace(
     RMF_1,
@@ -42,7 +52,7 @@ RMF_NEXT = dataclasses.replace(
 
 def _with(*editions: fm.FrameworkEdition) -> tuple[fm.FrameworkEdition, ...]:
     ids = {e.edition_id for e in editions}
-    return tuple(e for e in fm.FRAMEWORK_EDITIONS if e.edition_id not in ids) + editions
+    return tuple(e for e in BASE if e.edition_id not in ids) + editions
 
 
 def _finding(fid: str = "f1") -> dict[str, Any]:
@@ -91,7 +101,7 @@ def _run(
         if proposals is not None
         else {"f1": [{"framework": "NIST-AI-RMF", "control": "GOVERN 1.2"}]},
         evidence_ids={"sr-1"},
-        editions=editions,
+        editions=BASE if editions is None else editions,
         selected=selected,
     )
 
@@ -107,6 +117,7 @@ def _conclusions(intel: dict[str, Any]) -> Any:
 
 
 def test_official_editions_record_publication_and_activation_separately() -> None:
+    assert RMF_1_REAL.relationship_rules == ()  # no unreviewed semantic basis
     assert RMF_1.publication_status == "FINAL" and RMF_1.activation_status == "ACTIVE"
     assert RMF_1.official_element_count == len(fm.NIST_AI_RMF_1_0_SUBCATEGORIES) == 72
     assert RMF_1.controls <= fm.NIST_AI_RMF_1_0_SUBCATEGORIES
@@ -177,7 +188,10 @@ def test_4_an_unapproved_profile_cannot_alter_conclusions() -> None:
     )
     assert _rels(with_profile)[0]["state"] == "REJECTED_EDITION_NOT_ACTIVE"
     assert _conclusions(with_profile) == _conclusions(base)
-    assert ai.accepted_framework_summary(with_profile) == {}
+    assert ai.accepted_framework_summary(with_profile) == (
+        ai.accepted_framework_summary(base)
+    )
+    assert "NIST-AI-600-1" not in ai.accepted_framework_summary(with_profile)
 
 
 def _approved_profile() -> fm.FrameworkEdition:
@@ -186,6 +200,7 @@ def _approved_profile() -> fm.FrameworkEdition:
         edition_id="NIST-AI-600-1@SYNTHETIC",
         activation_status="ACTIVE",
         controls=frozenset({"GV-SYNTHETIC-001"}),
+        relationship_rules=(("SRC-AI-TOOL-001", "GV-SYNTHETIC-001", "SYNTHETIC"),),
     )
 
 

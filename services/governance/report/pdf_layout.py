@@ -1050,11 +1050,19 @@ def domain_results_story(
         out.append(p(DOMAIN_SECTION_ABSENT, body))
         return out
     counts = intel.get("counts") or {}
-    posture = (intel.get("posture") or {}).get("state", "")
+    posture_block = intel.get("posture") or {}
+    posture = posture_block.get("observed_exposure", "")
+    overall = posture_block.get("overall_assessment_posture", "")
+    overall_reasons = ", ".join(
+        posture_block.get("overall_not_determinable_reasons") or []
+    )
     versions = intel.get("versions") or {}
     out.append(
         p(
-            f"<b>Canonical posture:</b> {esc(posture)}. "
+            f"<b>Observed exposure:</b> {esc(posture)}. "
+            f"<b>Overall assessment posture:</b> {esc(overall)}"
+            + (f" ({esc(overall_reasons)})" if overall_reasons else "")
+            + ". "
             f"<b>Findings:</b> {counts.get('canonical_findings', 0)} canonical "
             f"({counts.get('duplicates_collapsed', 0)} duplicate(s) collapsed); "
             f"{counts.get('mapped', 0)} mapped to a domain; "
@@ -1129,6 +1137,23 @@ def domain_results_story(
             )
             + ". Related findings are not a compliance determination, certification "
             "or attestation.",
+            small,
+        )
+    )
+    by_edition = ctrl.get("by_edition") or {}
+    out.append(
+        p(
+            "<b>Related requirements:</b> "
+            + (
+                "; ".join(
+                    f"{esc(ed)}: {v.get('related_requirements', 0)} related, "
+                    f"{v.get('evaluated_requirements', 0)} evaluated"
+                    for ed, v in sorted(by_edition.items())
+                )
+                if by_edition
+                else "none (no authorized relationship rule applies)"
+            )
+            + ".",
             small,
         )
     )
