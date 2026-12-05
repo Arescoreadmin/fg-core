@@ -9568,3 +9568,24 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 **Pre-existing defects proposed separately:** C1-GAP-0028, 0029, 0030 and 0031.
 
 **No migration, no workflow change.**
+
+## 2026-12-05 - fix(postgres): schema and tenant transaction integrity (FG-C1-PG-RUNTIME-INTEGRITY-001, C1-GAP-0028/0029)
+
+**Scope:**
+- `api/field_assessment.py`: `_resolve_caller_tenant` binds the request session for its lifetime to the server-resolved, actor-checked tenant (`api.db.bind_tenant_session`, transaction-local `set_config` re-applied at each transaction start of that Session only).
+- `api/db_models_governance_report.py`: report content columns are JSONB on PostgreSQL.
+- **Migration 0215** (forward-only, governed runner, 5 s lock timeout):
+  - converts `json` report columns to `jsonb` only when every report keeps its verification identity;
+  - otherwise aborts with nothing applied;
+  - re-checks the column types, NOT NULL, RLS + FORCE RLS and the immutability trigger.
+- **CI workflow change:** `.github/workflows/ci.yml` PostgreSQL 16 and 18 proof steps run `tests/test_pg_runtime_integrity_postgres.py` and `tests/test_report_jsonb_migration_postgres.py`.
+- Structural guard `tools/ci/check_tenant_transaction_context.py` (fg-security lane via INV-TENANT-TXN-001).
+
+**Security effect:**
+- Committed Field Assessment writes no longer answer 500 under forced RLS.
+- The tenant never comes from client input.
+- Pooled connections never carry a tenant.
+- Report QA approval works on PostgreSQL without weakening the immutability trigger or RLS.
+- No report is re-signed or re-hashed.
+
+**Not changed:** release authorization, runtime role separation, legacy grant sessions (C1-GAP-0030, D-9), production state (NOT_VERIFIED; no production migration).

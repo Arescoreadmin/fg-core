@@ -26880,3 +26880,31 @@ qualification, or governed-delivery semantics changed. Focused proof is in
     - C1-GAP-0002 is PENDING with PR #961; every other gap is NOT_STARTED.
     - The added set is exactly {0027, 0028..0031}, each with its priority and PROPOSED directive.
     - Selection leads with C1-GAP-0001 and never re-proposes C1-GAP-0002.
+
+## fix(postgres): FG-C1-PG-RUNTIME-INTEGRITY-001 — schema and tenant transaction integrity (C1-GAP-0028, C1-GAP-0029)
+
+- **Root cause 1 (C1-GAP-0028):**
+  - The ORM declared `governance_reports.report_json` and `section_hashes` as generic JSON.
+  - `construct_schema` runs `create_all` before migrations, so 0055 and 0064 never applied their JSONB.
+  - The 0083 immutability trigger then failed on `json = json`, so QA approval returned 500.
+  - Reproduced on `c90ffe0db`, PostgreSQL 16.13 and 18.4.
+- **Fix 1:**
+  - The ORM declares a PostgreSQL JSONB variant.
+  - Migration 0215 converts `json` to `jsonb` after a recursive identity preflight. It aborts with nothing applied on exponent-form floats, negative zero, duplicate keys, unsupported types, dependent views or lock timeout.
+  - No-op without rewrite when the column is already JSONB.
+  - Declares compatibility with head 0214.
+- **Root cause 2 (C1-GAP-0029):**
+  - The RLS tenant setting is transaction-local.
+  - Fifteen routes accessed the session after commit (refresh, or a lazy reload of expired attributes) without a tenant, and answered 500 after the mutation had committed.
+- **Fix 2:**
+  - `_resolve_caller_tenant` binds `request.state.db_session` for its lifetime through the existing `api.db.bind_tenant_session`, with the tenant from server-side authentication checked against the actor.
+  - Structural guard `tools/ci/check_tenant_transaction_context.py` (TTC001–TTC004).
+- **Tests:**
+  - `tests/test_pg_runtime_integrity_postgres.py`: all 15 sites, tenant integrity, concurrency, pool hygiene, single recording.
+  - `tests/test_report_jsonb_migration_postgres.py`: upgrade with identity preservation, fail-closed cases, retry, compatibility.
+  - `tests/security/test_tenant_transaction_context_guard.py`.
+  - The disclosure PostgreSQL fixture no longer aligns the column; it asserts JSONB.
+- **Test maintenance:** the release-authority suites derive the head and the next synthetic migration version from the repository. They had hard-coded 0214 as head and used 0215 as a free synthetic slot.
+- **Not changed:**
+  - C1-GAP-0030: legacy grant sessions still fail closed; founder decision D-9 needed.
+  - No production action.

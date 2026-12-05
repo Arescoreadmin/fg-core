@@ -100,22 +100,35 @@ def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
     FG-C1-PORTAL-RELEASE-BOUNDARY-001 (PR #961) moves its gap C1-GAP-0002
     from AUTHORIZED to PR_OPEN with independent acceptance PENDING (never
     ACCEPTED by an author), and registers four evidence-backed DISCOVERED gaps
-    (C1-GAP-0028..0031) under proposed, unauthorized directives."""
+    (C1-GAP-0028..0031) under proposed, unauthorized directives.
+
+    FG-C1-PG-RUNTIME-INTEGRITY-001 reconciles the merged #961: C1-GAP-0002 is
+    INDEPENDENT_VALIDATION_PENDING (independent review CONDITIONAL, never
+    ACCEPTED); it repairs C1-GAP-0028 and C1-GAP-0029 as REPAIR-class work,
+    triages C1-GAP-0030 (founder decision D-9) and C1-GAP-0031 (I-13), and
+    registers C1-GAP-0032 from its inventory."""
     program, register, authority = _load()
     assert register["audit_status"] == "AUDITED"
     assert register["gaps"] and register["capability_matrix"]
     by_status: dict[str, set[str]] = {}
     for g in register["gaps"]:
         by_status.setdefault(g["status"], set()).add(g["id"])
-    assert set(by_status) <= {"TRIAGED", "AUTHORIZED", "PR_OPEN", "DISCOVERED"}
+    assert set(by_status) <= {
+        "TRIAGED",
+        "AUTHORIZED",
+        "IMPLEMENTING",
+        "PR_OPEN",
+        "INDEPENDENT_VALIDATION_PENDING",
+        "DISCOVERED",
+    }
     assert by_status.get("AUTHORIZED", set()) == set()
-    assert by_status.get("PR_OPEN", set()) == {"C1-GAP-0002", "C1-GAP-0023"}
-    assert by_status.get("DISCOVERED", set()) == {
+    assert by_status.get("INDEPENDENT_VALIDATION_PENDING") == {"C1-GAP-0002"}
+    assert by_status.get("IMPLEMENTING", set()) | by_status.get("PR_OPEN", set()) == {
+        "C1-GAP-0023",
         "C1-GAP-0028",
         "C1-GAP-0029",
-        "C1-GAP-0030",
-        "C1-GAP-0031",
     }
+    assert by_status.get("DISCOVERED", set()) == {"C1-GAP-0032"}
     by_id = {g["id"]: g for g in register["gaps"]}
     assert by_id["C1-GAP-0002"]["independent_acceptance_status"] == "PENDING"
     assert by_id["C1-GAP-0002"]["assigned_pr"] == "#961"
@@ -145,8 +158,9 @@ def test_audit_baseline_is_preserved_by_reconciliation() -> None:
         "C1-GAP-0029",
         "C1-GAP-0030",
         "C1-GAP-0031",
+        "C1-GAP-0032",
     }
-    discovered = {
+    found_by_961 = {
         "C1-GAP-0028": ("P1", "FG-C1-PG-RUNTIME-INTEGRITY-001"),
         "C1-GAP-0029": ("P1", "FG-C1-PG-RUNTIME-INTEGRITY-001"),
         "C1-GAP-0030": ("P2", "FG-C1-PG-RUNTIME-INTEGRITY-001"),
@@ -155,16 +169,24 @@ def test_audit_baseline_is_preserved_by_reconciliation() -> None:
     proposed = {
         d["id"]: d for d in program["implementation_roadmap"]["proposed_directives"]
     }
-    for gid, (prio, directive) in discovered.items():
+    for gid, (prio, directive) in found_by_961.items():
         g = gaps[gid]
-        assert (g["priority"], g["assigned_directive"], g["status"]) == (
-            prio,
-            directive,
-            "DISCOVERED",
-        )
+        assert (g["priority"], g["assigned_directive"]) == (prio, directive)
         assert g["source_evidence"] and "PR #961" in g["description"]
-        assert proposed[directive]["status"] == "PROPOSED"
         assert gid in proposed[directive]["source_gaps"]
+        assert proposed[directive]["status"] != "AUTHORIZED"  # never next_sequence
+    assert gaps["C1-GAP-0030"]["status"] == "TRIAGED"
+    assert gaps["C1-GAP-0030"]["founder_decision_ref"] == "D-9"
+    assert gaps["C1-GAP-0031"]["status"] == "TRIAGED"
+    assert proposed["FG-C1-RELEASE-WITHDRAWAL-001"]["status"] == "PROPOSED"
+    assert "REPAIR" in proposed["FG-C1-PG-RUNTIME-INTEGRITY-001"]["status"]
+    g32 = gaps["C1-GAP-0032"]
+    assert (g32["priority"], g32["status"], g32["assigned_directive"]) == (
+        "P2",
+        "DISCOVERED",
+        None,
+    )
+    assert "FG-C1-PG-RUNTIME-INTEGRITY-001" in g32["description"]
     assert register["retired_gaps"] == []
     audit_priorities = [gaps[f"C1-GAP-{n:04d}"]["priority"] for n in range(1, 27)]
     assert {p: audit_priorities.count(p) for p in set(audit_priorities)} == {
@@ -203,7 +225,6 @@ def test_merged_next_items_are_reconciled_without_claiming_acceptance() -> None:
     assert [e["id"] for e in authority["next_sequence"]] == [
         "CUSTOMER-ZERO-RUN3-HUMAN-COST-REVIEW-001",
         "L14",
-        "FG-C1-PORTAL-RELEASE-BOUNDARY-001",
     ]
     completed = {e["id"]: e for e in authority["completed"]}
     for item, prs, sha in (
@@ -220,11 +241,17 @@ def test_merged_next_items_are_reconciled_without_claiming_acceptance() -> None:
 
 def test_first_engineering_authorization_is_bounded() -> None:
     program, _, authority = _load()
+    # Merged as #961 and reconciled into completed by
+    # FG-C1-PG-RUNTIME-INTEGRITY-001; its bounded authorization is preserved.
     entry = next(
         e
-        for e in authority["next_sequence"]
+        for e in authority["completed"]
         if e["id"] == "FG-C1-PORTAL-RELEASE-BOUNDARY-001"
     )
+    assert entry["prs"] == ["#961"]
+    assert entry["merged_sha"].startswith("c90ffe0db")
+    assert entry["independent_acceptance"].startswith("CONDITIONAL")
+    assert entry["production_acceptance"] == "NOT_VERIFIED"
     assert entry["source_gaps"] == ["C1-GAP-0002"] and entry["milestone"] == "C1-05"
     assert entry["priority"].startswith("P0")
     assert "Effective only on" in entry["authorized_by"]
@@ -239,9 +266,14 @@ def test_first_engineering_authorization_is_bounded() -> None:
     ):
         assert kept in entry["scope"]
     assert "Does NOT authorize portal" in entry["scope"]
-    authorized = {e["id"] for e in authority["next_sequence"]}
-    proposed = program["implementation_roadmap"]["proposed_directives"]
-    assert {d["id"] for d in proposed} & authorized == {
+    # No proposed directive is authorized through next_sequence (I-12 runs as
+    # REPAIR-class defect repair); the only one ever authorized is I-1, now
+    # completed.
+    proposed = {
+        d["id"] for d in program["implementation_roadmap"]["proposed_directives"]
+    }
+    assert proposed & {e["id"] for e in authority["next_sequence"]} == set()
+    assert proposed & {e["id"] for e in authority["completed"]} == {
         "FG-C1-PORTAL-RELEASE-BOUNDARY-001"
     }
 

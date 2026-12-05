@@ -165,9 +165,11 @@
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-PORTAL-RELEASE-BOUNDARY-001",
       "assigned_pr": "#961",
-      "status": "PR_OPEN",
+      "status": "INDEPENDENT_VALIDATION_PENDING",
       "independent_acceptance_status": "PENDING",
-      "independent_acceptance_evidence": [],
+      "independent_acceptance_evidence": [
+        "~/Projects/frostgate-audits/POST-961-INDEPENDENT-ACCEPTANCE/20261205T013903Z (221 files, SHA256SUMS verified 2026-12-05 by FG-C1-PG-RUNTIME-INTEGRITY-001): validated commit c90ffe0db3f8d5e0a2fe18856e10e875a08939a6, tree 7bf6174bab59faf246076ed0ae34a516e365970f; technical execution COMPLETE; recommendation CONDITIONAL (not ACCEPTED); AC-03 PARTIAL (signed-body attribution review); production acceptance NOT_VERIFIED; commercial gate NO_GO"
+      ],
       "production_evidence": [],
       "owner": "Engineering (founder authorizes)",
       "scope_disposition": "IN_SCOPE",
@@ -227,7 +229,9 @@
         "Positive FINAL paths use the test qualification helper (C1-GAP-0012); no live signed qualification in synthetic runs",
         "Pre-existing PostgreSQL defects proposed separately: report_json json/jsonb drift breaks QA approval on construct_schema databases (C1-GAP-0028); 15 operator write routes still refresh without tenant re-binding (C1-GAP-0029); legacy grant sessions do not validate on PostgreSQL (C1-GAP-0030)",
         "Observations, scan results, evidence and questionnaires are withheld from portal origin pending reviewed projections (I-7)",
-        "Non-engagement portal surfaces (portal/*, governance/assets/*) are BFF prefix-forwarded outside the engagement disclosure registry; the hardening probe found no finding or report data in them before release"
+        "Non-engagement portal surfaces (portal/*, governance/assets/*) are BFF prefix-forwarded outside the engagement disclosure registry; the hardening probe found no finding or report data in them before release",
+        "Merged as #961 (c90ffe0db). Independent review recommendation CONDITIONAL: AC-03 signed-body attribution PARTIAL; populated non-engagement governance read authorization unverified; production BFF credential transition, deployment containment and real OIDC browser acceptance outstanding; release withdrawal missing (C1-GAP-0031)",
+        "The PostgreSQL disclosure proof aligned report_json to JSONB in its fixture; FG-C1-PG-RUNTIME-INTEGRITY-001 (C1-GAP-0028) removes the alignment and asserts JSONB (pending merge)"
       ],
       "implementation_evidence": [
         "services/field_assessment/customer_disclosure.py (registry, classifier, snapshot chooser, projections)",
@@ -1553,7 +1557,7 @@
     {
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_pr": null,
-      "status": "DISCOVERED",
+      "status": "IMPLEMENTING",
       "independent_acceptance_status": "NOT_STARTED",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
@@ -1602,13 +1606,22 @@
       "assigned_directive": "FG-C1-PG-RUNTIME-INTEGRITY-001",
       "production_acceptance_status": "NOT_STARTED",
       "remaining_limitations": [
-        "Production column type NOT_VERIFIED"
+        "Production column type NOT_VERIFIED; migration 0215 not applied to production (requires the signed release process; not authorized here)",
+        "A historical report holding an exponent-form float without a fraction, negative zero or duplicate object keys blocks 0215 by design (identity would change); remediation needs an operator decision, never silent re-signing",
+        "Author evidence only; independent acceptance NOT_STARTED"
+      ],
+      "implementation_evidence": [
+        "api/db_models_governance_report.py (report_json, section_hashes: JSON with a PostgreSQL JSONB variant)",
+        "migrations/postgres/0215_governance_report_jsonb_integrity.sql (json -> jsonb only when every report keeps its verification identity; aborts with nothing applied otherwise)",
+        "tests/test_report_jsonb_migration_postgres.py (upgrade with identity preservation, no-op without rewrite, fail-closed cases, lock timeout, retry)",
+        "tests/test_pg_runtime_integrity_postgres.py (fresh construct_schema JSONB, QA and version approval on the restricted role, immutability)",
+        "~/Projects/frostgate-audits/FG-C1-PG-RUNTIME-INTEGRITY-001/20261205T035500Z (baseline reproduction PG16.13/PG18.4; repair evidence)"
       ]
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_pr": null,
-      "status": "DISCOVERED",
+      "status": "IMPLEMENTING",
       "independent_acceptance_status": "NOT_STARTED",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
@@ -1651,18 +1664,27 @@
       ],
       "assigned_directive": "FG-C1-PG-RUNTIME-INTEGRITY-001",
       "production_acceptance_status": "NOT_STARTED",
-      "remaining_limitations": []
+      "remaining_limitations": [
+        "Commit/rollback-then-access sequences outside Field Assessment are registered separately (C1-GAP-0032), not repaired here",
+        "Author evidence only; independent acceptance NOT_STARTED; production behaviour NOT_VERIFIED"
+      ],
+      "implementation_evidence": [
+        "api/field_assessment.py (_resolve_caller_tenant -> _bind_request_session_tenant -> api.db.bind_tenant_session: the request session keeps the server-resolved tenant across every transaction)",
+        "tools/ci/check_tenant_transaction_context.py + tests/security/test_tenant_transaction_context_guard.py (structural guard: 23 baseline violations, 0 after; positive/negative fixtures)",
+        "tests/test_pg_runtime_integrity_postgres.py (all 15 audited sites over HTTP on the restricted role, cross-tenant, client-supplied tenant, concurrency, rollback, pool hygiene)",
+        "~/Projects/frostgate-audits/FG-C1-PG-RUNTIME-INTEGRITY-001/20261205T035500Z/01_baseline (each site: HTTP 500 after its mutation committed, PG16 and PG18)"
+      ]
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_pr": null,
-      "status": "DISCOVERED",
+      "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
       "owner": "Engineering (founder authorizes)",
       "scope_disposition": "IN_SCOPE",
-      "founder_decision_ref": null,
+      "founder_decision_ref": "D-9",
       "dependencies": [],
       "id": "C1-GAP-0030",
       "audit_stream": "A04",
@@ -1700,12 +1722,16 @@
       ],
       "assigned_directive": "FG-C1-PG-RUNTIME-INTEGRITY-001",
       "production_acceptance_status": "NOT_STARTED",
-      "remaining_limitations": []
+      "remaining_limitations": [
+        "BLOCKED_PENDING_FOUNDER_DECISION (D-9: retire grant-secret authentication in core outside isolated development/synthetic environments, or repair grant-session validation under FORCE RLS)",
+        "Re-verified unchanged by FG-C1-PG-RUNTIME-INTEGRITY-001 on PG16 and PG18: POST /portal/authenticate (bootstrap, no origin header) issues a session (200) and every use is refused 403 PORTAL_SESSION_INVALID with nothing disclosed (fails closed); the repair neither reactivates nor retires it"
+      ],
+      "implementation_evidence": []
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_pr": null,
-      "status": "DISCOVERED",
+      "status": "TRIAGED",
       "independent_acceptance_status": "NOT_STARTED",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
@@ -1753,6 +1779,54 @@
       "assigned_directive": "FG-C1-RELEASE-WITHDRAWAL-001",
       "production_acceptance_status": "NOT_STARTED",
       "remaining_limitations": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_pr": null,
+      "status": "DISCOVERED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "dependencies": [],
+      "id": "C1-GAP-0032",
+      "audit_stream": "A06",
+      "secondary_streams": [
+        "A04"
+      ],
+      "classification": "CONFIRMED_DEFECT",
+      "milestone": "C1-05",
+      "title": "Commit/rollback-then-database-access sequences outside Field Assessment are not runtime-classified for tenant context",
+      "description": "Found by FG-C1-PG-RUNTIME-INTEGRITY-001 (C1-GAP-0029 inventory). A source scan of api/ and services/field_assessment/ outside the Field Assessment routers finds 21 functions that access a session after commit or rollback without a visible tenant re-bind (e.g. api/governance.py create_change/approve_change, api/actor_assurance.py, api/workforce.py invite_user, api/msp.py, api/msp_orchestration.py, api/entitlements.py, api/tenant_admin.py, api/identity_acceptance.py, api/reports_engine.py, api/governance_graph.py, api/assessments.py, api/agent_phase2.py, api/rag_* stores, services/field_assessment/questionnaire_store.py); three in api/schema_migrator.py run on the migration owner connection and are not tenant-scoped. Textual detection only: each needs classification against its table's RLS and session binding (some sessions are already bound for their lifetime) before any repair. Not repaired by FG-C1-PG-RUNTIME-INTEGRITY-001 (outside its authorized scope).",
+      "source_evidence": [
+        "~/Projects/frostgate-audits/FG-C1-PG-RUNTIME-INTEGRITY-001/20261205T035500Z/05_transaction_inventory/transaction_inventory.json (out_of_scope section)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P2",
+      "severity": "MEDIUM",
+      "security_impact": "LOW",
+      "security_blocker": false,
+      "customer_impact": "LOW",
+      "commercial_blocker": false,
+      "applicable_scope": "Non-Field-Assessment write routes on PostgreSQL with FORCE ROW LEVEL SECURITY and a restricted runtime role",
+      "recommended_disposition": "Classify each site (table RLS, session binding, runtime test); repair confirmed defects with the canonical lifetime binding (api.db.bind_tenant_session) and extend the structural guard's scope to the repaired modules.",
+      "estimated_effort": "M",
+      "acceptance_criteria": [
+        "Every listed site is classified with runtime evidence",
+        "Confirmed defects are repaired and the structural guard covers the repaired modules"
+      ],
+      "required_tests": [
+        "PostgreSQL restricted-role test per confirmed site"
+      ],
+      "required_evidence": [
+        "Classification matrix with PG16/PG18 runtime evidence"
+      ],
+      "assigned_directive": null,
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [],
+      "implementation_evidence": []
     }
   ],
   "retired_gaps": [],
