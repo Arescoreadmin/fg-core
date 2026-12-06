@@ -151,6 +151,7 @@ def r() -> Iterator[R]:
             credential_slot=f"test-key:revocable:{uuid.uuid4()}",
             scopes=["governance:read", "governance:write"],
         )
+        assert revocable.plaintext_secret is not None
         keys["A-revoked"] = revocable.plaintext_secret
         client = TestClient(build_app(auth_enabled=True), raise_server_exceptions=False)
         yield R(su, client, tenants, keys, role, revocable.record.credential_id)

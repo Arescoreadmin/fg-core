@@ -217,7 +217,9 @@ def resolve(
     artifacts = _flatten(artifacts_listing, "artifacts")
     jobs = _flatten(jobs_listing, "jobs")
     if kind == "security":
-        targets = [(None, SECURITY_JOB, SECURITY_PREFIX)]
+        targets: list[tuple[int | None, str, str]] = [
+            (None, SECURITY_JOB, SECURITY_PREFIX)
+        ]
         if not _ID.match(str(output_artifact_id or "")):
             raise EvidenceError(
                 f"fg-security artifact-id output is missing or invalid: {output_artifact_id!r}"

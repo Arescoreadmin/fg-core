@@ -7,7 +7,6 @@ import re
 from datetime import UTC, datetime
 from typing import Any, Optional
 
-from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from api.db_models import DecisionRecord
@@ -132,7 +131,7 @@ def _latest_chain_hash_for_tenant(db: Session, tenant_id: str) -> Optional[str]:
         db.query(DecisionRecord)
         .filter(DecisionRecord.tenant_id == tenant_id)
         .filter(DecisionRecord.chain_hash.isnot(None))
-        .order_by(desc(DecisionRecord.id), desc(DecisionRecord.created_at))
+        .order_by(DecisionRecord.id.desc(), DecisionRecord.created_at.desc())
         .limit(1)
         .one_or_none()
     )

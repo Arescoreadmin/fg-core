@@ -621,7 +621,7 @@ def _ctx(db: Session) -> str | None:
 
 
 def _pid(db: Session) -> int:
-    return int(db.execute(text("SELECT pg_backend_pid()")).scalar())
+    return int(db.execute(text("SELECT pg_backend_pid()")).scalar_one())
 
 
 def _own_only(seen: dict[str, int], tenant: str, n: int = ROWS_PER_TENANT) -> None:

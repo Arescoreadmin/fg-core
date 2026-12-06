@@ -136,6 +136,8 @@ def scan_source(source: str, rel: str) -> list[str]:
                     if isinstance(c, ast.Constant) and isinstance(c.value, str)
                 )
         for const in constants:
+            if not isinstance(const.value, str):  # collected as str constants only
+                continue
             for code, pattern, hint in RULES:
                 for m in pattern.finditer(const.value):
                     key = (const.lineno, m.group(0))

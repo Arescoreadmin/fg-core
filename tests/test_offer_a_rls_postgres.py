@@ -366,7 +366,7 @@ def _su_count(h: Rt, table: str, who: str) -> int:
             conn.execute(
                 text(f"SELECT count(*) FROM {table} WHERE tenant_id = :t"),
                 {"t": h.tenants[who]},
-            ).scalar()
+            ).scalar_one()
         )
 
 

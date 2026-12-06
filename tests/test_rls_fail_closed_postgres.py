@@ -173,7 +173,7 @@ def _db_url() -> str:
 def assert_expected_pg_major(engine: Engine) -> int:
     """The server's real major version (not the image tag) matches the step."""
     with engine.connect() as conn:
-        num = int(conn.execute(text("SHOW server_version_num")).scalar())
+        num = int(conn.execute(text("SHOW server_version_num")).scalar_one())
     major = num // 10000
     expected = os.getenv("FG_EXPECT_PG_MAJOR")
     if expected:
@@ -387,7 +387,7 @@ def _context(db: Session) -> str | None:
 
 
 def _pid(db: Session) -> int:
-    return int(db.execute(text("SELECT pg_backend_pid()")).scalar())
+    return int(db.execute(text("SELECT pg_backend_pid()")).scalar_one())
 
 
 def _su_counts(h: Rls, table: str) -> dict[str, int]:
@@ -913,7 +913,10 @@ def _guard_findings(su: Engine) -> set[tuple[str, str]]:
                 c: _GUARD_UUID if t == "uuid" else _GUARD_TENANT
                 for c, t in tenant_cols.items()
             }
-            rows = {"own": own, "null": dict.fromkeys(tenant_cols)}
+            rows: dict[str, dict[str, Any]] = {
+                "own": own,
+                "null": dict.fromkeys(tenant_cols),
+            }
             checks = [
                 (lbl, _effective(pols, k, check=c)) for lbl, k, c in _GUARD_CHECKS
             ]

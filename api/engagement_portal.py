@@ -17,6 +17,7 @@ Route ordering note:
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from api.auth_scopes import require_bound_tenant, require_scopes
@@ -159,7 +160,7 @@ def portal_engagement_reports(
     engagement_id: str | None = Query(default=None, min_length=1),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-) -> EngagementReportListResponse:
+) -> EngagementReportListResponse | JSONResponse:
     """Compatibility adapter over the canonical Field Assessment report store."""
     tenant_id = require_bound_tenant(request)
     if not engagement_id:
@@ -187,7 +188,6 @@ def portal_engagement_reports(
             # listing is the same customer projection as the canonical
             # Field Assessment listing — never every version with internal
             # release blockers.
-            from fastapi.responses import JSONResponse  # noqa: PLC0415
 
             return JSONResponse(
                 _customer_report_listing(

@@ -34,11 +34,11 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.engine import CursorResult, Engine, make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -515,7 +515,7 @@ def _su_count(h: Rt, table: str, who: str) -> int:
             conn.execute(
                 text(f"SELECT count(*) FROM {table} WHERE tenant_id = :t"),
                 {"t": h.tenants[who]},
-            ).scalar()
+            ).scalar_one()
         )
 
 
@@ -991,8 +991,9 @@ def test_existing_records_stay_readable_and_writable_by_their_tenant(
                 rows = db.execute(text(f"SELECT tenant_id FROM {table}")).fetchall()
                 assert {r[0] for r in rows} == {"syn-hist-a"} and len(rows) == ROWS
                 assert (
-                    db.execute(
-                        text(f"UPDATE {table} SET tenant_id = tenant_id")
+                    cast(
+                        "CursorResult[Any]",
+                        db.execute(text(f"UPDATE {table} SET tenant_id = tenant_id")),
                     ).rowcount
                     == ROWS
                 )

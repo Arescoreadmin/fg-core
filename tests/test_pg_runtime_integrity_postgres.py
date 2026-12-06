@@ -31,6 +31,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.pool import QueuePool
 
 from tests.pg_runtime_support import released_engagement, restricted_runtime
 
@@ -524,7 +525,9 @@ def test_pooled_connections_never_carry_a_tenant(pg) -> None:
 
     released_engagement(pg)
     engine = get_engine()
-    conns = [engine.connect() for _ in range(engine.pool.size())]
+    pool = engine.pool
+    assert isinstance(pool, QueuePool)
+    conns = [engine.connect() for _ in range(pool.size())]
     try:
         for conn in conns:
             tenant = conn.execute(

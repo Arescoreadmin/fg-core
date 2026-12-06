@@ -533,6 +533,7 @@ def test_no_governance_bypass_exists() -> None:
         for n in tree.body
         if isinstance(n, ast.Assign)
         and isinstance(n.value, ast.Constant)
+        and isinstance(n.value.value, str)
         and isinstance(n.targets[0], ast.Name)
     }
     env_keys |= {

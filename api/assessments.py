@@ -543,7 +543,11 @@ def create_checkout_session(
     )
     db.add(activation_record)
 
-    session = stripe.checkout.Session.create(
+    # stripe-python 15.x typed params omit payment_method_types, but the API
+    # version the SDK pins (2026-06-24.dahlia) still accepts it for Checkout
+    # Sessions; Stripe removes it in 2026-09-30.endive. Tracked as a latent
+    # payment-path risk (stripe is unpinned); not changed in a typing repair.
+    session = stripe.checkout.Session.create(  # type: ignore[call-arg]
         payment_method_types=["card"],
         line_items=[
             {
@@ -571,7 +575,8 @@ def create_checkout_session(
             "tenant_id": rec.tenant_id,
             "payment_purpose": "assessment_initial",
         },
-        customer_email=customer_email,
+        # Optional: the SDK encoder omits None, so no email is sent when absent.
+        customer_email=customer_email,  # type: ignore[arg-type]
     )
 
     # Record the authoritative binding server-side before returning the URL.

@@ -45,7 +45,7 @@ import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, List, Optional, cast
+from typing import Any, List, Optional, Unpack, cast
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
@@ -863,7 +863,12 @@ _RECORD_SELECT = (
 _RECORD_SELECT_TC = ", ".join(f"tc.{c.strip()}" for c in _RECORD_SELECT.split(","))
 
 
-def _row_to_record(row: Row[Any]) -> CredentialRecord:
+# A credential record row of any width. SQLAlchemy 2.1 types Row with a
+# TypeVarTuple, so Row[Any] would mean a one-column row.
+_RecordRow = Row[Unpack[tuple[Any, ...]]]
+
+
+def _row_to_record(row: _RecordRow) -> CredentialRecord:
     r = row
     return CredentialRecord(
         credential_id=str(r[0]),
@@ -1366,7 +1371,7 @@ def validate_credential(
     lifecycle_state: str = row[22]
 
     if not _verify_secret(secret_part, stored_hash):
-        rec = _row_to_record(cast(Row[Any], row))
+        rec = _row_to_record(cast(_RecordRow, row))
         _emit_event_best_effort(
             engine,
             tenant_id=rec.tenant_id,
@@ -1380,7 +1385,7 @@ def validate_credential(
         )
         raise CredentialNotFoundError("credential authentication failed")
 
-    rec = _row_to_record(cast(Row[Any], row))
+    rec = _row_to_record(cast(_RecordRow, row))
 
     # Lazy expiration enforcement — status field may still read 'active'
     # if the sweep hasn't run yet; enforce at validation time regardless.
@@ -1733,7 +1738,7 @@ def revoke_credential(
             raise CredentialNotFoundError(
                 f"Credential {credential_id!r} not found for tenant {tenant_id!r}."
             )
-        rec = _row_to_record(cast(Row[Any], row))
+        rec = _row_to_record(cast(_RecordRow, row))
 
         if rec.status == "revoked":
             return rec  # idempotent
@@ -1820,7 +1825,7 @@ def suspend_credential(
             raise CredentialNotFoundError(
                 f"Credential {credential_id!r} not found for tenant {tenant_id!r}."
             )
-        rec = _row_to_record(cast(Row[Any], row))
+        rec = _row_to_record(cast(_RecordRow, row))
 
         if rec.status == "suspended":
             return rec  # idempotent
@@ -1891,7 +1896,7 @@ def resume_credential(
             raise CredentialNotFoundError(
                 f"Credential {credential_id!r} not found for tenant {tenant_id!r}."
             )
-        rec = _row_to_record(cast(Row[Any], row))
+        rec = _row_to_record(cast(_RecordRow, row))
 
         if rec.status == "active":
             return rec  # idempotent
@@ -2214,7 +2219,7 @@ def get_credential(
         raise CredentialNotFoundError(
             f"Credential {credential_id!r} not found for tenant {tenant_id!r}."
         )
-    return _row_to_record(cast(Row[Any], row))
+    return _row_to_record(cast(_RecordRow, row))
 
 
 def list_credentials(
@@ -2416,7 +2421,7 @@ def get_active_credential_for_slot(
         ).fetchone()
     if row is None:
         return None  # Truly absent — safe to fall back to legacy
-    rec = _row_to_record(cast(Row[Any], row))
+    rec = _row_to_record(cast(_RecordRow, row))
     if rec.status != "active":
         # Found but terminal — fail closed, never fall back.
         raise CredentialNotFoundError(

@@ -475,15 +475,17 @@ def fail_open_policy_failures(migrations_dir: Path) -> list[str]:
                 failures.append(f"FAIL_CLOSED_NOT_{kind:<11}{table}.{name}")
             if not re.search(r"\bWITH\s+CHECK\b", body, re.IGNORECASE):
                 failures.append(f"FAIL_CLOSED_NO_WITH_CHECK  {table}.{name}")
-            prefix = _registry_prefix(table)
-            if prefix is not None:
+            registry_prefix = _registry_prefix(table)
+            if registry_prefix is not None:
                 # USING and WITH CHECK each keep the non-blank guard and the
                 # tenant comparison (the shared 0210/0211/0212 rule).
                 for clause in re.split(r"\bWITH\s+CHECK\b", body, flags=re.I):
                     if not (
                         _FA_GUARD_RE.search(clause) and _FA_TENANT_RE.search(clause)
                     ):
-                        failures.append(f"{prefix + '_EXPRESSION':<25} {table}.{name}")
+                        failures.append(
+                            f"{registry_prefix + '_EXPRESSION':<25} {table}.{name}"
+                        )
                         break
     return failures
 

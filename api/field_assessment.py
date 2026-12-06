@@ -5112,7 +5112,7 @@ def _c6_sync_connector_failure_reason(exc: BaseException) -> str:
     never reaches the job record, the audit ledger or the log.
     """
     if isinstance(exc, HTTPException):
-        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        detail: dict[str, Any] = exc.detail if isinstance(exc.detail, dict) else {}
         code = str(detail.get("code") or "")
         suffix = f": {code}" if _SAFE_ERROR_CODE.fullmatch(code) else ""
         return f"HTTP_{exc.status_code}{suffix}"
