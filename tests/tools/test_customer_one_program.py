@@ -120,7 +120,9 @@ def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
         "INDEPENDENT_VALIDATION_PENDING",
         "DISCOVERED",
     }
-    assert by_status.get("AUTHORIZED", set()) == set()
+    # FG-C1-PORTAL-GOVERNED-DELIVERY-001: the founder authorized I-3, so its
+    # gap C1-GAP-0003 is the only AUTHORIZED gap.
+    assert by_status.get("AUTHORIZED", set()) == {"C1-GAP-0003"}
     # FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001: #965 merged (b0d39bea8) and
     # its independent technical campaign ran without a closeout record, so
     # C1-GAP-0028/0029 are INDEPENDENT_VALIDATION_PENDING (never ACCEPTED);
@@ -247,6 +249,7 @@ def test_merged_next_items_are_reconciled_without_claiming_acceptance() -> None:
     assert [e["id"] for e in authority["next_sequence"]] == [
         "CUSTOMER-ZERO-RUN3-HUMAN-COST-REVIEW-001",
         "L14",
+        "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
     ]
     completed = {e["id"]: e for e in authority["completed"]}
     for item, prs, sha in (
@@ -288,16 +291,58 @@ def test_first_engineering_authorization_is_bounded() -> None:
     ):
         assert kept in entry["scope"]
     assert "Does NOT authorize portal" in entry["scope"]
-    # No proposed directive is authorized through next_sequence (I-12 runs as
-    # REPAIR-class defect repair); the only one ever authorized is I-1, now
-    # completed.
+    # Exactly one proposed directive is authorized through next_sequence: I-3,
+    # by founder decision (FG-C1-PORTAL-GOVERNED-DELIVERY-001). I-12 runs as
+    # REPAIR-class defect repair; I-1 is completed.
     proposed = {
         d["id"] for d in program["implementation_roadmap"]["proposed_directives"]
     }
-    assert proposed & {e["id"] for e in authority["next_sequence"]} == set()
+    assert proposed & {e["id"] for e in authority["next_sequence"]} == {
+        "FG-C1-PORTAL-GOVERNED-DELIVERY-001"
+    }
     assert proposed & {e["id"] for e in authority["completed"]} == {
         "FG-C1-PORTAL-RELEASE-BOUNDARY-001"
     }
+
+
+def test_portal_governed_delivery_authorization_is_bounded() -> None:
+    """FG-C1-PORTAL-GOVERNED-DELIVERY-001: the founder authorized I-3 only,
+    effective on merge, for named-membership delivery; it authorizes nothing
+    else and does not merge before its predecessors are reconciled."""
+    program, register, authority = _load()
+    entry = next(
+        e
+        for e in authority["next_sequence"]
+        if e["id"] == "FG-C1-PORTAL-GOVERNED-DELIVERY-001"
+    )
+    assert entry["work_class"] == "FOUNDER_AUTHORIZED" and entry["status"] == "NEXT"
+    assert entry["source_gaps"] == ["C1-GAP-0003"] and entry["milestone"] == "C1-06"
+    assert entry["depends_on"] == ["FG-C1-PORTAL-RELEASE-BOUNDARY-001"]
+    assert "Effective only on" in entry["authorized_by"]
+    assert "Criterion (2) is NOT claimed" in entry["freeze_law_basis"]
+    assert "This subsystem is NOT standalone." in entry["architecture_declaration"]
+    scope = " ".join(entry["scope"].split())
+    for required in (
+        "portal_membership",
+        "choose_disclosure_snapshot",
+        "RELEASED",
+        "no second qualification, release or delivery authority",
+        "legacy portal_grant transport (stays fail-closed",
+        "D-9",
+        "Does NOT authorize any other proposed C1 directive",
+    ):
+        assert required in scope, required
+    assert any("#961, #965, #966 and #967" in p for p in entry["merge_preconditions"])
+    roadmap = {
+        d["ref"]: d for d in program["implementation_roadmap"]["proposed_directives"]
+    }
+    assert roadmap["I-3"]["status"] == "AUTHORIZED"
+    for ref in ("I-4", "I-5", "I-6", "I-7", "I-10", "V-1", "V-2"):
+        assert roadmap[ref]["status"] == "PROPOSED", ref
+    gap = next(g for g in register["gaps"] if g["id"] == "C1-GAP-0003")
+    assert gap["status"] == "AUTHORIZED"
+    assert gap["independent_acceptance_status"] == "NOT_STARTED"
+    assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
 
 
 def test_production_blockers_are_preserved() -> None:

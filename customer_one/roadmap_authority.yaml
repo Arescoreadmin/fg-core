@@ -11,6 +11,9 @@ authority_file: "docs/plans/customer_one_verified_governance_roadmap_20260910.md
 # to completed (merge is not acceptance); FG-C1-PORTAL-RELEASE-BOUNDARY-001 (C1-GAP-0002)
 # enters next_sequence; the C1-01 production operations stay blocked pending founder
 # authorization. Proposed C1 directives live in the program file and authorize nothing.
+# FG-C1-PORTAL-GOVERNED-DELIVERY-001 (2026-12-06, effective on founder-approved merge):
+# founder-authorized I-3 (C1-GAP-0003) enters next_sequence. No other proposed directive
+# is authorized.
 customer_one_program: "customer_one/customer_one_program.yaml"
 customer_one_gap_register: "customer_one/customer_one_gap_register.json"
 phase: "Identity Platform Completion → First Paying Client"
@@ -85,6 +88,72 @@ next_sequence:
       assessment proof, durable execution, and recovery/retention) are proven.
     status: NEXT
     note: "Non-engineering. Tasks: design partner scheduled, price locked ($5k), packet complete, Stripe proven, founder review; closure remains gated by FG_RESULT_TRUTH_GATE acceptance gates."
+  - id: "FG-C1-PORTAL-GOVERNED-DELIVERY-001"
+    title: "FG-C1-PORTAL-GOVERNED-DELIVERY-001 — Canonical customer portal governed delivery, recipient-bound artifact access and receipt authority (program FG-CUSTOMER-ONE-001, phase C1-06)"
+    work_class: "FOUNDER_AUTHORIZED"
+    status: NEXT
+    priority: "P1 (commercial blocker)"
+    program: "FG-CUSTOMER-ONE-001"
+    milestone: "C1-06"
+    proposal_ref: "I-3 (customer_one/customer_one_program.yaml implementation_roadmap; docs/plans/FG_FIRST_CLIENT_COMMERCIAL_ACCEPTANCE_AUDIT_001_REPORT.md section 7.1)"
+    source_gaps: ["C1-GAP-0003"]
+    depends_on: ["FG-C1-PORTAL-RELEASE-BOUNDARY-001"]
+    baseline: "main 5a652fc9e70de292731322a49368f548803e5e27 (tree ebe66d9c5495e6185b3006a8c06c713e441f4919)"
+    authorized_by: >
+      Founder (Jason; directive FG-C1-PORTAL-GOVERNED-DELIVERY-001, 2026-12-06,
+      section 2). Effective only on the founder-approved merge of this entry;
+      preparing it is not authorization.
+    freeze_law_basis: >
+      Criterion (1): closes a Customer-One blocker with evidence. C1-GAP-0003 (P1,
+      commercial_blocker) was found by the C1-02 audit (stream A09, Customer Zero
+      journey CZ-14) and re-verified read-only at 5a652fc9e: governed delivery
+      execution returns HTTP 501 TRANSPORT_NOT_IMPLEMENTED for every recipient type
+      other than operator_direct (api/field_assessment.py, execute route), so no
+      report reaches a customer recipient through the platform and no customer
+      receipt evidence exists; first-client delivery depends on operator custody
+      plus an off-platform hand-off. Criterion (3): removing that hand-off reduces
+      delivery risk. Criterion (2) is NOT claimed. This entry is not evidence of
+      operational acceptance or production readiness.
+    architecture_declaration: >
+      This subsystem is NOT standalone. It is a tenant-scoped component of the
+      Field Assessment Engagement Substrate.
+    scope: >
+      Development and test only. Portal transport for the portal_membership
+      recipient type through the existing governed delivery request, signed
+      authorization and execution authority; customer delivery routes (listing,
+      artifact download, explicit receipt) registered in CUSTOMER_ROUTE_REGISTRY
+      and the portal BFF allowlist; append-only, tenant-isolated receipt
+      persistence (one additive PostgreSQL migration with forced RLS; next free
+      number at authorization is 0216, re-verified at implementation); customer
+      portal integration; security, contract, runtime, PostgreSQL 16/18 and
+      regression tests; documentation and acceptance evidence. Delivery requires
+      the canonical customer disclosure decision (choose_disclosure_snapshot) to
+      be RELEASED for the authorized report record, version and manifest hash;
+      no second qualification, release or delivery authority. Excludes: the
+      legacy portal_grant transport (stays fail-closed pending founder decision
+      D-9, C1-GAP-0030); invitation recipients before acceptance; anonymous or
+      public delivery, unauthenticated URLs, email, SMS and external providers;
+      notification infrastructure; remediation (I-4), domain mapping, report
+      generation and deliverable package (I-10) changes; report withdrawal
+      (C1-GAP-0031); identity or production release redesign. Does NOT authorize
+      any other proposed C1 directive, production deployment or database access,
+      real customer data, spending or commercial activation.
+    merge_preconditions:
+      - "Acceptance evidence and open security conditions of #961, #965, #966 and #967 reconciled before merge"
+      - "No automatic merge; founder approval required"
+    acceptance:
+      - "A portal_membership delivery executes only when the canonical disclosure decision is RELEASED for the authorized report record, version and manifest hash; any mismatch fails closed"
+      - "The delivered artifact bytes are bound by SHA-256 to the authorization and attempt and verified before every download"
+      - "Only the authenticated, active named membership bound to the delivery can list, download or acknowledge it; cross-tenant, cross-engagement and cross-membership access is denied without enumeration"
+      - "Receipts are explicit (never created by a GET), append-only, idempotent per delivery and membership, and converge under concurrency"
+      - "portal_grant and unaccepted invitation recipients stay fail-closed; operator_direct is unchanged"
+      - "Revocation, QA rejection, supersession and loss of qualification deny new access while historical delivery and receipt evidence stays intact"
+      - "New routes match exactly between core and the BFF allowlist; the new table has RLS tests under a non-owner, non-BYPASSRLS role on PostgreSQL 16 and 18 in required CI"
+      - "Critical enforcement mutations are killed; existing disclosure, release, QA, delivery and named-user session tests pass unweakened"
+    estimated_effort: "M, 4-6 engineer-days (audit estimate; low-medium confidence)"
+    independent_acceptance_requirement: >
+      Required after merge. Merging does not close C1-GAP-0003; it moves to
+      independent validation and needs independent acceptance evidence.
 
 blocked:
   - id: "CUSTOMER-ZERO-TRUST-001"

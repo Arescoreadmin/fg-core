@@ -26984,3 +26984,17 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **Genuine source defects fixed (types only; no runtime change):** SQLAlchemy 2.1 `Row[Any]` → `Row[Unpack[tuple[Any, ...]]]` in credential authority; `desc(col)` → `col.desc()` where SQLAlchemy's `desc` overload returns a type `Query.order_by` does not accept (same SQL); `str | None` declarations in assessment intelligence (the two errors #966 introduced); `choose_disclosure_snapshot` `state_of` accepts `None`; annotations and narrowing in tools and tests; `scalar()` → `scalar_one()` for single-row aggregates in PostgreSQL tests.
 - **Test fixture defect fixed:** the scan-authorization PostgreSQL test's DNS fake built `DnsQueryOutcome(status="no_answer", error=None)`, which raises `TypeError`; it now returns the authoritative no-records answer the real runner produces (`NO_DATA`).
 - **Recorded, not changed:** `stripe` is unpinned; stripe-python 15.x types omit Checkout `payment_method_types`, which the pinned API version 2026-06-24.dahlia still accepts and 2026-09-30.endive removes (narrow ignores with the reason). In `test_release_trust_continuity_postgres.py`, `env is gov.env()` is always false, so that in-loop reconcile never runs.
+
+## chore(roadmap): FG-C1-PORTAL-GOVERNED-DELIVERY-001 — authorize I-3 portal governed delivery (authority only)
+
+- **Why:** C1-GAP-0003 (P1, commercial blocker). Governed delivery execution returns HTTP 501 `TRANSPORT_NOT_IMPLEMENTED` for every recipient other than `operator_direct`. This was re-verified read-only at `5a652fc9e`. The founder authorized I-3 on 2026-12-06. Repository policy makes an authorization effective only on the founder-approved merge of its `next_sequence` entry, as with I-1 in #960. So the authorization ships alone, before any implementation.
+- **Change:**
+  - `customer_one/roadmap_authority.yaml` gains a `next_sequence` entry with the Freeze Law basis, scope, exclusions, merge preconditions and acceptance criteria.
+  - `customer_one/customer_one_program.yaml` sets I-3 to AUTHORIZED.
+  - `customer_one/customer_one_gap_register.json` sets C1-GAP-0003 to AUTHORIZED.
+  - Reconciliation note in the Level-2 roadmap; ROADMAP row; refreshed offline simulation evidence.
+- **Verification:**
+  - `check_customer_one_roadmap.py --work-item FG-C1-PORTAL-GOVERNED-DELIVERY-001` exits 0 on this branch.
+  - I-4, I-5, I-6 and I-7 still exit 1.
+  - `check_customer_one_program.py` passes.
+- **Not changed:** runtime code, migrations, contracts, workflows, security requirements and production state. Commercial gate NO_GO.

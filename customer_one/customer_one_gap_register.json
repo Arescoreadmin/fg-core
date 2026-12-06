@@ -258,7 +258,7 @@
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
       "assigned_pr": null,
-      "status": "TRIAGED",
+      "status": "AUTHORIZED",
       "independent_acceptance_status": "NOT_STARTED",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
