@@ -973,6 +973,10 @@ def evaluate_control_proposals(
     )
     out: dict[tuple[str, str, str], dict[str, Any]] = {}
     derived: dict[tuple[str, str], tuple[str, str, str]] = {}
+    # None is meaningful below: an unknown framework, or applicability that was
+    # never established for a rejected collector suggestion.
+    framework: str | None
+    applicability: str | None
 
     # ── Authority-derived relationships (the only source of ACCEPTED) ──
     for framework in sorted(chosen):

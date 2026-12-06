@@ -49,7 +49,12 @@ def _hold_write_lock(path, seconds: float):
     holder = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
     holder.execute("CREATE TABLE IF NOT EXISTS other(a)")
     holder.execute("BEGIN IMMEDIATE")
-    timer = threading.Timer(seconds, lambda: (holder.execute("COMMIT"), holder.close()))
+
+    def _release() -> None:
+        holder.execute("COMMIT")
+        holder.close()
+
+    timer = threading.Timer(seconds, _release)
     timer.start()
     return timer
 

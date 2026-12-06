@@ -9627,3 +9627,16 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - No migration and no schema change.
 - #961 AC-03 signed-body attribution stays open; the exposed fields are pinned and unchanged from the baseline.
 - Production state NOT_VERIFIED; commercial gate NO_GO.
+
+## 2026-12-06 - fix(ci): strict mypy gate restored and made fail-closed (FG-MYPY-GATE-TOOLCHAIN-RECOVERY-001)
+
+**Scope:**
+- `requirements-dev.txt`: `mypy` 1.5.1 → 2.4.1, the minimum SQLAlchemy 2.1.9 declares. Runtime dependencies are unchanged.
+- New `tools/ci/mypy_gate.sh`, used by `codex_gates.sh`, `tools/ci/pr_preflight_gate.sh` and `tools/ci/fg_smart_gate.py`: the virtualenv's mypy at the pinned version; a user-level or system mypy cannot satisfy it. Strict mode fails on missing, mismatched or failing mypy (previously it skipped when mypy was absent).
+- Typing corrections across application code, tools and tests (annotations, narrowing, `col.desc()` for `desc(col)`), with no change to runtime behaviour, plus one test fixture repair (DNS fake).
+
+**Security effect:**
+- The strict gate can no longer pass by skipping type checking or by using an unpinned mypy.
+- Tenant isolation, RLS, credential authority and release trust assertions are unchanged; the PostgreSQL proof modules were re-run on PostgreSQL 16 and 18.
+
+**Not changed:** CI workflows (mypy is not a CI job), migrations, schema, runtime dependencies, production state (NOT_VERIFIED), commercial gate (NO_GO).

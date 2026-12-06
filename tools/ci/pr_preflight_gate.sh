@@ -22,7 +22,7 @@ fi
 
 echo
 echo "== Full mypy =="
-mypy .
+bash tools/ci/mypy_gate.sh strict
 
 echo
 echo "== Authority / privacy / registry gates =="

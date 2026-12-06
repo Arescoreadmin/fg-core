@@ -79,7 +79,7 @@ def test_execution_keys_are_dedicated_and_purpose_separated(T: Trust) -> None:
         "outcome": "succeeded",
         "issued_at": ts(now()),
     }
-    kw = dict(now=now(), environment=T.environment, service=T.service)
+    kw: dict[str, Any] = dict(now=now(), environment=T.environment, service=T.service)
     env = rp.parse_envelope(
         sign(rp.EXECUTION_ATTESTATION, claims, T.executor), rp.EXECUTION_ATTESTATION
     )
@@ -109,7 +109,7 @@ def test_revocation_applies_to_key_material_and_forbids_reintroduction(
     assert fps == {T.approver.fingerprint}
     # the alias carries the revoked key material: revoked under any id, while
     # the same signature under an unrevoked key verifies
-    st = {
+    st: dict[str, Any] = {
         "migration_manifest_digest": "sha256:" + "c" * 64,
         "pending_versions": ["0215"],
         "ledger_fingerprint": "sha256:" + "a" * 64,
@@ -129,7 +129,7 @@ def test_revocation_applies_to_key_material_and_forbids_reintroduction(
         ),
         rp.RELEASE_APPROVAL,
     )
-    kw = dict(now=now(), environment=T.environment, service=T.service)
+    kw: dict[str, Any] = dict(now=now(), environment=T.environment, service=T.service)
     assert rp.verify_signed(env, p2, **kw) == ("approver-alias",)
     assert (
         _code(rp.verify_signed, env, p2, revoked_fingerprints=fps, **kw)
@@ -312,7 +312,7 @@ def test_offline_verifier_claims_are_bounded_and_unsigned_receipts_stay_unsigned
 ) -> None:
     pins = frozenset({T.root.fingerprint})
     p1 = T.policy()
-    base = {k: None for k in rp.RECEIPT_FIELDS}
+    base: dict[str, Any] = {k: None for k in rp.RECEIPT_FIELDS}
     base.update(
         receipt_version=1,
         sequence=1,
@@ -427,7 +427,7 @@ def test_historical_approval_verifies_under_its_own_policy_and_revocation_histor
     payload = T.policy_payload(policy_version=2, previous=d1)
     payload["signers"] = [s for s in payload["signers"] if s["key_id"] != "approver-1"]
     up = sign(rp.TRUST_UPDATE, payload, T.root)
-    st = {
+    st: dict[str, Any] = {
         "migration_manifest_digest": "sha256:" + "c" * 64,
         "pending_versions": ["0215"],
         "ledger_fingerprint": "sha256:" + "a" * 64,
@@ -439,7 +439,7 @@ def test_historical_approval_verifies_under_its_own_policy_and_revocation_histor
     att = T.attestation(st["migration_manifest_digest"])
     appr = T.approval(status=st, attestation=att, runtime_role="fg_app")  # v1
     p = appr["payload"]
-    receipt = {k: None for k in rp.RECEIPT_FIELDS}
+    receipt: dict[str, Any] = {k: None for k in rp.RECEIPT_FIELDS}
     receipt.update(
         receipt_version=1,
         sequence=1,
@@ -468,7 +468,7 @@ def test_historical_approval_verifies_under_its_own_policy_and_revocation_histor
         outcome="succeeded",
         authentication="unsigned-digest-chain",
     )
-    kw = dict(
+    kw: dict[str, Any] = dict(
         policy_chain=[p1, up],
         pinned_root_fingerprints=pins,
         approvals={p["release_id"]: appr},

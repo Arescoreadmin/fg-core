@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import and_, asc, desc, or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from api.auth_scopes import bind_tenant_id, require_scopes
@@ -100,7 +100,7 @@ def ui_forensics_events(
 
         total = q.count()
         rows = (
-            q.order_by(desc(SecurityAuditLog.created_at), desc(SecurityAuditLog.id))
+            q.order_by(SecurityAuditLog.created_at.desc(), SecurityAuditLog.id.desc())
             .offset(offset)
             .limit(limit)
             .all()
@@ -133,7 +133,7 @@ def ui_forensics_trace(
                 _tenant_filter(tenant_id),
                 SecurityAuditLog.request_id == request_id,
             )
-            .order_by(asc(SecurityAuditLog.created_at), asc(SecurityAuditLog.id))
+            .order_by(SecurityAuditLog.created_at.asc(), SecurityAuditLog.id.asc())
             .limit(200)
             .all()
         )
@@ -185,7 +185,7 @@ def ui_forensics_export(
             q = q.filter(SecurityAuditLog.created_at <= to_dt)
 
         rows = (
-            q.order_by(desc(SecurityAuditLog.created_at), desc(SecurityAuditLog.id))
+            q.order_by(SecurityAuditLog.created_at.desc(), SecurityAuditLog.id.desc())
             .limit(500)
             .all()
         )

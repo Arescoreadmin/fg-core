@@ -27,16 +27,13 @@ if ruff --help | grep -q "format"; then
 fi
 
 echo "==> Gates: mypy"
-# Strict by default. If you want optional, make it explicit in fast mode.
-# mypy is not in requirements-dev.txt; skip with warning if not installed.
-if command -v mypy >/dev/null 2>&1; then
-  if [ "${GATES_MODE}" = "fast" ]; then
-    mypy . || { echo "WARN: mypy failed in fast mode (non-blocking)"; }
-  else
-    mypy .
-  fi
+# The venv's mypy at the version pinned in requirements-dev.txt. Strict and
+# offline modes fail closed (missing, mismatched or failing mypy); only fast
+# mode is non-blocking, and a fast run is never strict acceptance.
+if [ "${GATES_MODE}" = "fast" ]; then
+  VENV_DIR="${VENV_DIR}" bash tools/ci/mypy_gate.sh fast
 else
-  echo "WARN: mypy not installed — skipping type checks (add mypy to requirements-dev.txt to enforce)"
+  VENV_DIR="${VENV_DIR}" bash tools/ci/mypy_gate.sh strict
 fi
 
 echo "==> Gates: pytest"

@@ -289,7 +289,7 @@ async def ingest(
         )
         _ = load_config_version(db, tenant_id=tenant_id, config_hash=config_hash)
     except HTTPException as exc:
-        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        detail: dict[str, Any] = exc.detail if isinstance(exc.detail, dict) else {}
         error_obj = (
             detail.get("error") if isinstance(detail.get("error"), dict) else detail
         )

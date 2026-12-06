@@ -177,7 +177,8 @@ def test_router_never_constructs_a_session(rel: str) -> None:
     built = sorted(
         n.lineno
         for n in ast.walk(tree)
-        if _call_name(n) in {"Session", "sessionmaker", "set_tenant_context"}
+        if isinstance(n, ast.Call)
+        and _call_name(n) in {"Session", "sessionmaker", "set_tenant_context"}
     )
     assert built == [], f"{rel} constructs or rebinds a session at lines {built}"
 
@@ -232,7 +233,9 @@ def test_end_to_end_proofs_never_seed_risk_acceptances(rel: str) -> None:
     src = (REPO / rel).read_text(encoding="utf-8")
     tree = ast.parse(src)
     built = sorted(
-        n.lineno for n in ast.walk(tree) if _call_name(n) == "RiskAcceptance"
+        n.lineno
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and _call_name(n) == "RiskAcceptance"
     )
     assert built == [], f"{rel} constructs RiskAcceptance at lines {built}"
     assert "insert into risk_acceptances" not in src.lower(), rel

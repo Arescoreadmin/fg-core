@@ -4,7 +4,6 @@ from datetime import timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import asc, desc
 from sqlalchemy.orm import Session
 
 from api.auth_scopes import bind_tenant_id, require_scopes
@@ -76,8 +75,8 @@ def ui_evaluation_runs(
         total = q.count()
         rows = (
             q.order_by(
-                desc(RetrievalEvaluationRun.created_at),
-                desc(RetrievalEvaluationRun.id),
+                RetrievalEvaluationRun.created_at.desc(),
+                RetrievalEvaluationRun.id.desc(),
             )
             .offset(offset)
             .limit(limit)
@@ -271,8 +270,8 @@ def ui_evaluation_query_sets(
         total = q.count()
         rows = (
             q.order_by(
-                desc(EvaluationQuerySet.created_at),
-                desc(EvaluationQuerySet.id),
+                EvaluationQuerySet.created_at.desc(),
+                EvaluationQuerySet.id.desc(),
             )
             .offset(offset)
             .limit(limit)
@@ -328,8 +327,8 @@ def ui_evaluation_query_set_detail(
         items_total = items_q.count()
         items = (
             items_q.order_by(
-                asc(EvaluationQueryItem.created_at),
-                asc(EvaluationQueryItem.item_ref),
+                EvaluationQueryItem.created_at.asc(),
+                EvaluationQueryItem.item_ref.asc(),
             )
             .offset(items_offset)
             .limit(items_limit)

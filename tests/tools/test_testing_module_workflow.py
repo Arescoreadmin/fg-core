@@ -515,6 +515,7 @@ def test_workflow_without_pull_request_trigger_needs_no_pr_base(
     def mutate(d: dict[Any, Any]) -> None:
         d["jobs"]["fg-fast"].pop("env")
         on = d.get("on", d.get(True))
+        assert on is not None
         on.pop("pull_request")
 
     _edit(fake_repo, mutate)

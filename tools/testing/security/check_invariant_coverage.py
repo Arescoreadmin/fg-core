@@ -5,6 +5,7 @@ import argparse
 import ast
 import shlex
 from pathlib import Path
+from typing import cast
 
 import yaml
 
@@ -163,8 +164,9 @@ def validate_enforcing_tests(
     leaving the module only in a comment, ``echo`` or ``--ignore``, fails."""
     steps = _postgres_steps(workflow)
     for inv in invariants:
-        for entry in inv.get("enforced_by") or []:  # type: ignore[union-attr]
-            nodeid = str(entry.get("test_nodeid", ""))  # type: ignore[union-attr]
+        enforced_by = cast("list[dict[str, object]]", inv.get("enforced_by") or [])
+        for entry in enforced_by:
+            nodeid = str(entry.get("test_nodeid", ""))
             if not _test_exists(nodeid):
                 raise SystemExit(
                     f"invariant {inv.get('id')}: enforcing test not found: {nodeid}"

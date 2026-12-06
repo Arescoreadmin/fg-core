@@ -636,7 +636,7 @@ def test_verified_bytes_are_the_executed_bytes(gov: Gov, monkeypatch) -> None:
     with migration(gov.mig, NEXT, SYN()):
         appr, att, _ = gov.release()
         real = dbm._apply_sql
-        swapped = []
+        swapped: list[bool] = []
 
         import api.db as api_db
 
@@ -1673,7 +1673,8 @@ def test_runtime_role_cannot_touch_release_authority_or_the_ledger(gov: Gov) -> 
             raise AssertionError(f"runtime role was allowed: {sql}")
         with rt.connect() as c:
             assert (
-                c.execute(text("SELECT count(*) FROM schema_migrations")).scalar() > 200
+                c.execute(text("SELECT count(*) FROM schema_migrations")).scalar_one()
+                > 200
             )  # read stays allowed
             assert (
                 c.execute(

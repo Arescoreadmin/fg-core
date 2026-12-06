@@ -72,7 +72,7 @@ class R:
             q += f" AND {k} = :{k}"
         with self.owner.connect() as conn:
             return int(
-                conn.execute(text(q), {"t": self.tenants[who], **where}).scalar()
+                conn.execute(text(q), {"t": self.tenants[who], **where}).scalar_one()
             )
 
 
@@ -658,7 +658,7 @@ def test_control_counts_are_tenant_scoped_and_not_silently_empty(r: R) -> None:
                 " AND verification_status = 'verified'"
             ),
             {"t": r.tenants["A"]},
-        ).scalar()
+        ).scalar_one()
     expected = round(100.0 * verified_a / total_a, 1) if total_a else 0.0
     assert a.json()["control_health_pct"] == pytest.approx(expected, abs=0.2)
     assert expected > 0, "positive control: tenant A has a verified control"

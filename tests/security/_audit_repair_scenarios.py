@@ -249,7 +249,7 @@ def scenario_write_recorder_detects_writes(h: Harness) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def _schedule(h: Harness, who: str, eng: str, cron: str = "0 3 * * 1", **kw):
+def _schedule(h: Harness, who: str | None, eng: str, cron: str = "0 3 * * 1", **kw):
     return h.fa(
         "POST",
         f"/engagements/{eng}/connector-schedules",

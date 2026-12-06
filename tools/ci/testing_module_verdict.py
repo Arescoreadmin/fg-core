@@ -79,7 +79,7 @@ def _security_junit_stats(artifacts_dir: Path | None) -> tuple[dict[str, Any], s
     suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
     if not suites:
         return {}, f"{found[0]}: no <testsuite> element"
-    stats = {
+    stats: dict[str, Any] = {
         key: sum(int(s.get(key, 0)) for s in suites)
         for key in ("tests", "failures", "errors", "skipped")
     }

@@ -316,14 +316,14 @@ class TestInitDbOrdering:
             if isinstance(n, ast.Call)
         ]
         create_pos = min(
-            (c[:2] for c in calls if c[2].endswith("create_all")), default=-1
+            (c[:2] for c in calls if c[2].endswith("create_all")), default=None
         )
         migrate_pos = min(
-            (c[:2] for c in calls if c[2].endswith("apply_migrations")), default=-1
+            (c[:2] for c in calls if c[2].endswith("apply_migrations")), default=None
         )
 
-        assert create_pos != -1, "create_all not found in construct_schema source"
-        assert migrate_pos != -1, (
+        assert create_pos is not None, "create_all not found in construct_schema source"
+        assert migrate_pos is not None, (
             "apply_migrations not found in construct_schema source"
         )
         assert create_pos < migrate_pos, (

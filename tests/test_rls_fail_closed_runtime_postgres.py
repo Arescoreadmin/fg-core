@@ -30,12 +30,16 @@ import threading
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
+
+if TYPE_CHECKING:
+    from fastapi.testclient import TestClient
 
 
 def _pg_url() -> str:
@@ -50,7 +54,7 @@ class Runtime:
     runtime_url: str
     tenants: dict[str, str]
     keys: dict[tuple[str, str], str]
-    client: object
+    client: TestClient
 
     def call(self, method: str, path: str, who: str, **kw):
         area = "cp" if path.startswith("/control-plane") else "gov"

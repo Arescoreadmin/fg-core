@@ -4,7 +4,6 @@ from datetime import timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from api.auth_scopes import bind_tenant_id, require_scopes
@@ -94,8 +93,8 @@ def ui_provider_governance_list(
         total = q.count()
         rows = (
             q.order_by(
-                desc(ProviderGovernanceRecord.updated_at),
-                desc(ProviderGovernanceRecord.id),
+                ProviderGovernanceRecord.updated_at.desc(),
+                ProviderGovernanceRecord.id.desc(),
             )
             .offset(offset)
             .limit(limit)

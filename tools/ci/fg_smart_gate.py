@@ -123,7 +123,7 @@ def main() -> int:
     else:
         print("\n==> No changed Python files for ruff")
 
-    run(["mypy", "."])
+    run(["bash", "tools/ci/mypy_gate.sh", "strict"])
 
     for always_gate_cmd in always_cfg.always_gates:
         run(list(always_gate_cmd))

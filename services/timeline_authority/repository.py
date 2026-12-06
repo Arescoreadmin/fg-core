@@ -17,6 +17,9 @@ from services.timeline_authority.schemas import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from sqlalchemy.engine import Row
     from sqlalchemy.orm import Session
 
 logger = logging.getLogger("frostgate.timeline_authority")
@@ -297,7 +300,7 @@ class TimelineAuthorityRepository:
     ) -> list[tuple[str, str]]:
         from api.db_models_timeline_authority import TimelineAuthorityEventRecord
 
-        rows = (
+        rows: Sequence[Row[str, str]] = (
             db.query(
                 TimelineAuthorityEventRecord.entity_type,
                 TimelineAuthorityEventRecord.entity_id,

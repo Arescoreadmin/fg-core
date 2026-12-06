@@ -30,12 +30,16 @@ import threading
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
+
+if TYPE_CHECKING:
+    from fastapi.testclient import TestClient
 
 
 def _pg_url() -> str:
@@ -50,7 +54,7 @@ class Runtime:
     runtime_url: str
     tenants: dict[str, str]
     keys: dict[str, str]
-    client: object
+    client: TestClient
 
     def call(self, method: str, path: str, who: str | None, **kw):
         headers = dict(kw.pop("headers", {}))
@@ -659,7 +663,7 @@ def test_scan_evidence_capture_under_the_route_binding(rt: Runtime) -> None:
         counts = {
             t: conn.execute(
                 text(f"SELECT count(*) FROM {t} WHERE engagement_id = :e"), {"e": eid}
-            ).scalar()
+            ).scalar_one()
             for t in (
                 "fa_scan_authorizations",
                 "fa_scan_evidence_envelopes",

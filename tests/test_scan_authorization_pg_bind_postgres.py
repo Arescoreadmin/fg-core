@@ -38,12 +38,12 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.engine import CursorResult, Engine, make_url
 
 # A public, non-reserved address the synthetic hostnames resolve to. It is never
 # contacted: every outbound call is replaced by a local fixture below.
@@ -171,6 +171,7 @@ def _local_network(hx: H) -> Iterator[None]:
 
     import api.field_assessment as fa
     from services.connectors.dns_email import runner as dns_runner
+    from services.connectors.collection_status import DnsQueryStatus
     from services.connectors.network_scan import runner as net_runner
     from services.connectors.web_headers import runner as web_runner
 
@@ -205,7 +206,7 @@ def _local_network(hx: H) -> Iterator[None]:
 
     def _dns(name: str, rdtype: str):
         hx.outbound.append(("dns", f"{name}/{rdtype}"))
-        return dns_runner.DnsQueryOutcome(status="no_answer", records=[], error=None)
+        return dns_runner.DnsQueryOutcome(records=[], status=DnsQueryStatus.NO_DATA)
 
     with contextlib.ExitStack() as stack:
         for validator in (
@@ -249,7 +250,7 @@ def _targets(host: str = "app.syn-scan.test", ops=("web_headers",)) -> list[dict
     return [{"target": host, "type": "fqdn", "operations": list(ops)}]
 
 
-def _create(hx: H, who: str, eng: str, **over: Any):
+def _create(hx: H, who: str | None, eng: str, **over: Any):
     body = {
         "authorization_ref": "ROE-SYN-1",
         "approved_targets": _targets(),
@@ -259,7 +260,7 @@ def _create(hx: H, who: str, eng: str, **over: Any):
     return hx.fa("POST", f"/engagements/{eng}/scan-authorizations", who, json=body)
 
 
-def _activate(hx: H, who: str, eng: str, aid: str, **body: Any):
+def _activate(hx: H, who: str | None, eng: str, aid: str, **body: Any):
     return hx.fa(
         "POST", f"/engagements/{eng}/scan-authorizations/{aid}/activate", who, json=body
     )
@@ -551,12 +552,15 @@ def test_cross_tenant_and_cross_engagement_are_denied(h: H) -> None:
             ).scalar()
             == 0
         )
-        updated = db.execute(
-            text(
-                "UPDATE fa_scan_authorizations SET status = 'active'"
-                " WHERE id = CAST(:i AS uuid)"
+        updated = cast(
+            "CursorResult[Any]",
+            db.execute(
+                text(
+                    "UPDATE fa_scan_authorizations SET status = 'active'"
+                    " WHERE id = CAST(:i AS uuid)"
+                ),
+                {"i": aid},
             ),
-            {"i": aid},
         ).rowcount
         assert updated == 0
         db.rollback()

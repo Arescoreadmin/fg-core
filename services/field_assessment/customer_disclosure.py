@@ -277,7 +277,7 @@ class SnapshotDecision:
 def choose_disclosure_snapshot(
     records: Iterable[Any],
     *,
-    state_of: Callable[[Any], str],
+    state_of: Callable[[Any], str | None],
     draft_access: Callable[[str], tuple[bool, str]],
     approved_records: Iterable[Any] | None = None,
 ) -> SnapshotDecision:
@@ -288,7 +288,8 @@ def choose_disclosure_snapshot(
     same order) lets the caller enumerate FINAL candidates with its own
     query; without it they are filtered from ``records`` (which is then
     materialised).  Neither is truncated here.  ``state_of`` returns the
-    canonical report state (FINAL/DRAFT/DRAFT_SYNTHETIC/REJECTED);
+    canonical report state (FINAL/DRAFT/DRAFT_SYNTHETIC/REJECTED), or None
+    when no state is recorded (kept as the string "None", never FINAL);
     ``draft_access`` is the canonical ``draft_access_decision`` bound to the
     portal origin and engagement policy.
 

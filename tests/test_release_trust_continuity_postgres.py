@@ -279,7 +279,8 @@ def test_restore_before_root_rotation_needs_the_new_pins_and_reconcile(
     for env in (gov.env(), pins2):
         code, ev = run(["--status"], env)
         assert code == 0
-        code, ev = reconcile(gov, env=env) if env is gov.env() else (None, None)
+        # The result is not asserted; code and ev are rebound before use below.
+        _ = reconcile(gov, env=env) if env is gov.env() else None
     # with the OLD pins the re-recorded chain ends at root-2: refused
     code, ev = reconcile(gov)
     assert (code, ev["code"]) == (6, "trust_root_mismatch"), ev
@@ -871,7 +872,9 @@ def test_release_gate_verification_database_is_declared_only_when_pristine(
         try:
             with eng.begin() as c:
                 # raw cursor, no parameters: the file runs as psql runs it
-                c.connection.dbapi_connection.cursor().execute(declare_sql)
+                dbapi = c.connection.dbapi_connection
+                assert dbapi is not None
+                dbapi.cursor().execute(declare_sql)
             return None
         except (DBAPIError, psycopg.Error) as e:
             return str(getattr(e, "orig", e))

@@ -51,6 +51,7 @@ import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from collections.abc import Collection
 from typing import Any, Mapping
 
 from sqlalchemy import text
@@ -467,7 +468,9 @@ def validate_approver(
         raise CustomerAuthorizationError(
             reason="approver identity missing", audit_code="APPROVER_IDENTITY_MISSING"
         )
-    perms = getattr(actor_ctx, "permissions", frozenset()) or frozenset()
+    perms: Collection[str] = (
+        getattr(actor_ctx, "permissions", frozenset()) or frozenset()
+    )
     if APPROVE_PERMISSION not in perms:
         raise CustomerAuthorizationError(
             reason="approver lacks scan.consent.approve",

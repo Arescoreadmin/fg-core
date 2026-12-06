@@ -2155,7 +2155,7 @@ def test_pooled_connection_does_not_leak_tenant_context(_connector_rls) -> None:
     try:
         first = sm()
         _bind(first, a)
-        pids.add(first.execute(text("SELECT pg_backend_pid()")).scalar())
+        pids.add(first.execute(text("SELECT pg_backend_pid()")).scalar_one())
         assert (
             first.execute(
                 text("SELECT count(*) FROM fa_scan_results WHERE tenant_id = :t"),
@@ -2170,7 +2170,7 @@ def test_pooled_connection_does_not_leak_tenant_context(_connector_rls) -> None:
             try:
                 if tenant is not None:
                     _bind(nxt, tenant)
-                pids.add(nxt.execute(text("SELECT pg_backend_pid()")).scalar())
+                pids.add(nxt.execute(text("SELECT pg_backend_pid()")).scalar_one())
                 bound = nxt.execute(
                     text("SELECT current_setting('app.tenant_id', true)")
                 ).scalar()

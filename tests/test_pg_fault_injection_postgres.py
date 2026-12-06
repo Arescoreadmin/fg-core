@@ -33,6 +33,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import event, text
+from sqlalchemy.pool import QueuePool
 from sqlalchemy.orm import Session
 
 from tests.pg_runtime_support import released_engagement, restricted_runtime
@@ -133,7 +134,9 @@ def _session_hook(name: str, fn: Any) -> Iterator[None]:
 
 
 def _kill_own_connection(pg: SimpleNamespace, session: Session) -> None:
-    pid = session.connection().connection.dbapi_connection.info.backend_pid
+    dbapi = session.connection().connection.dbapi_connection
+    assert dbapi is not None
+    pid = dbapi.info.backend_pid
     pg.owner_sql("SELECT pg_terminate_backend(:p, 5000)", p=pid)
 
 
@@ -484,7 +487,9 @@ def test_connections_reused_after_failures_carry_no_tenant(pg) -> None:
     r = b["author"].patch(b["url"], json={"title": "Tenant B after faults"})
     assert r.status_code == 200 and r.json()["tenant_id"] == pg.tenants["B"]
     engine = get_engine()
-    conns = [engine.connect() for _ in range(engine.pool.size())]
+    pool = engine.pool
+    assert isinstance(pool, QueuePool)
+    conns = [engine.connect() for _ in range(pool.size())]
     try:
         for conn in conns:
             assert (

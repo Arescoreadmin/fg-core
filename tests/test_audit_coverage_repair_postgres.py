@@ -174,7 +174,9 @@ def test_pooled_connection_reuse_between_tenants(h: sc.Harness) -> None:
             )
             assert r.status_code == 201, r.text
             with engine.connect() as conn:
-                seen_pids.add(conn.execute(text("SELECT pg_backend_pid()")).scalar())
+                seen_pids.add(
+                    conn.execute(text("SELECT pg_backend_pid()")).scalar_one()
+                )
                 # outside any request the reused connection carries no tenant
                 assert (
                     conn.execute(
