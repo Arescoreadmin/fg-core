@@ -25,6 +25,8 @@
           "contract_authority",
           "integration",
           "migrations_replay",
+          "migrations_replay_pg16",
+          "migrations_replay_pg18",
           "db_postgres_verify",
           "admin",
           "console",
