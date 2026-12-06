@@ -22,6 +22,7 @@ HIPAA safeguard categories:
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from types import MappingProxyType
 
 from .models import FrameworkMapping
@@ -627,3 +628,315 @@ def nist_coverage_text(matrix: list[dict]) -> str:
             )
 
     return "\n".join(lines) if lines else "No NIST control data available."
+
+
+# ---------------------------------------------------------------------------
+# Framework edition authority — FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001
+# ---------------------------------------------------------------------------
+# Versioned, immutable identities for the framework content above. An edition
+# separates what the publisher released (publication_status) from whether
+# FrostGate has activated it as assessment authority (activation_status, the
+# fa_frameworks vocabulary DRAFT / ACTIVE / RETIRED). Only an ACTIVE edition
+# of FINAL publication can validate a finding relationship; a RETIRED edition
+# stays resolvable so historical results remain verifiable. A profile names its
+# parent edition and never replaces it. Activating an edition is a reviewed code
+# change; nothing is activated by publication alone.
+
+# Official AI RMF 1.0 Core subcategories, extracted from NIST AI 100-1
+# (https://doi.org/10.6028/NIST.AI.100-1, PDF sha256 below): 4 functions,
+# 19 categories, 72 subcategories.
+NIST_AI_RMF_1_0_SUBCATEGORIES: frozenset[str] = frozenset(
+    (
+        "GOVERN 1.1",
+        "GOVERN 1.2",
+        "GOVERN 1.3",
+        "GOVERN 1.4",
+        "GOVERN 1.5",
+        "GOVERN 1.6",
+        "GOVERN 1.7",
+        "GOVERN 2.1",
+        "GOVERN 2.2",
+        "GOVERN 2.3",
+        "GOVERN 3.1",
+        "GOVERN 3.2",
+        "GOVERN 4.1",
+        "GOVERN 4.2",
+        "GOVERN 4.3",
+        "GOVERN 5.1",
+        "GOVERN 5.2",
+        "GOVERN 6.1",
+        "GOVERN 6.2",
+        "MANAGE 1.1",
+        "MANAGE 1.2",
+        "MANAGE 1.3",
+        "MANAGE 1.4",
+        "MANAGE 2.1",
+        "MANAGE 2.2",
+        "MANAGE 2.3",
+        "MANAGE 2.4",
+        "MANAGE 3.1",
+        "MANAGE 3.2",
+        "MANAGE 4.1",
+        "MANAGE 4.2",
+        "MANAGE 4.3",
+        "MAP 1.1",
+        "MAP 1.2",
+        "MAP 1.3",
+        "MAP 1.4",
+        "MAP 1.5",
+        "MAP 1.6",
+        "MAP 2.1",
+        "MAP 2.2",
+        "MAP 2.3",
+        "MAP 3.1",
+        "MAP 3.2",
+        "MAP 3.3",
+        "MAP 3.4",
+        "MAP 3.5",
+        "MAP 4.1",
+        "MAP 4.2",
+        "MAP 5.1",
+        "MAP 5.2",
+        "MEASURE 1.1",
+        "MEASURE 1.2",
+        "MEASURE 1.3",
+        "MEASURE 2.1",
+        "MEASURE 2.10",
+        "MEASURE 2.11",
+        "MEASURE 2.12",
+        "MEASURE 2.13",
+        "MEASURE 2.2",
+        "MEASURE 2.3",
+        "MEASURE 2.4",
+        "MEASURE 2.5",
+        "MEASURE 2.6",
+        "MEASURE 2.7",
+        "MEASURE 2.8",
+        "MEASURE 2.9",
+        "MEASURE 3.1",
+        "MEASURE 3.2",
+        "MEASURE 3.3",
+        "MEASURE 4.1",
+        "MEASURE 4.2",
+        "MEASURE 4.3",
+    )
+)
+
+
+@dataclass(frozen=True)
+class FrameworkEdition:
+    edition_id: str
+    framework: str
+    kind: str  # FRAMEWORK | PROFILE
+    parent_edition: str | None
+    publication_id: str
+    publisher: str
+    version: str
+    publication_date: str | None
+    source_uri: str
+    source_digest: str | None
+    publication_status: str  # DRAFT|FINAL|SUPERSEDED|WITHDRAWN|ARCHIVED|CONCEPT_NOTE
+    predecessor: str | None
+    superseded_by: str | None
+    control_taxonomy_version: str
+    activation_status: str  # DRAFT | ACTIVE | RETIRED (FrostGate)
+    approval_authority: str
+    controls: frozenset[str]
+    official_element_count: int | None
+    # ── Authority-agnostic extension fields (multi-authority addendum) ──
+    # Everything an authority needs that differs between authorities lives
+    # here as data, so a new authority is a registry entry, not new logic.
+    authority_type: str = "VOLUNTARY_FRAMEWORK"
+    jurisdiction: str | None = None
+    requirement_hierarchy: tuple[str, ...] = ("requirement",)
+    identifier_aliases: frozenset[str] = frozenset()
+    requirement_id_format: str = "verbatim"  # key of REQUIREMENT_ID_FORMATS
+    domain_scope: frozenset[str] = frozenset()  # empty: inherit from parent
+    selected_by_assessment_types: frozenset[str] = frozenset()
+    # ASSESSMENT_SCOPE_SELECTION: selecting the authority establishes scope.
+    # LEGAL_REVIEW_REQUIRED: selection alone never establishes applicability;
+    # an authorized applicability determination must be recorded.
+    applicability_basis: str = "ASSESSMENT_SCOPE_SELECTION"
+    applicability_criteria: tuple[str, ...] = ()
+    evaluation_semantics: str = "RISK_BASED"
+    permitted_conclusions: tuple[str, ...] = ("READINESS_GAP_ASSESSMENT",)
+    required_reviewer_qualification: str | None = None
+    license_restriction: str | None = None
+    effective_from: str | None = None
+    effective_to: str | None = None
+    # requirement id -> minimum evidence provenance for a relationship to be
+    # supported (NONE < VERIFIED_INTEGRITY_ONLY < VERIFIED_AUTHENTIC).
+    # requirement id -> (minimum provenance, evidence timing). Timing is
+    # POINT_IN_TIME or PERIOD:<days>; collector evidence is point-in-time.
+    evidence_requirements: tuple[tuple[str, ...], ...] = ()
+    # Authorized semantic basis for finding -> requirement relationships:
+    # (mapping rule id, requirement id, rationale). A relationship exists only
+    # when such a rule exists; a valid identifier alone is never a basis.
+    relationship_rules: tuple[tuple[str, str, str], ...] = ()
+    # Result vocabulary this authority's evaluation would use once an
+    # assessment method exists (I-11). Nothing is evaluated today.
+    result_vocabulary: tuple[str, ...] = ("NOT_EVALUATED",)
+
+    def to_dict(self) -> dict[str, object]:
+        out = {k: getattr(self, k) for k in self.__dataclass_fields__}
+        for key in (
+            "controls",
+            "identifier_aliases",
+            "domain_scope",
+            "selected_by_assessment_types",
+        ):
+            out[key] = sorted(getattr(self, key))
+        out["requirement_hierarchy"] = list(self.requirement_hierarchy)
+        out["applicability_criteria"] = list(self.applicability_criteria)
+        out["permitted_conclusions"] = list(self.permitted_conclusions)
+        out["evidence_requirements"] = [list(p) for p in self.evidence_requirements]
+        out["relationship_rules"] = [list(r) for r in self.relationship_rules]
+        out["result_vocabulary"] = list(self.result_vocabulary)
+        return out
+
+
+AUTHORITY_TYPES = frozenset(
+    {
+        "REGULATORY_OBLIGATION",
+        "VOLUNTARY_FRAMEWORK",
+        "SECURITY_STANDARD",
+        "MANAGEMENT_SYSTEM_STANDARD",
+        "ATTESTATION_CRITERIA",
+        "CERTIFICATION_PROGRAM",
+        "SUPPLEMENTAL_PROFILE",
+        "CONTRACTUAL_REQUIREMENT",
+        "INTERNAL_POLICY",
+        "CUSTOMER_REQUIREMENT",
+    }
+)
+EVALUATION_SEMANTICS = frozenset(
+    {
+        "RISK_BASED",
+        "REQUIREMENT_BASED",
+        "MATURITY_MODEL",
+        "CONTROL_DESIGN",
+        "OPERATING_EFFECTIVENESS",
+        "POINT_IN_TIME",
+        "PERIOD_BASED",
+        "MANAGEMENT_SYSTEM",
+        "CERTIFICATION_PREPARATION",
+    }
+)
+# FrostGate produces readiness and gap assessments only; formal audit,
+# attestation and certification are decisions of qualified external parties.
+FROSTGATE_CONCLUSIONS = frozenset({"READINESS_GAP_ASSESSMENT", "INTERNAL_EVALUATION"})
+# Cross-authority relationships are not modelled here: the canonical,
+# tenant-scoped, reviewed and versioned model is
+# services.readiness.framework_mapping.models.MappingRelationship.
+
+
+_EDITION_ACTIVATION_AUTHORITY = (
+    "Reviewed repository change (FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001); "
+    "founder approval required to activate further editions"
+)
+
+FRAMEWORK_EDITIONS: tuple[FrameworkEdition, ...] = (
+    FrameworkEdition(
+        edition_id="NIST-AI-RMF@1.0",
+        framework="NIST-AI-RMF",
+        kind="FRAMEWORK",
+        parent_edition=None,
+        publication_id="NIST AI 100-1",
+        publisher="National Institute of Standards and Technology",
+        version="1.0",
+        publication_date="2023-01-26",
+        source_uri="https://doi.org/10.6028/NIST.AI.100-1",
+        source_digest="sha256:7576edb531d9848825814ee88e28b1795d3a84b435b4b797d3670eafdc4a89f1",
+        publication_status="FINAL",
+        predecessor=None,
+        superseded_by=None,
+        control_taxonomy_version="nist-ai-rmf-1.0-core",
+        activation_status="ACTIVE",
+        approval_authority=_EDITION_ACTIVATION_AUTHORITY,
+        # Catalogued subset that is also official; MANAGE 3.3 in
+        # NIST_AI_RMF_CONTROLS is not an AI RMF 1.0 subcategory and is excluded.
+        controls=frozenset(NIST_AI_RMF_CONTROLS) & NIST_AI_RMF_1_0_SUBCATEGORIES,
+        official_element_count=72,
+        authority_type="VOLUNTARY_FRAMEWORK",
+        jurisdiction="US (voluntary; no legal obligation)",
+        requirement_hierarchy=("function", "category", "subcategory"),
+        identifier_aliases=frozenset({"NIST_AI_RMF", "NIST AI RMF"}),
+        requirement_id_format="nist_ai_rmf_core",
+        domain_scope=frozenset(
+            {
+                "ai_governance",
+                "ai_security_and_data_protection",
+                "autonomous_system_governance",
+            }
+        ),
+        selected_by_assessment_types=frozenset({"ai_governance"}),
+        evaluation_semantics="RISK_BASED",
+        license_restriction="US Government work; public",
+        # No relationship rule: none of the collector-suggested subcategories
+        # matches the official text for the observed condition (e.g. AI
+        # inventory is GOVERN 1.6, third-party AI risk GOVERN 6.1, neither
+        # catalogued). Reviewed content is I-9 (C1-GAP-0034).
+        relationship_rules=(),
+    ),
+    FrameworkEdition(
+        edition_id="NIST-AI-600-1@2024-07",
+        framework="NIST-AI-600-1",
+        kind="PROFILE",
+        parent_edition="NIST-AI-RMF@1.0",
+        publication_id="NIST AI 600-1",
+        publisher="National Institute of Standards and Technology",
+        version="July 2024",
+        publication_date="2024-07-26",
+        source_uri="https://doi.org/10.6028/NIST.AI.600-1",
+        source_digest="sha256:6e73620ab6b64e90ef2c04bf0e0d6246185a2f4b1b13cab0df494496cff89b6a",
+        publication_status="FINAL",
+        predecessor=None,
+        superseded_by=None,
+        control_taxonomy_version="nist-ai-600-1-suggested-actions",
+        # No suggested-action catalog or assessment method exists (I-9, I-11).
+        activation_status="DRAFT",
+        approval_authority=_EDITION_ACTIVATION_AUTHORITY,
+        controls=frozenset(),
+        official_element_count=12,  # risk areas
+        authority_type="SUPPLEMENTAL_PROFILE",
+        jurisdiction="US (voluntary; no legal obligation)",
+        requirement_hierarchy=("risk_area", "suggested_action"),
+        identifier_aliases=frozenset({"NIST AI 600-1", "NIST_AI_600_1"}),
+        evaluation_semantics="RISK_BASED",
+        license_restriction="US Government work; public",
+    ),
+    FrameworkEdition(
+        edition_id="NIST-AI-RMF-CI-PROFILE@concept-2026-04",
+        framework="NIST-AI-RMF-CI-PROFILE",
+        kind="PROFILE",
+        parent_edition="NIST-AI-RMF@1.0",
+        publication_id="Concept note: AI RMF Profile on Trustworthy AI in Critical Infrastructure",
+        publisher="National Institute of Standards and Technology",
+        version="concept note",
+        publication_date="2026-04-07",
+        source_uri=(
+            "https://www.nist.gov/programs-projects/"
+            "concept-note-ai-rmf-profile-trustworthy-ai-critical-infrastructure"
+        ),
+        source_digest=None,
+        publication_status="CONCEPT_NOTE",
+        predecessor=None,
+        superseded_by=None,
+        control_taxonomy_version="none-published",
+        activation_status="DRAFT",
+        approval_authority=_EDITION_ACTIVATION_AUTHORITY,
+        controls=frozenset(),
+        official_element_count=None,
+        authority_type="SUPPLEMENTAL_PROFILE",
+        jurisdiction="US (voluntary; no legal obligation)",
+        requirement_hierarchy=(),
+        evaluation_semantics="RISK_BASED",
+    ),
+)
+
+
+def edition_can_validate(edition: FrameworkEdition) -> bool:
+    """Only an ACTIVE edition of a FINAL publication is assessment authority."""
+    return (
+        edition.activation_status == "ACTIVE" and edition.publication_status == "FINAL"
+    )

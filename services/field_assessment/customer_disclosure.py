@@ -301,10 +301,17 @@ def choose_disclosure_snapshot(
     """
     evaluated: list[int] = []
     states: dict[int, str] = {}
+    # id() is only unique among live objects. Records may arrive lazily and be
+    # held weakly by the ORM session, so an evaluated record could be freed and
+    # its id() reused by a later record, which would then inherit the cached
+    # state (a FINAL version hidden, or a state misattributed). Every evaluated
+    # record is pinned for the duration of this decision.
+    pinned: list[Any] = []
 
     def _state(rec: Any) -> str:
         key = id(rec)
         if key not in states:
+            pinned.append(rec)
             states[key] = str(state_of(rec))
             evaluated.append(int(getattr(rec, "version", 0) or 0))
         return states[key]

@@ -38,6 +38,15 @@ apps/portal/lib/coreDisclosureAllowlist.ts:
   - "INV-DISCLOSURE-001"
 api/field_assessment.py:
   - "INV-TENANT-TXN-001"
+  - "INV-ASSESSMENT-RESULT-001"
+services/field_assessment/assessment_intelligence.py:
+  - "INV-ASSESSMENT-RESULT-001"
+services/governance/report/engine.py:
+  - "INV-ASSESSMENT-RESULT-001"
+services/governance/report/pdf_layout.py:
+  - "INV-ASSESSMENT-RESULT-001"
+services/governance/report/framework_mappings.py:
+  - "INV-ASSESSMENT-RESULT-001"
 tools/ci/check_tenant_transaction_context.py:
   - "INV-TENANT-TXN-001"
 api/deps.py:

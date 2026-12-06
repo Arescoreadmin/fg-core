@@ -291,3 +291,41 @@ def test_listing_and_credential_binding_under_rls(pg: SimpleNamespace) -> None:
     for suffix in ("/findings", "/reports", "/audit-events"):
         r = bare.get(f"{BASE}/{e['eid']}{suffix}")
         assert r.status_code == 403 and r.json()["code"] == "PORTAL_ORIGIN_REQUIRED"
+
+
+def test_assessment_result_is_tenant_and_engagement_scoped_under_rls(
+    pg: SimpleNamespace,
+) -> None:
+    """FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001 on PostgreSQL: each report's
+    assessment result is generated on the restricted role and contains exactly
+    its own engagement's findings, never another tenant's."""
+    engagements = [_engagement(pg, "A"), _engagement(pg, "B")]
+    findings: dict[str, set[str]] = {}
+    for e in engagements:
+        findings[e["eid"]] = {
+            r[0]
+            for r in pg.owner_sql(
+                "SELECT id FROM fa_normalized_findings"
+                " WHERE engagement_id = :e AND tenant_id = :t",
+                e=e["eid"],
+                t=pg.tenants[e["w"]],
+            )
+        }
+        assert findings[e["eid"]]
+    for e in engagements:
+        ((report_json,),) = pg.owner_sql(
+            "SELECT report_json FROM governance_reports"
+            " WHERE engagement_id = :e ORDER BY version DESC LIMIT 1",
+            e=e["eid"],
+        )
+        intel = report_json["assessment_intelligence"]
+        assert intel["scope"] == {
+            "tenant_id": pg.tenants[e["w"]],
+            "engagement_id": e["eid"],
+            "assessment_type": "ai_governance",
+        }
+        ids = {x["finding_id"] for x in intel["finding_inventory"]}
+        assert ids == findings[e["eid"]]
+        others = set().union(*(v for k, v in findings.items() if k != e["eid"]))
+        assert not ids & others
+        assert "data_governance" not in {f["domain"] for f in report_json["findings"]}

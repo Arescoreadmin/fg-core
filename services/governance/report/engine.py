@@ -30,6 +30,7 @@ import hashlib
 import json
 import logging
 from datetime import datetime, timezone
+from collections.abc import Mapping
 from typing import Any
 
 from .confidence import calculate_confidence
@@ -144,6 +145,8 @@ class GovernanceReportEngine:
         reviewer_validated: bool = False,
         report_id: str | None = None,
         version: int = 1,
+        *,
+        domain_results: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> GovernanceReport:
         """Generate a deterministic GovernanceReport from assessment inputs.
 
@@ -156,6 +159,14 @@ class GovernanceReportEngine:
             reviewer_validated: Whether a human reviewer has validated the report.
             report_id: Optional stable report ID (caller-provided or derived).
             version: Report version number (default 1).
+            domain_results: Optional canonical per-domain results supplied by an
+                evidence-driven caller (FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001).
+                When given, findings come from these results instead of the
+                score threshold: each entry supplies ``severity`` (critical,
+                high, medium or low), ``confidence`` (0.0-1.0, with a meaning
+                the caller defines), ``evidence_ids`` (explicit lineage) and
+                ``description``.  No framework mapping is inferred from the
+                domain name; the caller owns validated control relationships.
 
         Returns:
             GovernanceReport — frozen, deterministic, manifest-hashed.
@@ -197,7 +208,21 @@ class GovernanceReportEngine:
         findings: list[GovernanceFinding] = []
         finding_to_evidence: dict[str, list[str]] = {}
 
-        for domain, score in sorted(scores.items()):
+        if domain_results is not None:
+            findings = _findings_from_domain_results(
+                tenant_id=tenant_id,
+                domain_results=domain_results,
+            )
+            evidence_by_domain = {
+                finding.domain: [
+                    ref
+                    for ref in evidence_refs
+                    if ref.evidence_id in finding.evidence_ids
+                ]
+                for finding in findings
+            }
+
+        for domain, score in sorted(scores.items()) if domain_results is None else ():
             if score >= _FINDING_SCORE_THRESHOLD:
                 continue
 
@@ -451,6 +476,68 @@ class GovernanceReportEngine:
 # ---------------------------------------------------------------------------
 # Private helpers
 # ---------------------------------------------------------------------------
+
+_GAP_BY_SEVERITY = {
+    "critical": "critical_gap",
+    "high": "high_gap",
+    "medium": "moderate_gap",
+    "low": "minor_gap",
+}
+
+
+def _findings_from_domain_results(
+    *,
+    tenant_id: str,
+    domain_results: Mapping[str, Mapping[str, Any]],
+) -> list[GovernanceFinding]:
+    """Build findings from caller-supplied canonical domain results.
+
+    Fails closed on an unknown severity or an out-of-range confidence instead
+    of guessing a band.
+    """
+    findings: list[GovernanceFinding] = []
+    for domain in sorted(domain_results):
+        result = domain_results[domain]
+        severity = str(result.get("severity", ""))
+        gap_class = _GAP_BY_SEVERITY.get(severity)
+        if gap_class is None:
+            raise GovernanceReportError(
+                f"domain result {domain!r} has unsupported severity {severity!r}"
+            )
+        confidence = float(result.get("confidence", -1.0))
+        if not 0.0 <= confidence <= 1.0:
+            raise GovernanceReportError(
+                f"domain result {domain!r} confidence must be within [0, 1]"
+            )
+        evidence_ids = tuple(sorted({str(e) for e in result.get("evidence_ids", ())}))
+        control_id = _domain_to_control_id(domain)
+        priority = "high" if severity in ("critical", "high") else "medium"
+        findings.append(
+            GovernanceFinding(
+                finding_id=derive_finding_id(
+                    tenant_id=tenant_id,
+                    framework="NIST_AI_RMF",
+                    control_id=control_id,
+                    gap_classification=gap_class,
+                    evidence_state_hash=_evidence_state_hash(list(evidence_ids)),
+                ),
+                control_id=control_id,
+                domain=domain,
+                severity=severity,
+                confidence=confidence,
+                evidence_ids=evidence_ids,
+                framework_mappings=(),
+                remediation_id=derive_remediation_id(
+                    tenant_id=tenant_id,
+                    control_id=control_id,
+                    severity=severity,
+                    priority=priority,
+                ),
+                gap_classification=gap_class,
+                description=str(result.get("description", "")),
+            )
+        )
+    return findings
 
 
 def _infer_evidence_domain(ref: EvidenceRef) -> str:

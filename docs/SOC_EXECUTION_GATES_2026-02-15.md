@@ -9607,3 +9607,23 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - The tenant-header mutant is killed below the gateway.
 
 **Not changed:** production state (NOT_VERIFIED), legacy grant sessions (D-9), commercial gate (NO_GO).
+
+## 2026-12-06 - feat(assessment): canonical assessment intelligence (FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001, PR #966, C1-GAP-0001/0010)
+
+**Scope:**
+- New `services/field_assessment/assessment_intelligence.py`: a canonical, versioned assessment result derived from the signed report proof. It covers domains, mapping rules, semantic requirement relationships, posture dimensions, coverage and completeness. The signed report body carries a customer-safe projection made before signing; the founder authorized the disclosure policy on 2026-12-05.
+- `services/field_assessment/customer_disclosure.py`: `choose_disclosure_snapshot` pins evaluated records. A state cached by `id()` could otherwise be inherited by a later record and hide a FINAL release. This was the root cause of the PR #965 H-05 intermittent failure.
+- **CI workflow change:** the PostgreSQL 16 and 18 proof steps now run as parallel jobs (`migrations_replay_pg16`, `migrations_replay_pg18`). On main, the sequential job had reached 24m35s of its 25-minute limit.
+  - Test membership, per-job timeouts and the dual-major JUnit validator are unchanged.
+  - The validator now runs in the `migrations_replay` job ("Migrations Replay") over both uploaded reports, and that job fails unless both majors succeed.
+  - Both new jobs are in `CI Required` (`needs`, `EXPECTED_JOBS`) and in `.github/security/repository-policy.json`.
+
+**Security effect:**
+- Customer results no longer carry unsupported framework mappings, confidence used as health, or coverage claims with unknown denominators.
+- Collector mapping diagnostics and unresolved (possibly foreign) evidence identities never reach the signed customer body.
+- Release disclosure is deterministic.
+
+**Not changed:**
+- No migration and no schema change.
+- #961 AC-03 signed-body attribution stays open; the exposed fields are pinned and unchanged from the baseline.
+- Production state NOT_VERIFIED; commercial gate NO_GO.

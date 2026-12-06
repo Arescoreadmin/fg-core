@@ -549,9 +549,13 @@ def test_exec_summary_readback_contains_section(client_es: TestClient) -> None:
     assert isinstance(es.get("key_concerns"), list), (
         "executive_summary.key_concerns must be a list"
     )
-    assert es["narrative"] == _ES_SUMMARY_STUB["narrative"], (
-        "executive_summary.narrative must match the stubbed value"
-    )
+    # FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001: nothing was collected for this
+    # engagement, so the advisory narrative (and its "medium" posture) cannot
+    # stand; the canonical NOT_ASSESSED statement replaces it.
+    assert es["canonical_posture"] == "NOT_ASSESSED"
+    assert es["risk_posture"] == "not_assessed"
+    assert es["narrative"] != _ES_SUMMARY_STUB["narrative"]
+    assert "No conclusion about security posture" in es["narrative"]
 
 
 def test_exec_summary_unauthenticated_rejected(unauthed_client_es: TestClient) -> None:

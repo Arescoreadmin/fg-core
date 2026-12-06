@@ -723,3 +723,70 @@ def test_snapshot_evaluation_failure_discloses_nothing(
             continue  # TestClient re-raises server errors: nothing was served
         assert r.status_code >= 500, (suffix, r.status_code)
         assert "items" not in r.text and "findings_by_severity" not in r.text
+
+
+def test_released_assessment_result_is_the_customer_safe_projection(release):
+    """FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001 H-04: the customer's released
+    JSON export and PDF carry only the signed customer-safe projection of the
+    assessment result — no collector mapping diagnostics, no unresolved
+    (possibly foreign) evidence identities, no operator fields."""
+    import io
+
+    import pypdf
+
+    from services.field_assessment import assessment_intelligence as ai
+
+    _release_final(release)
+    eid, v = release["eid"], release["rep"]["version"]
+    cust = _release_customer(release)
+    r = cust.get(f"{BASE}/{eid}/reports/{v}/export", params={"format": "json"})
+    assert r.status_code == 200, r.text
+    intel = r.json()["report"]["assessment_intelligence"]
+    assert intel["projection"] == ai.PROJECTION_VERSION
+    keys = _keys(intel)
+    assert "unresolved_evidence_ids" not in keys
+    assert not (keys & _OPERATOR_KEYS)
+    for entry in intel["finding_inventory"]:
+        assert all(
+            rel["origin"] == "AUTHORITY_RULE" for rel in entry["control_relationships"]
+        )
+        assert isinstance(entry["collector_suggestions_not_accepted"], int)
+    # Founder-authorized content (2026-12-05): rule identifiers and their
+    # evidence-supported explanations are disclosed.
+    applied = intel["mapping_rules_applied"]
+    assert applied
+    assert all(rule["rationale"] for rule in applied.values())
+    assert {e["rule_id"] for e in intel["finding_inventory"] if e["rule_id"]} <= set(
+        applied
+    )
+    # Every permitted path serves the same signed body: operator export,
+    # customer export and the customer report detail.
+    operator = export(release["author"], eid, v).json()["report"]
+    assert operator["assessment_intelligence"] == intel
+    detail = cust.get(f"{BASE}/{eid}/reports/{v}")
+    assert detail.status_code == 200, detail.text
+    detail_keys = _keys(detail.json())
+    assert "unresolved_evidence_ids" not in detail_keys
+    # Open #961 AC-03 (signed-body attribution): the pre-existing signed
+    # sections expose exactly these operator fields, identically on the
+    # pre-I-2 baseline (b0d39bea8). The assessment result adds none; any new
+    # operator field fails here.
+    assert detail_keys & _OPERATOR_KEYS == {
+        "asset_id",
+        "compiled_by",
+        "evidence_envelope_id",
+        "evidence_ref_ids",
+        "source_attribution",
+    }
+    # The stored body is exactly what was signed: the projection fingerprint
+    # recomputes, and verification still succeeds for the customer.
+    body = {k: x for k, x in intel.items() if k != "result_fingerprint"}
+    assert ai._fingerprint(body) == intel["result_fingerprint"]
+    ver = cust.post(f"{BASE}/{eid}/reports/{v}/verify")
+    assert ver.status_code == 200, ver.text
+    pdf = cust.get(f"{BASE}/{eid}/reports/{v}/export", params={"format": "pdf"})
+    assert pdf.status_code == 200
+    text = " ".join(
+        (p.extract_text() or "") for p in pypdf.PdfReader(io.BytesIO(pdf.content)).pages
+    )
+    assert "COLLECTOR_PROPOSED" not in text and "REJECTED_" not in text

@@ -101,8 +101,8 @@
     {
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001",
-      "assigned_pr": null,
-      "status": "TRIAGED",
+      "assigned_pr": "#966",
+      "status": "PR_OPEN",
       "independent_acceptance_status": "NOT_STARTED",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
@@ -158,7 +158,19 @@
       ],
       "production_acceptance_status": "NOT_APPLICABLE",
       "remaining_limitations": [
-        "Correct mapping content for every control requires assessor/compliance review (founder or qualified reviewer)"
+        "Author evidence only; independent acceptance NOT_STARTED",
+        "Domain and framework applicability UNKNOWN pending founder decisions D-1 and D-6; coverage percentages not determinable by design",
+        "No control evaluation method exists (I-11): no domain or control can be PASS; framework relationships are RELATED_FINDING, never compliance",
+        "Microsoft Graph findings map only through exact canonical registry entries; others are REVIEW_REQUIRED",
+        "Grounded-claim wording unchanged (I-6)",
+        "Framework catalog content incomplete (C1-GAP-0034, I-9)"
+      ],
+      "implementation_evidence": [
+        "services/field_assessment/assessment_intelligence.py (versioned taxonomy, mapping rules, validated framework relationships, severity-only posture, truthful coverage/completeness, fingerprint)",
+        "services/governance/report/engine.py (domain_results), services/governance/report/framework_mappings.py (FrameworkEdition registry; NIST AI RMF 1.0 official subcategories)",
+        "api/field_assessment.py (data_governance default and 100-minus-confidence health removed)",
+        "tests/test_assessment_intelligence_authority.py, tests/test_assessment_framework_editions.py, tests/test_assessment_multi_authority.py, tests/test_report_proof/test_assessment_result_consistency.py, tests/test_customer_disclosure_runtime_postgres.py::test_assessment_result_is_tenant_and_engagement_scoped_under_rls",
+        "~/Projects/frostgate-audits/FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001/20261205T214413Z (baseline reproduction, before/after, mutation 31/31 killed)"
       ]
     },
     {
@@ -641,8 +653,8 @@
     {
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001",
-      "assigned_pr": null,
-      "status": "TRIAGED",
+      "assigned_pr": "#966",
+      "status": "PR_OPEN",
       "independent_acceptance_status": "NOT_STARTED",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
@@ -686,7 +698,16 @@
         "Regenerated export"
       ],
       "production_acceptance_status": "NOT_APPLICABLE",
-      "remaining_limitations": []
+      "remaining_limitations": [
+        "Author evidence only; independent acceptance NOT_STARTED",
+        "Historical reports keep their original confidence keys (deserializer reads both)"
+      ],
+      "implementation_evidence": [
+        "api/field_assessment.py + assessment_intelligence.confidence_section (ratios published under real names; completeness/coverage NOT_DETERMINABLE)",
+        "services/governance/report/pdf_layout.py (PDF renders the signed assessment result verbatim)",
+        "tests/test_report_proof/test_assessment_result_consistency.py::test_json_and_pdf_render_one_assessment_result (real PDF, pypdf)",
+        "~/Projects/frostgate-audits/FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001/20261205T214413Z/11_report_consistency"
+      ]
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
@@ -1557,8 +1578,8 @@
     {
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_pr": "#965",
-      "status": "PR_OPEN",
-      "independent_acceptance_status": "NOT_STARTED",
+      "status": "INDEPENDENT_VALIDATION_PENDING",
+      "independent_acceptance_status": "PENDING",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
       "owner": "Engineering (founder authorizes)",
@@ -1615,14 +1636,15 @@
         "migrations/postgres/0215_governance_report_jsonb_integrity.sql (json -> jsonb only when every report keeps its verification identity; aborts with nothing applied otherwise)",
         "tests/test_report_jsonb_migration_postgres.py (upgrade with identity preservation, no-op without rewrite, fail-closed cases, lock timeout, retry)",
         "tests/test_pg_runtime_integrity_postgres.py (fresh construct_schema JSONB, QA and version approval on the restricted role, immutability)",
-        "~/Projects/frostgate-audits/FG-C1-PG-RUNTIME-INTEGRITY-001/20261205T035500Z (baseline reproduction PG16.13/PG18.4; repair evidence)"
+        "~/Projects/frostgate-audits/FG-C1-PG-RUNTIME-INTEGRITY-001/20261205T035500Z (baseline reproduction PG16.13/PG18.4; repair evidence)",
+        "Merged to main as b0d39bea8 (#965, 2026-12-05); independent technical campaign POST-965-INDEPENDENT-ACCEPTANCE/20261205T192407Z exit 0, closeout (INDEPENDENT_ACCEPTANCE.json, SHA256SUMS) not present — acceptance not recorded"
       ]
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_pr": "#965",
-      "status": "PR_OPEN",
-      "independent_acceptance_status": "NOT_STARTED",
+      "status": "INDEPENDENT_VALIDATION_PENDING",
+      "independent_acceptance_status": "PENDING",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
       "owner": "Engineering (founder authorizes)",
@@ -1672,7 +1694,8 @@
         "api/field_assessment.py (_resolve_caller_tenant -> _bind_request_session_tenant -> api.db.bind_tenant_session: the request session keeps the server-resolved tenant across every transaction)",
         "tools/ci/check_tenant_transaction_context.py + tests/security/test_tenant_transaction_context_guard.py (structural guard: 23 baseline violations, 0 after; positive/negative fixtures)",
         "tests/test_pg_runtime_integrity_postgres.py (all 15 audited sites over HTTP on the restricted role, cross-tenant, client-supplied tenant, concurrency, rollback, pool hygiene)",
-        "~/Projects/frostgate-audits/FG-C1-PG-RUNTIME-INTEGRITY-001/20261205T035500Z/01_baseline (each site: HTTP 500 after its mutation committed, PG16 and PG18)"
+        "~/Projects/frostgate-audits/FG-C1-PG-RUNTIME-INTEGRITY-001/20261205T035500Z/01_baseline (each site: HTTP 500 after its mutation committed, PG16 and PG18)",
+        "Merged to main as b0d39bea8 (#965, 2026-12-05); independent technical campaign POST-965-INDEPENDENT-ACCEPTANCE/20261205T192407Z exit 0, closeout (INDEPENDENT_ACCEPTANCE.json, SHA256SUMS) not present — acceptance not recorded"
       ]
     },
     {
@@ -1882,6 +1905,56 @@
       ],
       "assigned_directive": null,
       "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [],
+      "implementation_evidence": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_pr": null,
+      "status": "DISCOVERED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Engineering (founder authorizes)",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": null,
+      "dependencies": [],
+      "id": "C1-GAP-0034",
+      "audit_stream": "A03",
+      "secondary_streams": [],
+      "classification": "CONFIRMED_DEFECT",
+      "milestone": "C1-04",
+      "title": "NIST AI RMF catalogs diverge from the official AI RMF 1.0 Core (identifiers and meanings)",
+      "description": "NIST AI 100-1 defines 72 subcategories (GOVERN 19, MAP 18, MEASURE 22, MANAGE 13). (1) Identifiers: the governance-report catalog (services/governance/report/framework_mappings.NIST_AI_RMF_CONTROLS, 37 entries) includes MANAGE 3.3, which is not an AI RMF 1.0 subcategory, and uses it in the am_010 question and the ai_maturity domain list; the assessor questionnaire (69 controls) omits GOVERN 2.3, GOVERN 4.3 and MEASURE 4.3. (2) Meanings: 34 of the 36 official identifiers in the governance-report catalog carry internal titles and descriptions that do not match the official subcategory text (confirmed by reading, e.g. MANAGE 3.1 titled 'Privileged Access Management' is officially third-party AI risk monitoring; MANAGE 4.1 'Network Security and Encryption Controls' is officially post-deployment monitoring; GOVERN 1.1/1.2 titled for policies and accountability are officially legal/regulatory requirements and trustworthy-AI characteristics). Questionnaire-based governance reports present these titles as NIST AI RMF content. A screening heuristic additionally flags 36 of 69 questionnaire control names for verification. FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001 excludes MANAGE 3.3 from the validated NIST-AI-RMF@1.0 edition, validates identifiers only, and accepts no relationship without a reviewed semantic rule (none exist), so the field-assessment report path does not use these titles; the questionnaire-based governance report still does.",
+      "source_evidence": [
+        "services/governance/report/framework_mappings.py (MANAGE 3.3)",
+        "services/field_assessment/questionnaire_framework.py (69 controls)",
+        "~/Projects/frostgate-audits/FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001/20261205T214413Z/05_framework_applicability/nist/ai_rmf_1_0_reconciliation.json",
+        "~/Projects/frostgate-audits/FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001/20261205T214413Z/05_framework_applicability/nist/ai_rmf_inventory_accuracy.json (official text per subcategory; per-entry comparison)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P1",
+      "severity": "HIGH",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Questionnaire-based governance reports and any consumer of NIST_AI_RMF_CONTROLS",
+      "recommended_disposition": "Content reconciliation under I-9 with qualified review: correct every internal title/description to the official subcategory meaning (or label it explicitly as a FrostGate internal control mapped to the official id with a reviewed rationale), remove or remap MANAGE 3.3, add GOVERN 2.3, GOVERN 4.3 and MEASURE 4.3 to the questionnaire or document exclusions, and add reviewed relationship rules to the NIST-AI-RMF@1.0 edition.",
+      "estimated_effort": "S",
+      "acceptance_criteria": [
+        "Every catalogued AI RMF identifier is an official AI RMF 1.0 subcategory",
+        "Every presented title/description matches the official meaning or is explicitly labelled as an internal control with reviewed rationale",
+        "Questionnaire covers the official Core or documents exclusions"
+      ],
+      "required_tests": [
+        "Catalog ⊆ official subcategory set test"
+      ],
+      "required_evidence": [
+        "Reconciliation against NIST AI 100-1"
+      ],
+      "assigned_directive": "FG-C1-FA-DOMAIN-CONTROL-CATALOG-001",
+      "production_acceptance_status": "NOT_APPLICABLE",
       "remaining_limitations": [],
       "implementation_evidence": []
     }
