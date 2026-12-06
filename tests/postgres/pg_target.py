@@ -186,8 +186,8 @@ def verify_identity(
         raise PgTargetRefused("connected database is not the one FG_POSTGRES_DSN names")
     if not identity.project:
         raise PgTargetRefused(
-            f"target carries no database-level ownership marker ({OWNER_SETTING}); "
-            "it was not created and bound by a verification run"
+            f"target is not bound to verification run {target.expected_project!r}: "
+            f"it carries no database-level ownership marker ({OWNER_SETTING})"
         )
     if identity.project != target.expected_project:
         raise PgTargetRefused(

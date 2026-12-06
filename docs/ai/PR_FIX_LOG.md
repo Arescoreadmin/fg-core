@@ -27013,5 +27013,6 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - `make db-postgres-verify` rc 0: 11 passed, 0 skipped, exact lane proof OK, own resources only.
   - Disposable PG16.13 and PG18.4 guard campaign 10/10 each: unmarked, stale, session-forged, marker removed, restarted and swapped-cluster targets are refused, with rows intact.
   - Ruff and strict mypy 2.4.1 pass.
+- **CI finding (fixed):** `tests/test_release_trust_continuity_postgres.py::test_release_lane_postgres_tests_require_the_database_of_their_run` pins the phrase `not bound to verification run` for an unbound database on PG16/PG18. The missing-marker refusal now carries that phrase as well as naming the missing database-level marker. The test is unchanged and passes on disposable PG16 and PG18.
 - **Evidence binding:** `customer_one/offline_simulation_evidence.json` was regenerated (`tools/ci/run_offline_ceremony_simulation.py`) because the source tree hash covers the changed files.
 - **Not changed:** Makefile, release lane scripts, workflows, migrations and runtime code. F01–F04 are not addressed. Customer One NO_GO; production NOT_VERIFIED.
