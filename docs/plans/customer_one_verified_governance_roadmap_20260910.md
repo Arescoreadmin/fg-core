@@ -423,3 +423,14 @@ The commercial gate stays NO_GO.
 
 **Proposed next work** (`check_customer_one_program.py --next`, proposal only):
 1. FG-C1-PORTAL-RELEASE-BOUNDARY-001. Authorized on merge; no emergency repair is in flight.
+
+**Reconciled 2026-12-06 (HEAD 5a652fc9e — FG-C1-PORTAL-GOVERNED-DELIVERY-001 authorization, I-3).** Effective only on the founder-approved merge. Authority-only change: no runtime, migration, contract or workflow change.
+
+- The founder authorized I-3 FG-C1-PORTAL-GOVERNED-DELIVERY-001 (C1-GAP-0003, P1, C1-06) on 2026-12-06. It enters `next_sequence` under Freeze Law criterion (1), with criterion (3) supporting. The evidence is the audited and re-verified HTTP 501 `TRANSPORT_NOT_IMPLEMENTED` for every non-`operator_direct` recipient.
+- Scope is limited to named `portal_membership` delivery, the customer delivery routes, append-only receipts (one additive migration; 0216 is the next free number) and portal integration.
+- The legacy `portal_grant` transport stays fail-closed pending founder decision D-9.
+- The implementation does not merge until the acceptance evidence of #961, #965, #966 and #967 is reconciled.
+- No other proposed directive is authorized. I-4, I-5, I-6 and I-7 remain BLOCKED by the checker.
+- Merge is not acceptance: C1-GAP-0003 needs independent acceptance after the implementation merges.
+
+The commercial gate stays NO_GO. Production stays NOT_VERIFIED.
