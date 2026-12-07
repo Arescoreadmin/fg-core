@@ -667,10 +667,14 @@ def test_previous_artifact_accepts_the_converted_schema(pg, monkeypatch) -> None
 
     assert _applied(pg)
     real = sa.artifact_versions()
+    # An artifact that predates 0215 knows only the versions before it (later
+    # migrations, e.g. 0216, are unknown to it as well and declare their own
+    # compatibility).
     monkeypatch.setattr(
-        sa, "artifact_versions", lambda: [v for v in real if v != "0215"]
+        sa, "artifact_versions", lambda: [v for v in real if v < "0215"]
     )
     with pg.su.connect() as conn:
         analysis = sa.check_schema_compatibility(conn)
     assert analysis.code == sa.SCHEMA_AHEAD, analysis
-    assert set(analysis.unknown) == {"0215"}
+    assert "0215" in analysis.unknown
+    assert set(analysis.unknown) == {v for v in real if v >= "0215"}

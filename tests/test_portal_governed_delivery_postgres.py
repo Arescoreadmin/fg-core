@@ -1385,3 +1385,27 @@ def test_ac03_no_secondary_artifact_persistence_and_customer_safe_metadata(
         d=rid,
     )
     assert (member, user) == (m["membership_id"], m["user_id"])
+
+
+def test_previous_artifact_accepts_the_0216_schema(
+    pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0216 is additive and declares its compatibility (0214 contract): the
+    restricted runtime of an artifact that predates 0216 accepts a database
+    at 0216 (rolling deploy / rollback), instead of failing closed with
+    SCHEMA_AHEAD_UNDECLARED."""
+    import api.schema_authority as sa
+
+    real = sa.artifact_versions()
+    assert "0216" in real
+    ((declared,),) = pg.owner_sql(
+        "SELECT min_artifact_head FROM schema_compatibility WHERE version = '0216'"
+    )
+    assert declared == "0214"
+    monkeypatch.setattr(
+        sa, "artifact_versions", lambda: [v for v in real if v < "0216"]
+    )
+    with pg.su.connect() as conn:
+        analysis = sa.check_schema_compatibility(conn)
+    assert analysis.code == sa.SCHEMA_AHEAD, analysis
+    assert set(analysis.unknown) == {"0216"}

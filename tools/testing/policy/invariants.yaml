@@ -606,6 +606,8 @@
       lane: "migrations-replay"
     - test_nodeid: "tests/test_portal_governed_delivery_postgres.py::test_ac03_no_secondary_artifact_persistence_and_customer_safe_metadata"
       lane: "migrations-replay"
+    - test_nodeid: "tests/test_portal_governed_delivery_postgres.py::test_previous_artifact_accepts_the_0216_schema"
+      lane: "migrations-replay"
     - test_nodeid: "tests/test_portal_governed_delivery_postgres.py::test_artifact_replacement_is_blocked"
       lane: "migrations-replay"
     - test_nodeid: "tests/test_portal_governed_delivery_postgres.py::test_attempt_hash_mismatch_blocks_download"

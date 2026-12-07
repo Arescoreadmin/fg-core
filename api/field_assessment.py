@@ -20104,8 +20104,12 @@ def _execute_portal_membership_transport(
         db.flush()
     except IntegrityError:
         # At most one SUCCEEDED attempt per authorization (0192): a concurrent
-        # /execute won. Converge deterministically on the winner.
+        # /execute won. Converge deterministically on the winner, under the
+        # same tenant binding (the rollback ended the bound transaction).
         db.rollback()
+        from api.db import set_tenant_context  # noqa: PLC0415
+
+        set_tenant_context(db, tenant_id)
         winner = db.execute(
             select(FaGovernedDeliveryAttempt).where(
                 FaGovernedDeliveryAttempt.tenant_id == tenant_id,
@@ -20767,8 +20771,12 @@ def acknowledge_portal_delivery_route(
     try:
         db.flush()
     except IntegrityError:
-        # Concurrent acknowledgment by the same member: converge on the winner.
+        # Concurrent acknowledgment by the same member: converge on the winner,
+        # under the same tenant binding (the rollback ended the bound transaction).
         db.rollback()
+        from api.db import set_tenant_context  # noqa: PLC0415
+
+        set_tenant_context(db, tenant_id)
         winner = _existing()
         if winner is None:
             raise HTTPException(

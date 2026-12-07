@@ -155,3 +155,9 @@ DROP TRIGGER IF EXISTS fa_governed_delivery_receipts_no_delete ON fa_governed_de
 CREATE TRIGGER fa_governed_delivery_receipts_no_delete
     BEFORE DELETE ON fa_governed_delivery_receipts
     FOR EACH ROW EXECUTE FUNCTION append_only_guard();
+
+-- Schema compatibility (0214 contract): 0216 only adds a table no earlier
+-- application reads, so every artifact compatible with 0215 (head 0214 or
+-- later) remains compatible with it.
+INSERT INTO public.schema_compatibility (version, min_artifact_head)
+VALUES ('0216', '0214') ON CONFLICT (version) DO NOTHING;
