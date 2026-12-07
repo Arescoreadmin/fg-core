@@ -1667,8 +1667,10 @@ def test_i31_delivery_observability_events(
     assert _ack(m, rid, sha).json()["created"] is False
     events = {getattr(r, "event", None): r for r in caplog.records}
     listing = events["portal.delivery_listing"]
-    assert listing.total_count == 1 and listing.latency_ms >= 0
-    assert events["portal.delivery_receipt_replayed"].delivery_request_id == rid
+    assert getattr(listing, "total_count") == 1
+    assert getattr(listing, "latency_ms") >= 0
+    replayed = events["portal.delivery_receipt_replayed"]
+    assert getattr(replayed, "delivery_request_id") == rid
     manifest = _record(pg, e["rep"]["report_id"])["manifest_hash"]
     for r in caplog.records:
         if str(getattr(r, "event", "")).startswith("portal.delivery"):
