@@ -27054,8 +27054,12 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - Residual: provenance is structural, not actor-based (§17.12).
 - **R05:** a STRICT report-link refusal in `POST /reports` now returns a controlled `403 TRUST_ENFORCEMENT_BLOCKED` and rolls back, instead of a `500`.
 - **Portal:** any refused download or acknowledgment re-reads the list from Core. Actions are locked during the refresh, and refusal copy is generic.
-- **Tests:** 40 I-3.1 PostgreSQL tests, written test-first; 24 of them failed on the baseline. Existing tests changed:
-  - `test_previous_artifact_accepts_the_0216_schema` now expects every later declared migration.
+- **Tests:** 44 I-3.1 PostgreSQL test cases (23 functions). Baseline results:
+  - 24 were written test-first and failed on the baseline.
+  - 4 added during mutation proof also fail on the baseline: no side effects in committing operations, the membership lock, the acknowledgment window, and observability events.
+  - 3 are regression guards that pass on both: fingerprint-bound qualification, and cross-tenant and other-member scoped totals.
+  - Existing tests changed: `test_previous_artifact_accepts_the_0216_schema` now expects every later declared migration; `test_other_member_of_same_engagement_cannot_access` now also asserts `total_count == 0`.
   - Two portal source tests were added.
+- **Observability:** structured `portal.delivery_ineligible`, `portal.delivery_listing` (latency, page size, total), `portal.delivery_receipt_replayed` and `portal.delivery_receipt_refused_by_database` events on the existing logger, with no report content or manifest.
 - **Docs:** `customer_disclosure_authority.md` §17.4, §17.12; INV-PORTAL-DELIVERY-001 extended; `path_to_invariants.yaml` maps 0217.
 - **Not done:** no production access or deployment, no CI or workflow change, no route or contract change, no dependency change. Customer One stays NO_GO; production stays NOT_VERIFIED.
