@@ -583,7 +583,11 @@ caller-supplied membership id.
   other member's deliveries or receipts, no internal identifiers.
 - `GET deliveries/{delivery_id}/artifact`: every condition re-verified
   (signed authorization, qualification, version state, production gate,
-  RELEASED decision, manifest, artifact SHA-256). Denials are one generic
+  RELEASED decision, manifest, artifact SHA-256), plus the customer export
+  route's report-content trust gate (`_report_export_trust_gate`: signature,
+  manifest, provenance trust policy) and canonical content-access decision
+  (channel `delivery:artifact`), so delivery is never broader than export.
+  Denials are one generic
   `409 DELIVERY_NOT_CURRENTLY_AVAILABLE` (the reason is logged for operators,
   not disclosed). The gate evaluation runs in a savepoint, so a failing gate
   or database error denies without poisoning the request. Response:
@@ -687,6 +691,13 @@ reconciled. Local disposable tests are not production approval.
   synthetic envelopes cannot mark them INVALID under the restrictive RLS
   policy. The delivery path denies instead of failing; the root cause is
   outside I-3.
+
+- AC-03 (#961) is inherited, not resolved: the delivered artifact is the
+  same signed body the customer already receives from the released export,
+  so it carries the same attribution fields (`asset_id`,
+  `evidence_envelope_id`, `evidence_ref_ids`, `source_attribution`). I-3
+  adds no field and no evidence retrieval permission; signed bytes are not
+  redacted. Equivalence tests: `test_ac03_*`.
 
 ### 17.11 Future extension (not implemented)
 
