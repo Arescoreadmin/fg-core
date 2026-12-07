@@ -1865,6 +1865,31 @@ def test_i31_listing_pagination_is_bounded_in_sql(pg: SimpleNamespace) -> None:
         assert _list(m, **bad).status_code == 422
 
 
+def test_i31_delivery_requires_qualification_of_the_authorized_fingerprint(
+    pg: SimpleNamespace,
+) -> None:
+    """The eligibility decision binds qualification to the fingerprint the
+    delivery was authorized for. With the report still RELEASED and
+    production-qualified, a delivery whose authorized fingerprint has no
+    qualification decision is not available, downloadable or acknowledgeable."""
+    e, m, rid, sha = _fresh_delivery(pg)
+    _owner_tamper(
+        pg,
+        "fa_governed_delivery_requests",
+        "UPDATE fa_governed_delivery_requests SET report_fingerprint = :f WHERE id = :d",
+        f="0" * 64,
+        d=rid,
+    )
+    assert _export(m, e["rep"]["version"]).status_code == 200  # release intact
+    assert _list(m).json()["items"][0]["availability"] == "NOT_CURRENTLY_AVAILABLE"
+    for resp in (_download(m, rid), _ack(m, rid, sha)):
+        assert (
+            resp.status_code == 409
+            and _code(resp) == "DELIVERY_NOT_CURRENTLY_AVAILABLE"
+        )
+    assert _receipt_state(pg, e, rid) == (0, 0)
+
+
 def test_i31_listing_scope_excludes_another_tenants_rows_with_the_same_identifiers(
     pg: SimpleNamespace,
 ) -> None:
