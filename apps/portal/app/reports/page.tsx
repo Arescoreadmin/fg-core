@@ -11,6 +11,7 @@ import {
   type ReportDocument,
 } from '@/lib/portalApi';
 import { getStoredEngagementId } from '@/lib/engagementStore';
+import { DeliveredReports } from './DeliveredReports';
 
 const STATUS_CLASS: Record<string, string> = {
   finalized: 'border-green-500/30 bg-green-500/5 text-green-300',
@@ -341,6 +342,7 @@ function ReportsPageInner() {
 
   return (
     <div className="space-y-4" aria-label="reports-page">
+      <DeliveredReports engagementId={engagementId} />
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-base font-semibold text-foreground">Reports</h2>

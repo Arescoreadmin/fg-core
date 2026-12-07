@@ -169,6 +169,30 @@ CUSTOMER_ROUTE_REGISTRY: tuple[RouteDisclosure, ...] = (
         AUTHORIZED_DRAFT_REVIEW_ONLY,
         "Signature verification of a version the customer may access.",
     ),
+    # FG-C1-PORTAL-GOVERNED-DELIVERY-001 (C1-GAP-0003): governed deliveries
+    # addressed to the caller's own named portal membership only.  Artifact
+    # access additionally requires the canonical RELEASED decision for the
+    # delivered report (choose_disclosure_snapshot) at every request.
+    _route(
+        "/{engagement_id}/deliveries",
+        _READ,
+        RELEASED_SNAPSHOT_ONLY,
+        "Deliveries addressed to the caller's named membership; customer "
+        "delivery DTO; current availability from the canonical release decision.",
+    ),
+    _route(
+        "/{engagement_id}/deliveries/{delivery_id}/artifact",
+        _READ,
+        RELEASED_SNAPSHOT_ONLY,
+        "The exact authorized artifact bytes of a membership-bound delivery; "
+        "served only while the delivered report is the RELEASED snapshot.",
+    ),
+    _route(
+        "/{engagement_id}/deliveries/{delivery_id}/receipt",
+        ("POST",),
+        RELEASED_SNAPSHOT_ONLY,
+        "Explicit, append-only acknowledgment of a membership-bound delivery.",
+    ),
 )
 
 # Explicitly DENIED customer actions (recorded for the inventory; the default
@@ -428,6 +452,56 @@ class CustomerSummary(_CustomerModel):
     high_findings_count: int | None
     critical_findings_count: int | None
     disclosure: CustomerDisclosure
+
+
+# Governed portal delivery (FG-C1-PORTAL-GOVERNED-DELIVERY-001).
+DELIVERY_AVAILABLE = "AVAILABLE"
+DELIVERY_NOT_AVAILABLE = "NOT_CURRENTLY_AVAILABLE"
+DELIVERY_ARTIFACT_TYPE = "assessment_report"
+DELIVERY_ARTIFACT_FORMAT = "application/json"
+RECEIPT_MEANING = (
+    "Acknowledges that this portal user received the identified report "
+    "artifact. It is not acceptance of findings, risk acceptance, approval of "
+    "remediation, certification or legal acceptance, and it does not state "
+    "that every page was reviewed."
+)
+
+
+class CustomerDeliveryReceiptStatus(_CustomerModel):
+    acknowledged: bool
+    acknowledged_at: str | None
+
+
+class CustomerDelivery(_CustomerModel):
+    delivery_id: str
+    artifact_type: Literal["assessment_report"]
+    artifact_format: Literal["application/json"]
+    report_version: int
+    made_available_at: str
+    availability: Literal["AVAILABLE", "NOT_CURRENTLY_AVAILABLE"]
+    artifact_sha256: str
+    artifact_bytes: int
+    manifest_hash: str | None
+    receipt: CustomerDeliveryReceiptStatus
+
+
+class CustomerDeliveryList(_CustomerModel):
+    items: list[CustomerDelivery]
+    total_count: int
+    limit: int
+    offset: int
+    schema_version: str
+
+
+class CustomerDeliveryAcknowledgment(_CustomerModel):
+    delivery_id: str
+    acknowledged: Literal[True]
+    acknowledged_at: str
+    created: bool
+    report_version: int
+    artifact_sha256: str
+    meaning: str
+    schema_version: str
 
 
 class CustomerRoadmap(_CustomerModel):

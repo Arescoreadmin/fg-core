@@ -103,6 +103,8 @@ const RELAYED_RESPONSE_HEADERS = [
   'x-report-id',
   'x-report-version',
   'x-fg-disclosure-state',
+  // FG-C1-PORTAL-GOVERNED-DELIVERY-001: delivered artifact verification.
+  'x-fg-artifact-sha256',
 ] as const;
 
 const PROXY_RULES: Array<{ prefix: string; methods: ReadonlySet<string> }> = [

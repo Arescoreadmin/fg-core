@@ -5,7 +5,7 @@
 > in `contracts/core/openapi.json`.
 
 Contract Authority: contracts/core/openapi.json (prod)
-Contract-Authority-SHA256: a5543ab8e48aa22e1a709bf8cc07d41246321d990d1511f0fe737b2b5218a047
+Contract-Authority-SHA256: 7ddac557faa7d728a24133ea723ddfeb3034cba30c7199b22ffd62dad9bcf9d9
 <!-- CONTRACT_LINT_ANCHORS
 0) Principles
 1) Configuration and Environment Precedence

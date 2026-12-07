@@ -23,6 +23,7 @@ import threading
 import re
 import uuid as _uuid_module
 from dataclasses import dataclass
+from types import SimpleNamespace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, Mapping, Union, cast
@@ -50,7 +51,7 @@ from pydantic import (
 )
 from sqlalchemy import delete, func, select, update
 from sqlalchemy import text as sa_text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from api.auth_scopes import authz_scope, require_scopes
@@ -12809,9 +12810,10 @@ def _is_portal_origin(request: Request) -> bool:
 def _customer_disclosure_snapshot(
     db: Session,
     *,
-    actor_ctx: ActorContext,
+    actor_ctx: ActorContext | None,
     tenant_id: str,
     engagement: Any,
+    release_only: bool = False,
 ) -> Any:
     """FG-C1-PORTAL-RELEASE-BOUNDARY-001: the one report snapshot a portal
     customer may see, chosen from canonical report state only.
@@ -12851,7 +12853,12 @@ def _customer_disclosure_snapshot(
         state_of=lambda rec: _authoritative_report_state(
             db, tenant_id=tenant_id, engagement_id=engagement.id, record=rec
         )[0].get("state"),
-        draft_access=lambda report_state: draft_access_decision(
+        # release_only (FG-C1-PORTAL-GOVERNED-DELIVERY-001): governed delivery
+        # needs the canonical RELEASED decision; a customer draft review never
+        # qualifies an artifact for delivery.
+        draft_access=(lambda _st: (False, "DELIVERY_REQUIRES_RELEASE"))
+        if release_only or actor_ctx is None
+        else lambda report_state: draft_access_decision(
             actor_permissions=actor_ctx.permissions,
             portal_origin=True,
             engagement_metadata=getattr(engagement, "engagement_metadata", None),
@@ -13110,53 +13117,14 @@ def _enforce_report_content_access(
     return basis
 
 
-@router.get(
-    "/engagements/{engagement_id}/reports/{version}/export",
-    dependencies=[Depends(authz_scope("governance:read"))],
-)
-def export_engagement_report_route(
-    engagement_id: str,
-    version: int,
-    request: Request,
-    response: Response,
-    format: str = Query("json", pattern="^(json|pdf)$"),
-    actor_ctx: ActorContext = Depends(require_permission("report.read")),
-    db: Session = Depends(auth_ctx_db_session),
-) -> Any:
-    """Export a report version as JSON or PDF.
-
-    This module is NOT standalone. It is a component of the Field Assessment
-    Engagement Substrate and Governance Platform.
-
-    Requires governance:read scope. format=pdf returns 501 if reportlab is not available.
-    """
-    from services.governance.report.versioning import get_version
-    from services.governance.report import (
-        ExportUnavailableError,
-        deserialize_report,
-        export_pdf_bytes,
-    )
-
-    tenant_id = _resolve_caller_tenant(request, actor_ctx)
-
-    try:
-        engagement = get_engagement(
-            db, engagement_id=engagement_id, tenant_id=tenant_id
-        )
-    except EngagementNotFound as exc:
-        raise HTTPException(
-            status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
-        )
-
-    record = get_version(
-        db, tenant_id=tenant_id, engagement_id=engagement_id, version=version
-    )
-    if record is None:
-        raise HTTPException(
-            status_code=404,
-            detail=api_error("REPORT_VERSION_NOT_FOUND", "Report version not found."),
-        )
-
+def _report_export_trust_gate(
+    db: Session, *, tenant_id: str, engagement_id: str, record: Any
+) -> dict[str, Any]:
+    """Report-content trust gate shared by customer export and governed
+    portal delivery (FG-C1-PORTAL-GOVERNED-DELIVERY-001): manifest
+    re-derivation, report signature verification, the canonical report state
+    and the provenance trust policy. Returns the authoritative report state.
+    Extracted unchanged from export_engagement_report_route."""
     from services.field_assessment.trust_enforcement_adapter import (  # noqa: PLC0415
         enforce_report_export,
     )
@@ -13249,6 +13217,59 @@ def export_engagement_report_route(
             status_code=403,
             detail=api_error("TRUST_ENFORCEMENT_BLOCKED", str(_te)),
         ) from _te
+    return report_state
+
+
+@router.get(
+    "/engagements/{engagement_id}/reports/{version}/export",
+    dependencies=[Depends(authz_scope("governance:read"))],
+)
+def export_engagement_report_route(
+    engagement_id: str,
+    version: int,
+    request: Request,
+    response: Response,
+    format: str = Query("json", pattern="^(json|pdf)$"),
+    actor_ctx: ActorContext = Depends(require_permission("report.read")),
+    db: Session = Depends(auth_ctx_db_session),
+) -> Any:
+    """Export a report version as JSON or PDF.
+
+    This module is NOT standalone. It is a component of the Field Assessment
+    Engagement Substrate and Governance Platform.
+
+    Requires governance:read scope. format=pdf returns 501 if reportlab is not available.
+    """
+    from services.governance.report.versioning import get_version
+    from services.governance.report import (
+        ExportUnavailableError,
+        deserialize_report,
+        export_pdf_bytes,
+    )
+
+    tenant_id = _resolve_caller_tenant(request, actor_ctx)
+
+    try:
+        engagement = get_engagement(
+            db, engagement_id=engagement_id, tenant_id=tenant_id
+        )
+    except EngagementNotFound as exc:
+        raise HTTPException(
+            status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
+        )
+
+    record = get_version(
+        db, tenant_id=tenant_id, engagement_id=engagement_id, version=version
+    )
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail=api_error("REPORT_VERSION_NOT_FOUND", "Report version not found."),
+        )
+
+    report_state = _report_export_trust_gate(
+        db, tenant_id=tenant_id, engagement_id=engagement_id, record=record
+    )
 
     _access_basis = _enforce_report_content_access(
         db,
@@ -19315,6 +19336,66 @@ def _render_operator_direct_artifact_bytes(
     return canonical.encode("utf-8")
 
 
+def _verify_delivery_authorization_trust(
+    auth_row: FaGovernedDeliveryAuthorization, *, delivery_request_id: str
+) -> None:
+    """TRUST-BINDING-001: the authorization's ACCEPTANCE signature must verify.
+
+    Shared by operator transport (/execute) and customer artifact access
+    (FG-C1-PORTAL-GOVERNED-DELIVERY-001): one verification, one set of codes.
+    """
+    if not auth_row.trust_signature:
+        raise HTTPException(
+            status_code=409,
+            detail=api_error(
+                "DELIVERY_AUTHORIZATION_UNSIGNED",
+                "Delivery authorization does not have a trust binding. "
+                "Re-authorize under TRUST-BINDING-001.",
+            ),
+        )
+    from services.governance.trust_binding import (  # noqa: PLC0415
+        build_delivery_authorization_signing_payload,
+        SignatureEnvelope as _SigEnvExec,
+    )
+
+    _exec_authority = _get_trust_binding_authority()
+    _auth_payload = build_delivery_authorization_signing_payload(
+        tenant_id=auth_row.tenant_id,
+        engagement_id=auth_row.engagement_id,
+        report_id=auth_row.report_id,
+        report_version_id=auth_row.report_version_id,
+        report_fingerprint=auth_row.report_fingerprint or "",
+        qualification_decision_id=auth_row.qualification_decision_id or "",
+        delivery_request_id=delivery_request_id,
+        recipient_type=auth_row.recipient_type,
+        recipient_id=auth_row.recipient_id,
+        channel=auth_row.channel,
+        outcome=auth_row.outcome,
+        schema_version=auth_row.schema_version or "1.0",
+    )
+    _auth_envelope = _SigEnvExec(
+        issuer=auth_row.trust_signing_key_id or "",
+        trust_role=auth_row.trust_signing_role or "",
+        key_id=auth_row.trust_signing_key_id or "",
+        key_version=auth_row.trust_signing_key_version or 0,
+        algorithm=auth_row.trust_signing_algorithm or "",
+        public_key_fingerprint=auth_row.trust_public_key_fingerprint or "",
+        signature=auth_row.trust_signature,
+        domain="frostgate.governed-delivery-authorization.v1",
+        signed_payload_sha256=auth_row.trust_signed_payload_sha256 or "",
+        schema_version=auth_row.trust_signature_schema_version or "1",
+    )
+    if not _exec_authority.verify_delivery_authorization(_auth_payload, _auth_envelope):
+        raise HTTPException(
+            status_code=409,
+            detail=api_error(
+                "DELIVERY_AUTHORIZATION_TRUST_INVALID",
+                "The delivery authorization's ACCEPTANCE trust signature cannot be "
+                "verified. Authorization is not valid.",
+            ),
+        )
+
+
 @router.post(
     "/engagements/{engagement_id}/reports/{report_id}/governed-delivery/{delivery_request_id}/execute",
     status_code=200,
@@ -19543,56 +19624,7 @@ def governed_delivery_execute_route(
         )
 
     # TRUST-BINDING-001: verify ACCEPTANCE trust binding before transport.
-    if not auth_row.trust_signature:
-        raise HTTPException(
-            status_code=409,
-            detail=api_error(
-                "DELIVERY_AUTHORIZATION_UNSIGNED",
-                "Delivery authorization does not have a trust binding. "
-                "Re-authorize under TRUST-BINDING-001.",
-            ),
-        )
-    from services.governance.trust_binding import (  # noqa: PLC0415
-        build_delivery_authorization_signing_payload,
-        SignatureEnvelope as _SigEnvExec,
-    )
-
-    _exec_authority = _get_trust_binding_authority()
-    _auth_payload = build_delivery_authorization_signing_payload(
-        tenant_id=auth_row.tenant_id,
-        engagement_id=auth_row.engagement_id,
-        report_id=auth_row.report_id,
-        report_version_id=auth_row.report_version_id,
-        report_fingerprint=auth_row.report_fingerprint or "",
-        qualification_decision_id=auth_row.qualification_decision_id or "",
-        delivery_request_id=req_row.id,
-        recipient_type=auth_row.recipient_type,
-        recipient_id=auth_row.recipient_id,
-        channel=auth_row.channel,
-        outcome=auth_row.outcome,
-        schema_version=auth_row.schema_version or "1.0",
-    )
-    _auth_envelope = _SigEnvExec(
-        issuer=auth_row.trust_signing_key_id or "",
-        trust_role=auth_row.trust_signing_role or "",
-        key_id=auth_row.trust_signing_key_id or "",
-        key_version=auth_row.trust_signing_key_version or 0,
-        algorithm=auth_row.trust_signing_algorithm or "",
-        public_key_fingerprint=auth_row.trust_public_key_fingerprint or "",
-        signature=auth_row.trust_signature,
-        domain="frostgate.governed-delivery-authorization.v1",
-        signed_payload_sha256=auth_row.trust_signed_payload_sha256 or "",
-        schema_version=auth_row.trust_signature_schema_version or "1",
-    )
-    if not _exec_authority.verify_delivery_authorization(_auth_payload, _auth_envelope):
-        raise HTTPException(
-            status_code=409,
-            detail=api_error(
-                "DELIVERY_AUTHORIZATION_TRUST_INVALID",
-                "The delivery authorization's ACCEPTANCE trust signature cannot be "
-                "verified. Authorization is not valid.",
-            ),
-        )
+    _verify_delivery_authorization_trust(auth_row, delivery_request_id=req_row.id)
 
     # 3. Re-verify qualification is still current.
     qual = _load_qualification_decision(
@@ -19701,6 +19733,24 @@ def governed_delivery_execute_route(
 
     # 7. Execute the transport.
     transport_type = req_row.recipient_type
+    if transport_type == _PORTAL_DELIVERY_TRANSPORT:
+        # FG-C1-PORTAL-GOVERNED-DELIVERY-001: named portal membership — the
+        # artifact is made available to that membership; no bytes are served
+        # to the operator. portal_grant (pending founder decision D-9) and
+        # portal_invitation (no artifact access before an accepted membership)
+        # stay fail-closed below.
+        return _execute_portal_membership_transport(
+            db,
+            engagement=engagement,
+            tenant_id=tenant_id,
+            report_id=report_id,
+            req_row=req_row,
+            auth_row=auth_row,
+            rv=rv,
+            report_fingerprint=report_fingerprint,
+            actor=actor,
+            actor_type=actor_type,
+        )
     if transport_type != "operator_direct":
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
@@ -19897,6 +19947,874 @@ def governed_delivery_execute_route(
         headers=headers,
         status_code=200,
     )
+
+
+# ---------------------------------------------------------------------------
+# FG-C1-PORTAL-GOVERNED-DELIVERY-001 (C1-GAP-0003) — named portal membership
+# delivery, customer listing, artifact access and explicit receipt.
+#
+# This subsystem is NOT standalone. It is a tenant-scoped component of the
+# Field Assessment Engagement Substrate.
+#
+# Reused authorities (no second qualification, release or delivery authority):
+#   * authorization: governed_delivery_route + its ACCEPTANCE trust binding
+#     (_verify_delivery_authorization_trust);
+#   * release: the canonical customer disclosure decision
+#     (_customer_disclosure_snapshot -> choose_disclosure_snapshot), release
+#     only — the delivered report must be the RELEASED snapshot;
+#   * transport evidence: fa_governed_delivery_attempts (one SUCCEEDED attempt
+#     per authorization; partial unique index, 0192);
+#   * recipient: the named portal session (PortalClientScopeMiddleware ->
+#     api.portal_user_authority.validate_session), re-checked here against
+#     portal_user_memberships on every customer request.
+# Boundary chain: authorization is not transport; a SUCCEEDED portal attempt
+# means the artifact was durably made available to its named recipient — not
+# that it was downloaded, acknowledged or accepted. A receipt is an explicit,
+# separate POST; a download is an audit event, never a receipt.
+# ---------------------------------------------------------------------------
+
+_PORTAL_DELIVERY_TRANSPORT = "portal_membership"
+_PORTAL_DELIVERY_CHANNEL = "direct_download"
+_PORTAL_DELIVERY_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_PORTAL_CORRELATION_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_PORTAL_DELIVERY_PAGE_MAX = 50
+
+
+def _delivery_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail=api_error(
+            "DELIVERY_NOT_CURRENTLY_AVAILABLE",
+            "This delivered report is not currently available.",
+        ),
+    )
+
+
+def _delivery_not_found() -> HTTPException:
+    return HTTPException(
+        status_code=404,
+        detail=api_error("DELIVERY_NOT_FOUND", "Delivery not found."),
+    )
+
+
+def _released_delivery_artifact(
+    db: Session, *, tenant_id: str, engagement: Any, report_id: str
+) -> tuple[GovernanceReportRecord, bytes, str]:
+    """The exact artifact of a delivered report, only while that report is the
+    canonical RELEASED snapshot of its engagement.
+
+    The artifact is the canonical JSON serialization of the signed report
+    record (the existing governed-delivery artifact authority). It is
+    deterministic, so the bytes are reproduced and their SHA-256 compared with
+    the SUCCEEDED attempt's ``artifact_sha256`` by the caller; the stored
+    manifest hash must re-derive from the same content.
+    """
+    decision = _customer_disclosure_snapshot(
+        db,
+        actor_ctx=None,
+        tenant_id=tenant_id,
+        engagement=engagement,
+        release_only=True,
+    )
+    record = decision.record
+    if decision.state != "RELEASED" or record is None or record.id != report_id:
+        raise _delivery_unavailable()
+    report_json = record.report_json
+    if (
+        not isinstance(report_json, dict)
+        or _derive_manifest_hash_from_report_json(report_json) != record.manifest_hash
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=api_error(
+                "ARTIFACT_INTEGRITY_FAILED",
+                "The delivered report does not reconcile with its recorded "
+                "identity; access is blocked.",
+            ),
+        )
+    artifact = _render_operator_direct_artifact_bytes(
+        db,
+        report_record=record,
+        channel=_PORTAL_DELIVERY_CHANNEL,
+        engagement_name="",
+        engagement_id=str(engagement.id),
+        tenant_id=tenant_id,
+    )
+    return record, artifact, hashlib.sha256(artifact).hexdigest()
+
+
+def _execute_portal_membership_transport(
+    db: Session,
+    *,
+    engagement: Any,
+    tenant_id: str,
+    report_id: str,
+    req_row: FaGovernedDeliveryRequest,
+    auth_row: FaGovernedDeliveryAuthorization,
+    rv: FaReportVersion,
+    report_fingerprint: str,
+    actor: str,
+    actor_type: str,
+) -> Response:
+    """Make the authorized artifact available to its named portal membership.
+
+    Called by /execute after every existing check (signed authorization,
+    current qualification, version not superseded or QA-rejected, recipient
+    membership active, production release gate). No artifact bytes are
+    returned to the operator; the response is availability metadata.
+    """
+    from fastapi.responses import JSONResponse  # noqa: PLC0415
+
+    if req_row.channel != _PORTAL_DELIVERY_CHANNEL:
+        raise HTTPException(
+            status_code=422,
+            detail=api_error(
+                "DELIVERY_CHANNEL_NOT_SUPPORTED",
+                "Portal membership delivery requires channel 'direct_download'.",
+            ),
+        )
+    record, artifact, artifact_sha256 = _released_delivery_artifact(
+        db, tenant_id=tenant_id, engagement=engagement, report_id=report_id
+    )
+    now = utc_iso8601_z_now()
+    attempt_row = FaGovernedDeliveryAttempt(
+        id=_uuid_module.uuid4().hex,
+        tenant_id=tenant_id,
+        engagement_id=str(engagement.id),
+        authorization_id=auth_row.id,
+        report_id=report_id,
+        report_version_id=rv.id,
+        report_fingerprint=report_fingerprint,
+        recipient_type=req_row.recipient_type,
+        recipient_id=req_row.recipient_id,
+        channel=req_row.channel,
+        transport_type=_PORTAL_DELIVERY_TRANSPORT,
+        artifact_sha256=artifact_sha256,
+        artifact_bytes_length=len(artifact),
+        attempted_by=actor,
+        actor_type=actor_type,
+        attempted_at=now,
+        outcome="SUCCEEDED",
+        failure_code=None,
+        provider_ref=None,
+        schema_version="1.0",
+    )
+    db.add(attempt_row)
+    try:
+        db.flush()
+    except IntegrityError:
+        # At most one SUCCEEDED attempt per authorization (0192): a concurrent
+        # /execute won. Converge deterministically on the winner, under the
+        # same tenant binding (the rollback ended the bound transaction).
+        db.rollback()
+        from api.db import set_tenant_context  # noqa: PLC0415
+
+        set_tenant_context(db, tenant_id)
+        winner = db.execute(
+            select(FaGovernedDeliveryAttempt).where(
+                FaGovernedDeliveryAttempt.tenant_id == tenant_id,
+                FaGovernedDeliveryAttempt.authorization_id == auth_row.id,
+                FaGovernedDeliveryAttempt.outcome == "SUCCEEDED",
+            )
+        ).scalar_one_or_none()
+        raise HTTPException(
+            status_code=409,
+            detail=api_error(
+                "DELIVERY_ALREADY_EXECUTED"
+                if winner is not None
+                else "DELIVERY_ATTEMPT_CONFLICT",
+                "This governed delivery authorization was executed concurrently."
+                if winner is not None
+                else "A concurrent transport attempt is in progress. Retry.",
+            ),
+        )
+    if rv.status == "approved":
+        rv.status = "delivered"
+        rv.delivered_at = now
+        db.flush()
+    emit_engagement_audit_event(
+        db,
+        tenant_id=tenant_id,
+        engagement_id=str(engagement.id),
+        event_type="report_version_governed_delivery_transport",
+        actor=actor,
+        reason_code="GOVERNED_DELIVERY_PORTAL_AVAILABLE",
+        payload={
+            "report_id": report_id,
+            "report_version_id": rv.id,
+            "report_version": record.version,
+            "delivery_request_id": req_row.id,
+            "delivery_authorization_id": auth_row.id,
+            "delivery_attempt_id": attempt_row.id,
+            "transport_type": _PORTAL_DELIVERY_TRANSPORT,
+            "recipient_type": req_row.recipient_type,
+            "recipient_membership_id": req_row.recipient_id,
+            "manifest_hash": record.manifest_hash,
+            "artifact_sha256": artifact_sha256,
+            "artifact_bytes_length": len(artifact),
+        },
+        entity_type="report_version",
+        entity_id=rv.id,
+        actor_type=actor_type,
+    )
+    headers = _governed_delivery_attempt_to_headers(
+        attempt_row, delivery_request_id=req_row.id
+    )
+    body = {
+        "outcome": "SUCCEEDED",
+        "transport_type": _PORTAL_DELIVERY_TRANSPORT,
+        "delivery_request_id": req_row.id,
+        "delivery_authorization_id": auth_row.id,
+        "delivery_attempt_id": attempt_row.id,
+        "recipient_type": req_row.recipient_type,
+        "report_id": report_id,
+        "report_version": record.version,
+        "manifest_hash": record.manifest_hash,
+        "artifact_sha256": artifact_sha256,
+        "artifact_bytes_length": len(artifact),
+        "made_available_at": now,
+        "artifact_bytes_served_to_operator": False,
+        "schema_version": "1.0",
+    }
+    db.commit()
+    return JSONResponse(body, headers=headers, status_code=200)
+
+
+def _portal_named_membership(
+    request: Request, db: Session, *, tenant_id: str, engagement_id: str
+) -> tuple[str, str]:
+    """(membership_id, portal_user_id) of the caller's named portal session.
+
+    Identity comes only from the named (pnu1.) session validated by
+    PortalClientScopeMiddleware — never from caller-supplied identifiers — and
+    is re-checked here on every request: active membership of this tenant and
+    engagement, held by an active portal user. Operator credentials, legacy
+    grant sessions and BFF-asserted membership headers do not qualify.
+    """
+    state = getattr(request, "state", None)
+    membership_id = getattr(state, "portal_membership_id", None)
+    portal_user_id = getattr(state, "portal_user_id", None)
+    bound_engagement = getattr(state, "portal_engagement_id", None)
+    denied = HTTPException(
+        status_code=403,
+        detail=api_error(
+            "PORTAL_NAMED_MEMBERSHIP_REQUIRED",
+            "A named portal membership for this engagement is required.",
+        ),
+    )
+    if (
+        not _is_portal_origin(request)
+        or not membership_id
+        or not portal_user_id
+        or bound_engagement != engagement_id
+    ):
+        raise denied
+    row = db.execute(
+        sa_text(
+            """
+            SELECT pum.id
+            FROM portal_user_memberships pum
+            JOIN portal_users pu ON pu.id = pum.portal_user_id
+            WHERE pum.id = :mid
+              AND pum.portal_user_id = :uid
+              AND pum.tenant_id = :tid
+              AND pum.engagement_id = :eid
+              AND pum.active = true
+              AND pu.tenant_id = :tid
+              AND pu.status = 'active'
+            LIMIT 1
+            """
+        ),
+        {
+            "mid": str(membership_id),
+            "uid": str(portal_user_id),
+            "tid": tenant_id,
+            "eid": engagement_id,
+        },
+    ).fetchone()
+    if row is None:
+        raise denied
+    return str(membership_id), str(portal_user_id)
+
+
+def _member_delivery(
+    db: Session,
+    *,
+    tenant_id: str,
+    engagement_id: str,
+    delivery_id: str,
+    membership_id: str,
+) -> tuple[
+    FaGovernedDeliveryRequest,
+    FaGovernedDeliveryAuthorization,
+    FaGovernedDeliveryAttempt,
+]:
+    """A SUCCEEDED portal delivery addressed to exactly this membership.
+
+    Missing, foreign-tenant, other-engagement, other-member, unexecuted and
+    malformed identifiers all yield the same 404 (no existence oracle).
+    """
+    if not _PORTAL_DELIVERY_ID_RE.match(delivery_id or ""):
+        raise _delivery_not_found()
+    req_row = db.execute(
+        select(FaGovernedDeliveryRequest).where(
+            FaGovernedDeliveryRequest.tenant_id == tenant_id,
+            FaGovernedDeliveryRequest.id == delivery_id,
+            FaGovernedDeliveryRequest.engagement_id == engagement_id,
+            FaGovernedDeliveryRequest.recipient_type == _PORTAL_DELIVERY_TRANSPORT,
+            FaGovernedDeliveryRequest.recipient_id == membership_id,
+        )
+    ).scalar_one_or_none()
+    if req_row is None:
+        raise _delivery_not_found()
+    auth_row = db.execute(
+        select(FaGovernedDeliveryAuthorization).where(
+            FaGovernedDeliveryAuthorization.tenant_id == tenant_id,
+            FaGovernedDeliveryAuthorization.delivery_request_id == req_row.id,
+        )
+    ).scalar_one_or_none()
+    if auth_row is None:
+        raise _delivery_not_found()
+    attempt = db.execute(
+        select(FaGovernedDeliveryAttempt).where(
+            FaGovernedDeliveryAttempt.tenant_id == tenant_id,
+            FaGovernedDeliveryAttempt.authorization_id == auth_row.id,
+            FaGovernedDeliveryAttempt.outcome == "SUCCEEDED",
+            FaGovernedDeliveryAttempt.transport_type == _PORTAL_DELIVERY_TRANSPORT,
+            FaGovernedDeliveryAttempt.recipient_id == membership_id,
+        )
+    ).scalar_one_or_none()
+    if attempt is None:
+        raise _delivery_not_found()
+    return req_row, auth_row, attempt
+
+
+def _portal_delivery_recheck(
+    db: Session,
+    *,
+    tenant_id: str,
+    engagement: Any,
+    req_row: FaGovernedDeliveryRequest,
+    auth_row: FaGovernedDeliveryAuthorization,
+    attempt: FaGovernedDeliveryAttempt,
+) -> tuple[GovernanceReportRecord, bytes]:
+    """Re-validate every delivery condition for customer access.
+
+    Any failed condition is reported to the customer as one generic
+    DELIVERY_NOT_CURRENTLY_AVAILABLE (no internal reason disclosed); the
+    reason code is logged for operators.
+    """
+    try:
+        # One savepoint for the whole evaluation: a gate that writes (for
+        # example evidence re-verification marking an envelope INVALID) and
+        # fails cannot poison the request transaction, and any gate or
+        # database error denies (fail closed) instead of surfacing a 500.
+        with db.begin_nested():
+            record, artifact = _portal_delivery_gates(
+                db,
+                tenant_id=tenant_id,
+                engagement=engagement,
+                req_row=req_row,
+                auth_row=auth_row,
+                attempt=attempt,
+            )
+    except (HTTPException, SQLAlchemyError) as exc:
+        detail = getattr(exc, "detail", None)
+        reason = (
+            str(detail.get("code", "UNKNOWN"))
+            if isinstance(detail, dict)
+            else ("GATE_EVALUATION_ERROR:" + exc.__class__.__name__)
+        )
+        log.warning(
+            "portal_delivery_unavailable",
+            extra={
+                "event": "portal.delivery_unavailable",
+                "reason_code": reason[:96],
+                "delivery_request_id": req_row.id,
+            },
+        )
+        raise _delivery_unavailable() from None
+    return record, artifact
+
+
+def _portal_delivery_gates(
+    db: Session,
+    *,
+    tenant_id: str,
+    engagement: Any,
+    req_row: FaGovernedDeliveryRequest,
+    auth_row: FaGovernedDeliveryAuthorization,
+    attempt: FaGovernedDeliveryAttempt,
+) -> tuple[GovernanceReportRecord, bytes]:
+    """The delivery conditions, evaluated in order; raises on the first failure."""
+    if auth_row.outcome != "AUTHORIZED":
+        raise _delivery_unavailable()
+    _verify_delivery_authorization_trust(auth_row, delivery_request_id=req_row.id)
+    fingerprint = (req_row.report_fingerprint or "").strip()
+    if not fingerprint or (
+        _load_qualification_decision(
+            db,
+            tenant_id=tenant_id,
+            report_id=req_row.report_id,
+            report_version_id=req_row.report_version_id,
+            report_fingerprint=fingerprint,
+        )
+        is None
+    ):
+        raise _delivery_unavailable()
+    rv = db.execute(
+        select(FaReportVersion).where(
+            FaReportVersion.id == req_row.report_version_id,
+            FaReportVersion.tenant_id == tenant_id,
+            FaReportVersion.engagement_id == str(engagement.id),
+            FaReportVersion.report_id == req_row.report_id,
+        )
+    ).scalar_one_or_none()
+    if rv is None or rv.status in ("superseded", "rejected"):
+        raise _delivery_unavailable()
+    record_for_gate = _load_report_record(
+        db,
+        tenant_id=tenant_id,
+        engagement_id=str(engagement.id),
+        report_id=req_row.report_id,
+    )
+    _require_production_qualified(
+        record_for_gate.report_json or {},
+        db,
+        report_id=req_row.report_id,
+        tenant_id=tenant_id,
+        report_version_id=rv.id,
+    )
+    record, artifact, artifact_sha256 = _released_delivery_artifact(
+        db,
+        tenant_id=tenant_id,
+        engagement=engagement,
+        report_id=req_row.report_id,
+    )
+    if (
+        artifact_sha256 != attempt.artifact_sha256
+        or len(artifact) != (attempt.artifact_bytes_length or -1)
+        or attempt.report_id != record.id
+        or attempt.report_version_id != rv.id
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=api_error(
+                "ARTIFACT_INTEGRITY_FAILED",
+                "Artifact bytes do not match the delivered artifact.",
+            ),
+        )
+    return record, artifact
+
+
+def _delivery_correlation_id(request: Request) -> str:
+    raw = (request.headers.get("x-request-id") or "").strip()
+    return raw if _PORTAL_CORRELATION_RE.match(raw) else _uuid_module.uuid4().hex
+
+
+def _portal_engagement(db: Session, *, engagement_id: str, tenant_id: str) -> Any:
+    try:
+        return get_engagement(db, engagement_id=engagement_id, tenant_id=tenant_id)
+    except EngagementNotFound as exc:
+        raise HTTPException(
+            status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
+        )
+
+
+@router.get(
+    "/engagements/{engagement_id}/deliveries",
+    dependencies=[Depends(authz_scope("governance:read"))],
+)
+def list_portal_deliveries_route(
+    engagement_id: str,
+    request: Request,
+    limit: int = Query(20, ge=1, le=_PORTAL_DELIVERY_PAGE_MAX),
+    offset: int = Query(0, ge=0),
+    actor_ctx: ActorContext = Depends(require_permission("report.read")),
+    db: Session = Depends(auth_ctx_db_session),
+) -> Any:
+    """Governed deliveries addressed to the caller's named portal membership.
+
+    FG-C1-PORTAL-GOVERNED-DELIVERY-001. This module is NOT standalone; it is a
+    tenant-scoped component of the Field Assessment Engagement Substrate.
+    Only the caller's own deliveries and own receipts are listed. Current
+    availability is re-derived from the canonical release decision; a
+    delivery that is no longer released stays listed as historical, without
+    download.
+    """
+    from services.field_assessment import customer_disclosure as _cdm  # noqa: PLC0415
+    from api.db_models_field_assessment import (  # noqa: PLC0415
+        FaGovernedDeliveryReceipt,
+    )
+
+    tenant_id = _resolve_caller_tenant(request, actor_ctx)
+    engagement = _portal_engagement(
+        db, engagement_id=engagement_id, tenant_id=tenant_id
+    )
+    membership_id, _user = _portal_named_membership(
+        request, db, tenant_id=tenant_id, engagement_id=engagement_id
+    )
+    attempts = list(
+        db.execute(
+            select(FaGovernedDeliveryAttempt)
+            .where(
+                FaGovernedDeliveryAttempt.tenant_id == tenant_id,
+                FaGovernedDeliveryAttempt.engagement_id == engagement_id,
+                FaGovernedDeliveryAttempt.outcome == "SUCCEEDED",
+                FaGovernedDeliveryAttempt.transport_type == _PORTAL_DELIVERY_TRANSPORT,
+                FaGovernedDeliveryAttempt.recipient_id == membership_id,
+            )
+            .order_by(
+                FaGovernedDeliveryAttempt.attempted_at.desc(),
+                FaGovernedDeliveryAttempt.id.desc(),
+            )
+        ).scalars()
+    )
+    items: list[dict[str, Any]] = []
+    for attempt in attempts[offset : offset + limit]:
+        auth_row = db.execute(
+            select(FaGovernedDeliveryAuthorization).where(
+                FaGovernedDeliveryAuthorization.tenant_id == tenant_id,
+                FaGovernedDeliveryAuthorization.id == attempt.authorization_id,
+            )
+        ).scalar_one_or_none()
+        if auth_row is None:
+            continue
+        req_row, auth_row, attempt = _member_delivery(
+            db,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            delivery_id=auth_row.delivery_request_id,
+            membership_id=membership_id,
+        )
+        available = True
+        try:
+            record, _bytes = _portal_delivery_recheck(
+                db,
+                tenant_id=tenant_id,
+                engagement=engagement,
+                req_row=req_row,
+                auth_row=auth_row,
+                attempt=attempt,
+            )
+            report_version = int(record.version)
+            manifest_hash: str | None = record.manifest_hash
+        except HTTPException:
+            available = False
+            manifest_hash = None
+            hist = db.execute(
+                select(GovernanceReportRecord.version).where(
+                    GovernanceReportRecord.tenant_id == tenant_id,
+                    GovernanceReportRecord.id == attempt.report_id,
+                )
+            ).scalar_one_or_none()
+            report_version = int(hist or 0)
+        receipt = db.execute(
+            select(FaGovernedDeliveryReceipt).where(
+                FaGovernedDeliveryReceipt.tenant_id == tenant_id,
+                FaGovernedDeliveryReceipt.delivery_attempt_id == attempt.id,
+                FaGovernedDeliveryReceipt.recipient_membership_id == membership_id,
+            )
+        ).scalar_one_or_none()
+        items.append(
+            {
+                "delivery_id": req_row.id,
+                "artifact_type": _cdm.DELIVERY_ARTIFACT_TYPE,
+                "artifact_format": _cdm.DELIVERY_ARTIFACT_FORMAT,
+                "report_version": report_version,
+                "made_available_at": attempt.attempted_at,
+                "availability": _cdm.DELIVERY_AVAILABLE
+                if available
+                else _cdm.DELIVERY_NOT_AVAILABLE,
+                "artifact_sha256": attempt.artifact_sha256 or "",
+                "artifact_bytes": int(attempt.artifact_bytes_length or 0),
+                "manifest_hash": manifest_hash,
+                "receipt": {
+                    "acknowledged": receipt is not None,
+                    "acknowledged_at": receipt.acknowledged_at if receipt else None,
+                },
+            }
+        )
+    body = {
+        "items": items,
+        "total_count": len(attempts),
+        "limit": limit,
+        "offset": offset,
+        "schema_version": _cdm.SCHEMA_VERSION,
+    }
+    return _customer_json(body, _cdm.CustomerDeliveryList)
+
+
+@router.get(
+    "/engagements/{engagement_id}/deliveries/{delivery_id}/artifact",
+    dependencies=[Depends(authz_scope("governance:read"))],
+    response_class=Response,
+)
+def download_portal_delivery_artifact_route(
+    engagement_id: str,
+    delivery_id: str,
+    request: Request,
+    actor_ctx: ActorContext = Depends(require_permission("report.read")),
+    db: Session = Depends(auth_ctx_db_session),
+) -> Response:
+    """The exact authorized artifact of a membership-bound delivery.
+
+    FG-C1-PORTAL-GOVERNED-DELIVERY-001. This module is NOT standalone; it is a
+    tenant-scoped component of the Field Assessment Engagement Substrate.
+    Every condition is re-validated on every request (named membership,
+    signed authorization, qualification, version state, production release
+    gate, canonical RELEASED decision, manifest and artifact SHA-256). The
+    download is audited; it is not a receipt.
+    """
+    tenant_id = _resolve_caller_tenant(request, actor_ctx)
+    engagement = _portal_engagement(
+        db, engagement_id=engagement_id, tenant_id=tenant_id
+    )
+    membership_id, portal_user_id = _portal_named_membership(
+        request, db, tenant_id=tenant_id, engagement_id=engagement_id
+    )
+    req_row, auth_row, attempt = _member_delivery(
+        db,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        delivery_id=delivery_id,
+        membership_id=membership_id,
+    )
+    record, artifact = _portal_delivery_recheck(
+        db,
+        tenant_id=tenant_id,
+        engagement=engagement,
+        req_row=req_row,
+        auth_row=auth_row,
+        attempt=attempt,
+    )
+    artifact_sha256 = attempt.artifact_sha256 or ""
+    manifest_hash = record.manifest_hash
+    version = int(record.version)
+    request_id, attempt_id = req_row.id, attempt.id
+    # Authorization equivalence (AC-03 reconciliation): the delivered artifact
+    # also passes the customer export route's report-content trust gate and
+    # its canonical access decision, so delivery can never serve a report the
+    # same customer could not export. Any refusal is the same generic denial.
+    try:
+        report_state = _report_export_trust_gate(
+            db, tenant_id=tenant_id, engagement_id=engagement_id, record=record
+        )
+        _enforce_report_content_access(
+            db,
+            request=request,
+            actor_ctx=actor_ctx,
+            engagement=engagement,
+            record=record,
+            report_state=report_state,
+            channel="delivery:artifact",
+        )
+    except HTTPException as exc:
+        detail: dict[str, Any] = exc.detail if isinstance(exc.detail, dict) else {}
+        log.warning(
+            "portal_delivery_unavailable",
+            extra={
+                "event": "portal.delivery_unavailable",
+                "reason_code": str(detail.get("code", "CONTENT_GATE"))[:96],
+                "delivery_request_id": request_id,
+            },
+        )
+        raise _delivery_unavailable() from None
+    emit_engagement_audit_event(
+        db,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        event_type="portal.delivery_artifact_downloaded",
+        actor=f"portal_user:{portal_user_id}",
+        reason_code="PORTAL_DELIVERY_ARTIFACT_SERVED",
+        payload={
+            "delivery_request_id": request_id,
+            "delivery_attempt_id": attempt_id,
+            "recipient_membership_id": membership_id,
+            "report_version": version,
+            "artifact_sha256": artifact_sha256,
+            "correlation_id": _delivery_correlation_id(request),
+        },
+        entity_type="governed_delivery",
+        entity_id=request_id,
+        actor_type="customer",
+    )
+    db.commit()
+    return Response(
+        content=artifact,
+        media_type="application/json",
+        headers={
+            "Cache-Control": "no-store",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": (
+                f'attachment; filename="frostgate-assessment-report-v{version}.json"'
+            ),
+            "X-FG-Artifact-SHA256": artifact_sha256,
+            "X-Manifest-Hash": manifest_hash,
+        },
+    )
+
+
+class PortalDeliveryReceiptBody(BaseModel):
+    """Explicit acknowledgment: names the exact artifact being acknowledged."""
+
+    model_config = ConfigDict(extra="forbid")
+    artifact_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post(
+    "/engagements/{engagement_id}/deliveries/{delivery_id}/receipt",
+    dependencies=[Depends(authz_scope("governance:read"))],
+)
+def acknowledge_portal_delivery_route(
+    engagement_id: str,
+    delivery_id: str,
+    body: PortalDeliveryReceiptBody,
+    request: Request,
+    actor_ctx: ActorContext = Depends(require_permission("report.read")),
+    db: Session = Depends(auth_ctx_db_session),
+) -> Any:
+    """Record the named member's explicit acknowledgment of a delivery.
+
+    FG-C1-PORTAL-GOVERNED-DELIVERY-001. This module is NOT standalone; it is a
+    tenant-scoped component of the Field Assessment Engagement Substrate.
+    Append-only and idempotent: one receipt per (delivery attempt, member);
+    repeated and concurrent acknowledgments converge on it. Requires current
+    availability and the exact artifact SHA-256. A receipt is not acceptance
+    of findings, risk acceptance, remediation approval, certification or legal
+    acceptance; it is not cryptographically signed.
+    """
+    from services.field_assessment import customer_disclosure as _cdm  # noqa: PLC0415
+    from api.db_models_field_assessment import (  # noqa: PLC0415
+        FaGovernedDeliveryReceipt,
+    )
+
+    tenant_id = _resolve_caller_tenant(request, actor_ctx)
+    engagement = _portal_engagement(
+        db, engagement_id=engagement_id, tenant_id=tenant_id
+    )
+    membership_id, portal_user_id = _portal_named_membership(
+        request, db, tenant_id=tenant_id, engagement_id=engagement_id
+    )
+    req_row, auth_row, attempt = _member_delivery(
+        db,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        delivery_id=delivery_id,
+        membership_id=membership_id,
+    )
+    record, _artifact = _portal_delivery_recheck(
+        db,
+        tenant_id=tenant_id,
+        engagement=engagement,
+        req_row=req_row,
+        auth_row=auth_row,
+        attempt=attempt,
+    )
+    if body.artifact_sha256 != attempt.artifact_sha256:
+        raise HTTPException(
+            status_code=409,
+            detail=api_error(
+                "RECEIPT_ARTIFACT_MISMATCH",
+                "The acknowledged artifact does not match this delivery.",
+            ),
+        )
+
+    def _existing() -> Any:
+        return db.execute(
+            select(FaGovernedDeliveryReceipt).where(
+                FaGovernedDeliveryReceipt.tenant_id == tenant_id,
+                FaGovernedDeliveryReceipt.delivery_attempt_id == attempt.id,
+                FaGovernedDeliveryReceipt.recipient_membership_id == membership_id,
+            )
+        ).scalar_one_or_none()
+
+    def _response(row: Any, created: bool) -> Any:
+        return _customer_json(
+            {
+                "delivery_id": row.delivery_request_id,
+                "acknowledged": True,
+                "acknowledged_at": row.acknowledged_at,
+                "created": created,
+                "report_version": int(row.report_version),
+                "artifact_sha256": row.artifact_sha256,
+                "meaning": _cdm.RECEIPT_MEANING,
+                "schema_version": _cdm.SCHEMA_VERSION,
+            },
+            _cdm.CustomerDeliveryAcknowledgment,
+        )
+
+    existing = _existing()
+    if existing is not None:
+        return _response(existing, False)
+    correlation_id = _delivery_correlation_id(request)
+    receipt = FaGovernedDeliveryReceipt(
+        id=_uuid_module.uuid4().hex,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        delivery_request_id=req_row.id,
+        authorization_id=auth_row.id,
+        delivery_attempt_id=attempt.id,
+        report_id=record.id,
+        report_version_id=attempt.report_version_id,
+        report_version=int(record.version),
+        manifest_hash=record.manifest_hash,
+        artifact_sha256=attempt.artifact_sha256 or "",
+        recipient_membership_id=membership_id,
+        portal_user_id=portal_user_id,
+        acknowledged_at=utc_iso8601_z_now(),
+        correlation_id=correlation_id,
+        schema_version="1.0",
+    )
+    db.add(receipt)
+    try:
+        db.flush()
+    except IntegrityError:
+        # Concurrent acknowledgment by the same member: converge on the winner,
+        # under the same tenant binding (the rollback ended the bound transaction).
+        db.rollback()
+        from api.db import set_tenant_context  # noqa: PLC0415
+
+        set_tenant_context(db, tenant_id)
+        winner = _existing()
+        if winner is None:
+            raise HTTPException(
+                status_code=409,
+                detail=api_error(
+                    "RECEIPT_CONFLICT",
+                    "The acknowledgment could not be recorded. Retry.",
+                ),
+            )
+        return _response(winner, False)
+    emit_engagement_audit_event(
+        db,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        event_type="portal.delivery_receipt_acknowledged",
+        actor=f"portal_user:{portal_user_id}",
+        reason_code="PORTAL_DELIVERY_RECEIPT_ACKNOWLEDGED",
+        payload={
+            "delivery_request_id": req_row.id,
+            "delivery_attempt_id": attempt.id,
+            "receipt_id": receipt.id,
+            "recipient_membership_id": membership_id,
+            "report_version": receipt.report_version,
+            "artifact_sha256": receipt.artifact_sha256,
+            "correlation_id": correlation_id,
+        },
+        entity_type="governed_delivery_receipt",
+        entity_id=receipt.id,
+        actor_type="customer",
+    )
+    snapshot = SimpleNamespace(
+        delivery_request_id=receipt.delivery_request_id,
+        acknowledged_at=receipt.acknowledged_at,
+        report_version=receipt.report_version,
+        artifact_sha256=receipt.artifact_sha256,
+    )
+    db.commit()
+    return _response(snapshot, True)
 
 
 @router.post(

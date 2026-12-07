@@ -32,13 +32,16 @@ tools/ci/check_pg_proof_junit.py:
   - "INV-RELEASE-TRUST-CONTINUITY-001"
 services/field_assessment/customer_disclosure.py:
   - "INV-DISCLOSURE-001"
+  - "INV-PORTAL-DELIVERY-001"
 api/middleware/portal_scope.py:
   - "INV-DISCLOSURE-001"
 apps/portal/lib/coreDisclosureAllowlist.ts:
   - "INV-DISCLOSURE-001"
+  - "INV-PORTAL-DELIVERY-001"
 api/field_assessment.py:
   - "INV-TENANT-TXN-001"
   - "INV-ASSESSMENT-RESULT-001"
+  - "INV-PORTAL-DELIVERY-001"
 services/field_assessment/assessment_intelligence.py:
   - "INV-ASSESSMENT-RESULT-001"
 services/governance/report/engine.py:
@@ -55,3 +58,7 @@ api/db_models_governance_report.py:
   - "INV-REPORT-JSONB-001"
 migrations/postgres/0215_governance_report_jsonb_integrity.sql:
   - "INV-REPORT-JSONB-001"
+migrations/postgres/0216_governed_delivery_receipts.sql:
+  - "INV-PORTAL-DELIVERY-001"
+api/db_models_field_assessment.py:
+  - "INV-PORTAL-DELIVERY-001"
