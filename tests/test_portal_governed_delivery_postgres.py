@@ -1587,6 +1587,38 @@ def test_i31_eligibility_evaluation_has_no_side_effects(
     assert events() == before
 
 
+def test_i31_eligibility_writes_do_not_survive_a_committing_operation(
+    pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The evaluation savepoint is rolled back, not released: when the
+    operation itself commits (receipt, download), nothing written while
+    evaluating eligibility (WARN-mode trust audit) is committed with it.
+    Only the handlers' own events appear."""
+    e, m, rid, sha = _fresh_delivery(pg)
+    monkeypatch.setenv("FG_PROVENANCE_MODE", "warn")
+    _owner_tamper(
+        pg,
+        "governance_reports",
+        "UPDATE governance_reports SET trust_signature = :v WHERE id = :r",
+        v=_FORGED_SIG,
+        r=e["rep"]["report_id"],
+    )
+
+    def trust_events() -> int:
+        ((n,),) = pg.owner_sql(
+            "SELECT count(*) FROM fa_engagement_audit_events WHERE engagement_id = :e"
+            " AND event_type LIKE 'trust_%%'",
+            e=e["eid"],
+        )
+        return int(n)
+
+    before = trust_events()
+    assert _ack(m, rid, sha).status_code == 200
+    assert _download(m, rid).status_code == 200
+    assert trust_events() == before
+    assert _receipt_state(pg, e, rid) == (1, 1)
+
+
 def test_i31_receipt_serializes_against_a_concurrent_revocation(
     pg: SimpleNamespace,
 ) -> None:
