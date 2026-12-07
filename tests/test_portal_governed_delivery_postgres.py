@@ -1086,3 +1086,69 @@ def test_named_membership_is_rechecked_in_the_handler(pg: SimpleNamespace) -> No
     )
     with pytest.raises(HTTPException):
         _check(good, ta, e["eid"])
+
+
+def test_migration_0216_alone_states_the_full_protection(pg: SimpleNamespace) -> None:
+    """The migrations-only construction path (an incrementally upgraded
+    database where no ORM create_all and no earlier fa_* loop touches the new
+    table): applying 0216 by itself must produce FORCE RLS, both policies,
+    the uniqueness constraint and the append-only triggers."""
+    from pathlib import Path
+
+    schema = f"i3_mig_{uuid.uuid4().hex[:8]}"
+    sql = (
+        Path(__file__).resolve().parents[1]
+        / "migrations"
+        / "postgres"
+        / "0216_governed_delivery_receipts.sql"
+    ).read_text()
+    with pg.su.begin() as conn:
+        conn.exec_driver_sql(f"CREATE SCHEMA {schema}")
+        conn.exec_driver_sql(f"SET LOCAL search_path TO {schema}, public")
+        conn.exec_driver_sql(
+            "CREATE TABLE fa_governed_delivery_attempts (LIKE"
+            " public.fa_governed_delivery_attempts INCLUDING ALL)"
+        )
+        conn.exec_driver_sql(sql)
+    try:
+        ((enabled, forced),) = pg.owner_sql(
+            "SELECT c.relrowsecurity, c.relforcerowsecurity FROM pg_class c"
+            " JOIN pg_namespace n ON n.oid = c.relnamespace"
+            " WHERE n.nspname = :s AND c.relname = 'fa_governed_delivery_receipts'",
+            s=schema,
+        )
+        assert enabled is True and forced is True
+        policies = {
+            r[0]
+            for r in pg.owner_sql(
+                "SELECT policyname FROM pg_policies WHERE schemaname = :s"
+                " AND tablename = 'fa_governed_delivery_receipts'",
+                s=schema,
+            )
+        }
+        assert policies == {
+            "fa_governed_delivery_receipts_tenant_isolation",
+            "fa_governed_delivery_receipts_tenant_fail_closed",
+        }
+        names = {
+            r[0]
+            for r in pg.owner_sql(
+                "SELECT tgname FROM pg_trigger WHERE tgrelid ="
+                " CAST(:t AS regclass) AND NOT tgisinternal",
+                t=f"{schema}.fa_governed_delivery_receipts",
+            )
+        } | {
+            r[0]
+            for r in pg.owner_sql(
+                "SELECT conname FROM pg_constraint WHERE conrelid ="
+                " CAST(:t AS regclass)",
+                t=f"{schema}.fa_governed_delivery_receipts",
+            )
+        }
+        assert {
+            "fa_governed_delivery_receipts_no_update",
+            "fa_governed_delivery_receipts_no_delete",
+            "uq_fa_governed_delivery_receipts_attempt_member",
+        } <= names
+    finally:
+        _owner_exec(pg, f"DROP SCHEMA {schema} CASCADE")

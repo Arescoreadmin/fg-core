@@ -618,6 +618,8 @@
       lane: "migrations-replay"
     - test_nodeid: "tests/test_portal_governed_delivery_postgres.py::test_lost_qualification_blocks_download"
       lane: "migrations-replay"
+    - test_nodeid: "tests/test_portal_governed_delivery_postgres.py::test_migration_0216_alone_states_the_full_protection"
+      lane: "migrations-replay"
     - test_nodeid: "tests/test_portal_governed_delivery_postgres.py::test_member_of_another_engagement_cannot_access"
       lane: "migrations-replay"
     - test_nodeid: "tests/test_portal_governed_delivery_postgres.py::test_method_substitution_is_denied"
