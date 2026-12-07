@@ -725,7 +725,11 @@ back: no trust-enforcement audit, evidence re-verification write, download
 event or receipt survives it. Operation handlers keep their own audit:
 download records the access decision (`_enforce_report_content_access`,
 channel `delivery:artifact`) and `portal.delivery_artifact_downloaded`;
-receipt records `portal.delivery_receipt_acknowledged`. A database error
+receipt records `portal.delivery_receipt_acknowledged`. Behaviour change
+from I-3: the trust gate's own WARN-mode audit rows (`trust_validation_*`)
+are no longer persisted by a delivery download; the report's trust posture
+is recorded by the export route and in the download's access event
+(`provenance_snapshot`). A database error
 inside a gate denies (fail closed, as in I-3). Any other exception from a
 trust authority is `AUTHORITY_UNAVAILABLE`: the listing shows
 `NOT_CURRENTLY_AVAILABLE`, download and receipt return
