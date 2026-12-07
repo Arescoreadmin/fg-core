@@ -51,7 +51,7 @@ from pydantic import (
 )
 from sqlalchemy import delete, func, select, update
 from sqlalchemy import text as sa_text
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from api.auth_scopes import authz_scope, require_scopes
@@ -20609,6 +20609,9 @@ def list_portal_deliveries_route(
         FaGovernedDeliveryReceipt,
     )
 
+    import time as _time  # noqa: PLC0415
+
+    started = _time.perf_counter()
     tenant_id = _resolve_caller_tenant(request, actor_ctx)
     engagement = _portal_engagement(
         db, engagement_id=engagement_id, tenant_id=tenant_id
@@ -20743,6 +20746,17 @@ def list_portal_deliveries_route(
                 },
             }
         )
+    log.info(
+        "portal_delivery_listing",
+        extra={
+            "event": "portal.delivery_listing",
+            "page_size": limit,
+            "items": len(items),
+            "total_count": total_count,
+            "latency_ms": round((_time.perf_counter() - started) * 1000, 1),
+            "correlation_id": _delivery_correlation_id(request),
+        },
+    )
     body = {
         "items": items,
         "total_count": total_count,
@@ -20971,6 +20985,14 @@ def acknowledge_portal_delivery_route(
 
     existing = _existing()
     if existing is not None:
+        log.info(
+            "portal_delivery_receipt_replayed",
+            extra={
+                "event": "portal.delivery_receipt_replayed",
+                "delivery_request_id": req_row.id,
+                "correlation_id": _delivery_correlation_id(request),
+            },
+        )
         return _response(existing, False)
     correlation_id = _delivery_correlation_id(request)
     receipt = FaGovernedDeliveryReceipt(
@@ -21011,6 +21033,19 @@ def acknowledge_portal_delivery_route(
                 ),
             )
         return _response(winner, False)
+    except DBAPIError:
+        # The database refused the receipt (for example the 0217 provenance
+        # policy). Never success: roll back, record the refusal, re-raise.
+        db.rollback()
+        log.error(
+            "portal_delivery_receipt_refused_by_database",
+            extra={
+                "event": "portal.delivery_receipt_refused_by_database",
+                "delivery_request_id": req_row.id,
+                "correlation_id": correlation_id,
+            },
+        )
+        raise
     emit_engagement_audit_event(
         db,
         tenant_id=tenant_id,

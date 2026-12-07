@@ -1651,6 +1651,28 @@ def test_i31_receipt_serializes_against_a_concurrent_revocation(
     assert _receipt_state(pg, e, rid) == (0, 0)
 
 
+def test_i31_delivery_observability_events(
+    pg: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Structured events (existing logger): listing latency, ineligibility and
+    idempotent receipt replay; no report content or manifest in any of them."""
+    import logging
+
+    e, m, rid, sha = _fresh_delivery(pg)
+    caplog.set_level(logging.INFO, logger="frostgate.api.field_assessment")
+    assert _list(m).status_code == 200
+    assert _ack(m, rid, sha).status_code == 200
+    assert _ack(m, rid, sha).json()["created"] is False
+    events = {getattr(r, "event", None): r for r in caplog.records}
+    listing = events["portal.delivery_listing"]
+    assert listing.total_count == 1 and listing.latency_ms >= 0
+    assert events["portal.delivery_receipt_replayed"].delivery_request_id == rid
+    manifest = _record(pg, e["rep"]["report_id"])["manifest_hash"]
+    for r in caplog.records:
+        if str(getattr(r, "event", "")).startswith("portal.delivery"):
+            assert manifest not in json.dumps(r.__dict__, default=str)
+
+
 @pytest.mark.parametrize("failure", ["audit", "commit"])
 def test_i31_receipt_persistence_failure_is_never_success(
     pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, failure: str
