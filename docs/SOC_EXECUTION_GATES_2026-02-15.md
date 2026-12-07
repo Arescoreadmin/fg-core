@@ -9640,3 +9640,17 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - Tenant isolation, RLS, credential authority and release trust assertions are unchanged; the PostgreSQL proof modules were re-run on PostgreSQL 16 and 18.
 
 **Not changed:** CI workflows (mypy is not a CI job), migrations, schema, runtime dependencies, production state (NOT_VERIFIED), commercial gate (NO_GO).
+
+## 2026-12-07 - feat(portal): named portal membership governed delivery (FG-C1-PORTAL-GOVERNED-DELIVERY-001, I-3)
+
+**Scope:**
+- `api/field_assessment.py`: `portal_membership` transport in `/execute` (every existing gate, plus the canonical RELEASED decision and exact artifact binding; no bytes to the operator). Three customer routes — list deliveries, download the artifact, explicit receipt — restricted to the caller's own named membership, with every gate re-verified per request.
+- Migration 0216 `fa_governed_delivery_receipts`: FORCE RLS, permissive and parent-checked restrictive policies, unique per (attempt, member), append-only triggers.
+- `.github/workflows/ci.yml`: the PostgreSQL 16 and 18 proof steps also run `tests/test_portal_governed_delivery_postgres.py` (enforcing module of `INV-PORTAL-DELIVERY-001`, exact JUnit proof). No other workflow change.
+- Customer disclosure registry, portal BFF allowlist, contracts and route inventory updated together.
+
+**Security effect:**
+- Customer artifact access requires the canonical release, a signed authorization and a byte-exact artifact. It is refused for operator credentials, legacy grants and BFF-asserted membership headers. Unauthorized and missing deliveries are indistinguishable.
+- Receipts are explicit, append-only and bound to the exact artifact. They are never acceptance of findings.
+
+**Not changed:** `portal_grant` and `portal_invitation` transports (fail-closed), report withdrawal (C1-GAP-0031), production state (NOT_VERIFIED), commercial gate (NO_GO).
