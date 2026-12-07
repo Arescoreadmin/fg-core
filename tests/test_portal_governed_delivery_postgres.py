@@ -752,7 +752,9 @@ def test_other_member_of_same_engagement_cannot_access(pg: SimpleNamespace) -> N
     other = _member(pg, e)
     rid = _deliver(e, owner)
     sha = _list(owner).json()["items"][0]["artifact_sha256"]
-    assert _list(other).json()["items"] == []
+    listing = _list(other).json()
+    # Neither the items nor the scoped total reveal another member's delivery.
+    assert listing["items"] == [] and listing["total_count"] == 0
     missing = _download(other, uuid.uuid4().hex)
     for resp in (_download(other, rid), _ack(other, rid, sha)):
         assert resp.status_code == 404 and _code(resp) == "DELIVERY_NOT_FOUND"
@@ -1861,6 +1863,21 @@ def test_i31_listing_pagination_is_bounded_in_sql(pg: SimpleNamespace) -> None:
     assert _list(m, limit=20, offset=120).json()["items"] == []
     for bad in ({"limit": 0}, {"limit": 51}, {"offset": -1}):
         assert _list(m, **bad).status_code == 422
+
+
+def test_i31_listing_scope_excludes_another_tenants_rows_with_the_same_identifiers(
+    pg: SimpleNamespace,
+) -> None:
+    """Defense in depth: rows of another tenant that carry this engagement's
+    and this member's identifiers are neither listed nor counted (tenant
+    predicate in the scoped count and page, on top of FORCE RLS)."""
+    e = _released(pg)
+    m = _member(pg, e)
+    own = _seed_history(pg, e, m, 3)
+    _seed_history(pg, e, {**m, "tenant": pg.tenants["B"]}, 5)
+    body = _list(m, limit=50).json()
+    assert body["total_count"] == 3
+    assert sorted(i["delivery_id"] for i in body["items"]) == sorted(own)
 
 
 def test_i31_listing_query_uses_the_portal_member_index(pg: SimpleNamespace) -> None:
