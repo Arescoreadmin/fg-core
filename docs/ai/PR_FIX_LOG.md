@@ -27016,3 +27016,20 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - Synthetic browser journey through the real portal: download hash verified, explicit acknowledgment, cross-tenant and revocation denial.
 - **Pre-existing, not changed:** a second authorization for the same version, recipient and channel returns 500 (unique violation) instead of 409. Tampered-evidence re-verification cannot mark owner-seeded envelopes INVALID under restrictive RLS; the delivery path denies.
 - **Not changed:** `portal_grant` (D-9) and `portal_invitation` stay fail-closed. No report withdrawal (C1-GAP-0031). C1-GAP-0003 is not closed. Customer One NO_GO; production NOT_VERIFIED.
+## fix(tests): FG-PG-TEST-TARGET-SAFETY-001 — fail-closed PostgreSQL test target ownership before destructive SQL
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED (defect repair). Source finding F05 (P1), FG-TEST-SKIP-ACCOUNTABILITY-AUDIT-001. No authority change.
+- **Root cause (reproduced without network access):** with `FG_POSTGRES_TESTS=1` and no DSN, `tests/postgres/conftest.py` targeted `postgresql+psycopg://postgres:…@127.0.0.1:5432/postgres` (port 5432 on the dev host belongs to an unrelated project), or any `FG_DB_URL`. Its autouse fixture then ran `RESET ALL` and `TRUNCATE … RESTART IDENTITY CASCADE`. The ownership check ran only when `FG_POSTGRES_EXPECT_PROJECT` was set, and it read the session value `current_setting('fg.dbverify_project')`, which a session `SET` or libpq `PGOPTIONS` can forge.
+- **Change:**
+  - New `tests/postgres/pg_target.py`. When enabled, the lane requires an explicit `postgresql+psycopg` DSN with exactly one TCP host, an explicit port, a database and no query parameters. It also requires a per-run `fg-dbverify-<run>` expected project. It rejects `FG_DB_URL` naming another target, and rejects `PGHOSTADDR` and `PGSERVICE`.
+  - Ownership is read from `pg_db_role_setting`: the database-level stamp written by `scripts/postgres/verification_target.sh bind`. The identity (database, cluster system identifier, postmaster start time, owner) is pinned. It is re-verified on every pool checkout, and in the same transaction immediately before the cleanup's destructive statements.
+  - `tests/postgres/conftest.py` routes engine creation and cleanup through it. Messages never include the DSN. Disabled behavior (skip) is unchanged. Enabled-but-refused and unreachable targets fail, never skip.
+- **Tests:** `tests/security/test_pg_test_target_safety.py` (46) drives the real conftest fixtures with a recording engine. Every rejected path asserts that no destructive SQL was recorded. Lane membership (`tests/postgres`, 11 cases) is unchanged.
+- **Verification:**
+  - 20/20 safety mutants killed.
+  - `make db-postgres-verify` rc 0: 11 passed, 0 skipped, exact lane proof OK, own resources only.
+  - Disposable PG16.13 and PG18.4 guard campaign 10/10 each: unmarked, stale, session-forged, marker removed, restarted and swapped-cluster targets are refused, with rows intact.
+  - Ruff and strict mypy 2.4.1 pass.
+- **CI finding (fixed):** `tests/test_release_trust_continuity_postgres.py::test_release_lane_postgres_tests_require_the_database_of_their_run` pins the phrase `not bound to verification run` for an unbound database on PG16/PG18. The missing-marker refusal now carries that phrase as well as naming the missing database-level marker. The test is unchanged and passes on disposable PG16 and PG18.
+- **Evidence binding:** `customer_one/offline_simulation_evidence.json` was regenerated (`tools/ci/run_offline_ceremony_simulation.py`) because the source tree hash covers the changed files.
+- **Not changed:** Makefile, release lane scripts, workflows, migrations and runtime code. F01–F04 are not addressed. Customer One NO_GO; production NOT_VERIFIED.

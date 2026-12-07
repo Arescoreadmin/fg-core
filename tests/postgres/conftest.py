@@ -1,108 +1,66 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 
+from tests.postgres.pg_target import (
+    PgBinding,
+    PgTargetRefused,
+    guarded_clean_state,
+    open_binding,
+    pg_tests_enabled,
+)
+
 # ---------------------------------------------------------------------
-# Postgres test lane control
+# Postgres test lane control (FG-PG-TEST-TARGET-SAFETY-001)
 #
 # Default behavior: skip postgres tests unless explicitly enabled.
-# Enable by setting:
-#   FG_POSTGRES_TESTS=1
-# And providing a DSN:
-#   FG_POSTGRES_DSN=postgresql+psycopg://user:pass@host:5432/dbname
-#
-# Makefile lanes often pass FG_DB_URL, so we also accept that as a fallback.
+# Enabled (FG_POSTGRES_TESTS=1), the target must be explicit and owned:
+#   FG_POSTGRES_DSN=postgresql+psycopg://user:pass@host:port/dbname
+#   FG_POSTGRES_EXPECT_PROJECT=fg-dbverify-<run>
+# There is no implicit localhost default and no FG_DB_URL fallback. The
+# target must carry the database-level ownership marker that the release
+# verification lane (make db-postgres-test) stamps in the database it
+# created. A missing, invalid, ambiguous, foreign, stale or unreachable
+# target fails before any destructive SQL. See tests/postgres/pg_target.py.
 # ---------------------------------------------------------------------
-
-
-def _pg_enabled() -> bool:
-    return os.environ.get("FG_POSTGRES_TESTS", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
-
-
-def _pg_dsn() -> str:
-    # Prefer explicit postgres test DSN
-    dsn = os.environ.get("FG_POSTGRES_DSN", "").strip()
-    if dsn:
-        return dsn
-
-    # Fall back to main DB URL if provided (common in Makefile targets)
-    db_url = os.environ.get("FG_DB_URL", "").strip()
-    if db_url:
-        return db_url
-
-    # Last resort local default (still requires explicit enable)
-    return "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/postgres"
 
 
 @pytest.fixture(scope="session")
-def pg_engine() -> Engine:
-    """
-    Session-scoped Postgres engine for postgres-only tests.
-    Skips cleanly unless FG_POSTGRES_TESTS=1.
-    """
-    if not _pg_enabled():
+def _pg_binding() -> Iterator[PgBinding]:
+    if not pg_tests_enabled(os.environ):
         pytest.skip("Postgres tests disabled (set FG_POSTGRES_TESTS=1 to enable).")
 
-    engine = create_engine(_pg_dsn(), pool_pre_ping=True)
-
-    # Explicitly enabled: an unreachable database is a failure, never a skip
-    # (FG-RELEASE-GATE-REPAIR-001 — the release lane used to pass on skips).
+    # Explicitly enabled: a refused or unreachable target is a failure, never
+    # a skip (FG-RELEASE-GATE-REPAIR-001).
     try:
-        with engine.connect() as conn:
-            bound = conn.execute(
-                text("SELECT current_setting('fg.dbverify_project', true)")
-            ).scalar()
+        binding = open_binding(os.environ, create_engine)
+    except PgTargetRefused as e:
+        pytest.fail(f"Postgres test target refused: {e}")
     except Exception as e:
         pytest.fail(
             f"Postgres tests enabled but database not reachable: {type(e).__name__}"
         )
+    yield binding
+    binding.engine.dispose()
 
-    # The release verification lane names the run whose database it verified;
-    # refuse any other database answering on the published port.
-    expected = os.environ.get("FG_POSTGRES_EXPECT_PROJECT", "").strip()
-    if expected and bound != expected:
-        pytest.fail(
-            f"Postgres test database is not bound to verification run {expected!r}"
-        )
 
-    return engine
+@pytest.fixture(scope="session")
+def pg_engine(_pg_binding: PgBinding) -> Engine:
+    """Session-scoped engine bound to the verified, owned test database."""
+    return _pg_binding.engine
 
 
 @pytest.fixture(autouse=True)
-def _pg_clean_state(pg_engine: Engine):
+def _pg_clean_state(_pg_binding: PgBinding) -> Iterator[None]:
     """
-    Hard isolation between tests:
-    - Reset session vars
-    - Clear tenant context
-    - TRUNCATE tables used by tests to prevent cross-test pollution
-
-    TRUNCATE is used (not DELETE) because append-only triggers will block DELETE.
+    Hard isolation between tests: reset session vars, clear tenant context and
+    TRUNCATE the tables the postgres tests touch. Ownership is re-verified in
+    the same transaction first (tests/postgres/pg_target.guarded_clean_state).
     """
-    with pg_engine.begin() as conn:
-        conn.execute(text("RESET ALL"))
-        # Clear tenant context explicitly
-        conn.execute(text("SELECT set_config('app.tenant_id', '', true)"))
-
-        # Clean tables touched by postgres tests. CASCADE handles FKs.
-        conn.execute(
-            text(
-                """
-                TRUNCATE TABLE
-                    decision_evidence_artifacts,
-                    decisions,
-                    security_audit_log,
-                    policy_change_requests
-                RESTART IDENTITY CASCADE
-                """
-            )
-        )
+    guarded_clean_state(_pg_binding)
     yield
