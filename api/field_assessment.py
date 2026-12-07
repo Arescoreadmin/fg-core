@@ -20515,7 +20515,7 @@ def _delivery_eligibility(
             True, _ELIGIBLE, _ELIGIBLE, record, artifact, dict(report_state)
         )
     except HTTPException as exc:
-        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        detail: dict[str, Any] = exc.detail if isinstance(exc.detail, dict) else {}
         code = str(detail.get("code", "UNKNOWN"))
         result = DeliveryEligibility(
             False,
