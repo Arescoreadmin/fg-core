@@ -20597,11 +20597,13 @@ def list_portal_deliveries_route(
 
     FG-C1-PORTAL-GOVERNED-DELIVERY-001. This module is NOT standalone; it is a
     tenant-scoped component of the Field Assessment Engagement Substrate.
-    Only the caller's own deliveries and own receipts are listed. AVAILABLE
-    is the canonical delivery eligibility decision (I-3.1): every condition
-    download and receipt enforce holds now. Anything else stays listed as
-    historical, NOT_CURRENTLY_AVAILABLE, without download.
+    Only the caller's own deliveries and own receipts are listed. Current
+    availability is re-derived from the canonical release decision; a
+    delivery that is no longer released stays listed as historical, without
+    download.
     """
+    # I-3.1: AVAILABLE is the canonical delivery eligibility decision
+    # (_delivery_eligibility), the same decision download and receipt enforce.
     from services.field_assessment import customer_disclosure as _cdm  # noqa: PLC0415
     from api.db_models_field_assessment import (  # noqa: PLC0415
         FaGovernedDeliveryReceipt,
@@ -20890,9 +20892,8 @@ def acknowledge_portal_delivery_route(
     FG-C1-PORTAL-GOVERNED-DELIVERY-001. This module is NOT standalone; it is a
     tenant-scoped component of the Field Assessment Engagement Substrate.
     Append-only and idempotent: one receipt per (delivery attempt, member);
-    repeated and concurrent acknowledgments converge on it. Requires the
-    canonical delivery eligibility decision (I-3.1, the same as download and
-    listing) and the exact artifact SHA-256. A receipt is not acceptance
+    repeated and concurrent acknowledgments converge on it. Requires current
+    availability and the exact artifact SHA-256. A receipt is not acceptance
     of findings, risk acceptance, remediation approval, certification or legal
     acceptance; it is not cryptographically signed.
     """
@@ -20901,6 +20902,8 @@ def acknowledge_portal_delivery_route(
         FaGovernedDeliveryReceipt,
     )
 
+    # I-3.1: requires the canonical delivery eligibility decision (the same as
+    # download and listing) and the exact artifact SHA-256.
     tenant_id = _resolve_caller_tenant(request, actor_ctx)
     engagement = _portal_engagement(
         db, engagement_id=engagement_id, tenant_id=tenant_id
