@@ -1152,3 +1152,236 @@ def test_migration_0216_alone_states_the_full_protection(pg: SimpleNamespace) ->
         } <= names
     finally:
         _owner_exec(pg, f"DROP SCHEMA {schema} CASCADE")
+
+
+# ── AC-03 disclosure equivalence (I-3 delivery vs existing governed report routes) ──
+
+AC03_ATTRIBUTION_KEYS = {
+    "asset_id",
+    "compiled_by",
+    "evidence_envelope_id",
+    "evidence_ref_ids",
+    "source_attribution",
+}
+
+
+def _keys(o: Any, acc: set[str] | None = None) -> set[str]:
+    acc = set() if acc is None else acc
+    if isinstance(o, dict):
+        for k, v in o.items():
+            acc.add(k)
+            _keys(v, acc)
+    elif isinstance(o, list):
+        for v in o:
+            _keys(v, acc)
+    return acc
+
+
+def _export(m: dict[str, Any], version: int) -> Any:
+    return m["client"].get(
+        f"{BASE}/{m['eid']}/reports/{version}/export", params={"format": "json"}
+    )
+
+
+def test_ac03_delivered_artifact_is_content_equivalent_to_customer_export(
+    pg: SimpleNamespace,
+) -> None:
+    """Content equivalence: the delivered bytes are exactly the signed body the
+    same customer already receives from the released export; the AC-03
+    attribution fields are identical (inherited, not widened); signed bytes,
+    manifest and signature are untouched."""
+    e = _released(pg)
+    m = _member(pg, e)
+    rid = _deliver(e, m)
+    before = pg.owner_sql(
+        "SELECT manifest_hash, signature, trust_signature, md5(report_json::text)"
+        " FROM governance_reports WHERE id = :r",
+        r=e["rep"]["report_id"],
+    )
+    exported = _export(m, e["rep"]["version"])
+    assert exported.status_code == 200, exported.text
+    dl = _download(m, rid)
+    assert dl.status_code == 200, dl.text
+    delivered = json.loads(dl.content)
+    signed_body = exported.json()["report"]
+    assert delivered == signed_body
+    assert dl.headers["x-manifest-hash"] == exported.json()["manifest_hash"]
+    attribution = _keys(delivered) & AC03_ATTRIBUTION_KEYS
+    assert attribution == _keys(signed_body) & AC03_ATTRIBUTION_KEYS
+    assert attribution <= AC03_ATTRIBUTION_KEYS  # no new restricted key class
+    after = pg.owner_sql(
+        "SELECT manifest_hash, signature, trust_signature, md5(report_json::text)"
+        " FROM governance_reports WHERE id = :r",
+        r=e["rep"]["report_id"],
+    )
+    assert before == after
+    # Both refuse browser and proxy caching.
+    assert "no-store" in dl.headers["cache-control"]
+    assert "no-store" in exported.headers["cache-control"]
+    # The download records the same canonical content-access decision as export.
+    rows = pg.owner_sql(
+        "SELECT payload::text FROM fa_engagement_audit_events WHERE engagement_id = :e"
+        " AND event_type = 'report.content_accessed'",
+        e=e["eid"],
+    )
+    assert any('"delivery:artifact"' in r[0] for r in rows)
+
+
+def test_ac03_delivery_is_never_broader_than_the_export_route(
+    pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Authorization equivalence (I-3 allowed implies export allowed) across
+    recipient, engagement, tenant, release, trust policy, revocation, lapse and
+    supersession. I-3 may be narrower; it must never be broader."""
+    import api.field_assessment as fa
+    from tests.test_report_proof import _synthetic as S
+
+    matrix: list[tuple[str, int, int]] = []
+
+    def record(case: str, export_resp: Any, delivery_resp: Any) -> None:
+        matrix.append((case, export_resp.status_code, delivery_resp.status_code))
+        if delivery_resp.status_code == 200:
+            assert export_resp.status_code == 200, (case, export_resp.text)
+
+    e = _released(pg)
+    owner = _member(pg, e)
+    rid = _deliver(e, owner)
+    v = e["rep"]["version"]
+    record("released, own membership", _export(owner, v), _download(owner, rid))
+
+    other = _member(pg, e)
+    record("other member, same engagement", _export(other, v), _download(other, rid))
+
+    e2 = _engagement(pg)
+    stranger = _member(pg, e2)
+    record(
+        "member of another engagement",
+        stranger["client"].get(f"{BASE}/{e['eid']}/reports/{v}/export"),
+        stranger["client"].get(f"{BASE}/{e['eid']}/deliveries/{rid}/artifact"),
+    )
+    foreign = _member(pg, _engagement(pg, "B"))
+    record(
+        "member of another tenant",
+        foreign["client"].get(f"{BASE}/{e['eid']}/reports/{v}/export"),
+        foreign["client"].get(f"{BASE}/{e['eid']}/deliveries/{rid}/artifact"),
+    )
+
+    from services.field_assessment import trust_enforcement_adapter as tea
+    from services.field_assessment.trust_enforcement import ProvenanceMode
+
+    real_gate = tea.enforce_report_export
+
+    def _blocked(db: Any, **kw: Any) -> Any:
+        # The real policy in STRICT mode with an invalid signature refuses.
+        kw.pop("mode", None)
+        return real_gate(
+            db, **{**kw, "signature_valid": False}, mode=ProvenanceMode.STRICT
+        )
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            "services.field_assessment.trust_enforcement_adapter.enforce_report_export",
+            _blocked,
+        )
+        exp, dl = _export(owner, v), _download(owner, rid)
+        record("trust policy refuses export", exp, dl)
+        assert exp.status_code == 403 and dl.status_code == 409
+
+    rep2 = S.generate_report(e["author"], e["eid"])
+    _final(pg, {**e, "rep": rep2})
+    record("superseded by a newer release", _export(owner, v), _download(owner, rid))
+
+    pg.as_owner(
+        lambda: S.tamper_host(
+            S.persisted_scan_id(e["eid"], "network_scan", tenant=pg.tenants["A"])
+        )
+    )
+    record(
+        "release lapsed (evidence changed)", _export(owner, v), _download(owner, rid)
+    )
+
+    _owner_exec(
+        pg,
+        "UPDATE portal_user_memberships SET active = false WHERE id = CAST(:m AS uuid)",
+        m=owner["membership_id"],
+    )
+    record("membership revoked", _export(owner, v), _download(owner, rid))
+
+    statuses = {c: (x, d) for c, x, d in matrix}
+    assert statuses["released, own membership"] == (200, 200)
+    assert statuses["other member, same engagement"][1] == 404
+    assert statuses["membership revoked"] == (403, 403)
+    assert all(d != 200 for c, _x, d in matrix if c != "released, own membership")
+    print("AC03_MATRIX", json.dumps(matrix))
+    assert fa._report_export_trust_gate is not None
+
+
+def test_ac03_evidence_references_in_the_artifact_retrieve_nothing(
+    pg: SimpleNamespace,
+) -> None:
+    """Evidence reference accessibility: identifiers carried in the delivered
+    artifact grant no retrieval; no new evidence permission exists."""
+    e = _released(pg)
+    m = _member(pg, e)
+    rid = _deliver(e, m)
+    delivered = json.loads(_download(m, rid).content)
+    refs: set[str] = set()
+
+    def walk(o: Any) -> None:
+        if isinstance(o, dict):
+            for k, val in o.items():
+                if k in ("evidence_ref_ids", "evidence_envelope_id") and val:
+                    refs.update(val if isinstance(val, list) else [val])
+                walk(val)
+        elif isinstance(o, list):
+            for x in o:
+                walk(x)
+
+    walk(delivered)
+    assert refs, "fixture artifact carries evidence references"
+    for ref in sorted(refs)[:5]:
+        for path in (
+            f"scan-results/{ref}",
+            f"evidence-links/{ref}",
+            f"artifacts/{ref}",
+            f"deliveries/{ref}/artifact",
+        ):
+            r = m["client"].get(f"{BASE}/{e['eid']}/{path}")
+            assert r.status_code in (403, 404), (path, r.status_code)
+            assert ref not in r.text or r.status_code == 404
+
+
+def test_ac03_no_secondary_artifact_persistence_and_customer_safe_metadata(
+    pg: SimpleNamespace,
+) -> None:
+    """Secondary persistence and metadata: delivery and receipt rows hold
+    hashes and identifiers only (no report content); the customer listing
+    exposes no operator identity; receipts attribute only the named member."""
+    e = _released(pg)
+    m = _member(pg, e)
+    rid = _deliver(e, m)
+    sha = _list(m).json()["items"][0]["artifact_sha256"]
+    assert _ack(m, rid, sha).status_code == 200
+    for table in ("fa_governed_delivery_attempts", "fa_governed_delivery_receipts"):
+        cols = {
+            r[0]: r[1]
+            for r in pg.owner_sql(
+                "SELECT column_name, data_type FROM information_schema.columns"
+                " WHERE table_name = :t",
+                t=table,
+            )
+        }
+        assert not {"text", "jsonb", "json", "bytea"} & set(cols.values()), (
+            table,
+            cols,
+        )
+    item = _list(m).json()["items"][0]
+    assert not (
+        _keys(item) & (AC03_ATTRIBUTION_KEYS | {"attempted_by", "authorized_by"})
+    )
+    ((member, user),) = pg.owner_sql(
+        "SELECT recipient_membership_id, portal_user_id FROM fa_governed_delivery_receipts"
+        " WHERE delivery_request_id = :d",
+        d=rid,
+    )
+    assert (member, user) == (m["membership_id"], m["user_id"])

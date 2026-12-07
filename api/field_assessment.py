@@ -13117,53 +13117,14 @@ def _enforce_report_content_access(
     return basis
 
 
-@router.get(
-    "/engagements/{engagement_id}/reports/{version}/export",
-    dependencies=[Depends(authz_scope("governance:read"))],
-)
-def export_engagement_report_route(
-    engagement_id: str,
-    version: int,
-    request: Request,
-    response: Response,
-    format: str = Query("json", pattern="^(json|pdf)$"),
-    actor_ctx: ActorContext = Depends(require_permission("report.read")),
-    db: Session = Depends(auth_ctx_db_session),
-) -> Any:
-    """Export a report version as JSON or PDF.
-
-    This module is NOT standalone. It is a component of the Field Assessment
-    Engagement Substrate and Governance Platform.
-
-    Requires governance:read scope. format=pdf returns 501 if reportlab is not available.
-    """
-    from services.governance.report.versioning import get_version
-    from services.governance.report import (
-        ExportUnavailableError,
-        deserialize_report,
-        export_pdf_bytes,
-    )
-
-    tenant_id = _resolve_caller_tenant(request, actor_ctx)
-
-    try:
-        engagement = get_engagement(
-            db, engagement_id=engagement_id, tenant_id=tenant_id
-        )
-    except EngagementNotFound as exc:
-        raise HTTPException(
-            status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
-        )
-
-    record = get_version(
-        db, tenant_id=tenant_id, engagement_id=engagement_id, version=version
-    )
-    if record is None:
-        raise HTTPException(
-            status_code=404,
-            detail=api_error("REPORT_VERSION_NOT_FOUND", "Report version not found."),
-        )
-
+def _report_export_trust_gate(
+    db: Session, *, tenant_id: str, engagement_id: str, record: Any
+) -> dict[str, Any]:
+    """Report-content trust gate shared by customer export and governed
+    portal delivery (FG-C1-PORTAL-GOVERNED-DELIVERY-001): manifest
+    re-derivation, report signature verification, the canonical report state
+    and the provenance trust policy. Returns the authoritative report state.
+    Extracted unchanged from export_engagement_report_route."""
     from services.field_assessment.trust_enforcement_adapter import (  # noqa: PLC0415
         enforce_report_export,
     )
@@ -13256,6 +13217,59 @@ def export_engagement_report_route(
             status_code=403,
             detail=api_error("TRUST_ENFORCEMENT_BLOCKED", str(_te)),
         ) from _te
+    return report_state
+
+
+@router.get(
+    "/engagements/{engagement_id}/reports/{version}/export",
+    dependencies=[Depends(authz_scope("governance:read"))],
+)
+def export_engagement_report_route(
+    engagement_id: str,
+    version: int,
+    request: Request,
+    response: Response,
+    format: str = Query("json", pattern="^(json|pdf)$"),
+    actor_ctx: ActorContext = Depends(require_permission("report.read")),
+    db: Session = Depends(auth_ctx_db_session),
+) -> Any:
+    """Export a report version as JSON or PDF.
+
+    This module is NOT standalone. It is a component of the Field Assessment
+    Engagement Substrate and Governance Platform.
+
+    Requires governance:read scope. format=pdf returns 501 if reportlab is not available.
+    """
+    from services.governance.report.versioning import get_version
+    from services.governance.report import (
+        ExportUnavailableError,
+        deserialize_report,
+        export_pdf_bytes,
+    )
+
+    tenant_id = _resolve_caller_tenant(request, actor_ctx)
+
+    try:
+        engagement = get_engagement(
+            db, engagement_id=engagement_id, tenant_id=tenant_id
+        )
+    except EngagementNotFound as exc:
+        raise HTTPException(
+            status_code=404, detail=api_error("ENGAGEMENT_NOT_FOUND", exc.message)
+        )
+
+    record = get_version(
+        db, tenant_id=tenant_id, engagement_id=engagement_id, version=version
+    )
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail=api_error("REPORT_VERSION_NOT_FOUND", "Report version not found."),
+        )
+
+    report_state = _report_export_trust_gate(
+        db, tenant_id=tenant_id, engagement_id=engagement_id, record=record
+    )
 
     _access_basis = _enforce_report_content_access(
         db,
@@ -20573,6 +20587,35 @@ def download_portal_delivery_artifact_route(
     artifact_sha256 = attempt.artifact_sha256 or ""
     manifest_hash = record.manifest_hash
     version = int(record.version)
+    request_id, attempt_id = req_row.id, attempt.id
+    # Authorization equivalence (AC-03 reconciliation): the delivered artifact
+    # also passes the customer export route's report-content trust gate and
+    # its canonical access decision, so delivery can never serve a report the
+    # same customer could not export. Any refusal is the same generic denial.
+    try:
+        report_state = _report_export_trust_gate(
+            db, tenant_id=tenant_id, engagement_id=engagement_id, record=record
+        )
+        _enforce_report_content_access(
+            db,
+            request=request,
+            actor_ctx=actor_ctx,
+            engagement=engagement,
+            record=record,
+            report_state=report_state,
+            channel="delivery:artifact",
+        )
+    except HTTPException as exc:
+        detail: dict[str, Any] = exc.detail if isinstance(exc.detail, dict) else {}
+        log.warning(
+            "portal_delivery_unavailable",
+            extra={
+                "event": "portal.delivery_unavailable",
+                "reason_code": str(detail.get("code", "CONTENT_GATE"))[:96],
+                "delivery_request_id": request_id,
+            },
+        )
+        raise _delivery_unavailable() from None
     emit_engagement_audit_event(
         db,
         tenant_id=tenant_id,
@@ -20581,15 +20624,15 @@ def download_portal_delivery_artifact_route(
         actor=f"portal_user:{portal_user_id}",
         reason_code="PORTAL_DELIVERY_ARTIFACT_SERVED",
         payload={
-            "delivery_request_id": req_row.id,
-            "delivery_attempt_id": attempt.id,
+            "delivery_request_id": request_id,
+            "delivery_attempt_id": attempt_id,
             "recipient_membership_id": membership_id,
             "report_version": version,
             "artifact_sha256": artifact_sha256,
             "correlation_id": _delivery_correlation_id(request),
         },
         entity_type="governed_delivery",
-        entity_id=req_row.id,
+        entity_id=request_id,
         actor_type="customer",
     )
     db.commit()
