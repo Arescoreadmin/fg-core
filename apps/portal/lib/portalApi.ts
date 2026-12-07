@@ -140,6 +140,45 @@ export interface ReportDocument {
   report: Record<string, unknown>;
 }
 
+// FG-C1-PORTAL-GOVERNED-DELIVERY-001: deliveries addressed to the signed-in
+// named portal membership (customer projection; no internal identifiers).
+export interface DeliveryReceiptStatus {
+  acknowledged: boolean;
+  acknowledged_at: string | null;
+}
+
+export interface PortalDelivery {
+  delivery_id: string;
+  artifact_type: 'assessment_report';
+  artifact_format: 'application/json';
+  report_version: number;
+  made_available_at: string;
+  availability: 'AVAILABLE' | 'NOT_CURRENTLY_AVAILABLE';
+  artifact_sha256: string;
+  artifact_bytes: number;
+  manifest_hash: string | null;
+  receipt: DeliveryReceiptStatus;
+}
+
+export interface PortalDeliveryList {
+  items: PortalDelivery[];
+  total_count: number;
+  limit: number;
+  offset: number;
+  schema_version: string;
+}
+
+export interface DeliveryAcknowledgment {
+  delivery_id: string;
+  acknowledged: true;
+  acknowledged_at: string;
+  created: boolean;
+  report_version: number;
+  artifact_sha256: string;
+  meaning: string;
+  schema_version: string;
+}
+
 export interface ReportVerifyResult {
   valid: boolean;
   manifest_hash: string;
@@ -525,6 +564,39 @@ export const portalApi = {
     return request(`/field-assessment/engagements/${engagementId}/reports/${version}/verify`, {
       method: 'POST',
     });
+  },
+
+  // Governed deliveries (named portal membership)
+  listDeliveries(
+    engagementId: string,
+    params?: { limit?: number; offset?: number },
+  ): Promise<PortalDeliveryList> {
+    const qs = new URLSearchParams();
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    const q = qs.toString();
+    return request(`/field-assessment/engagements/${engagementId}/deliveries${q ? `?${q}` : ''}`);
+  },
+
+  downloadDelivery(engagementId: string, deliveryId: string): Promise<Blob> {
+    return requestBlob(
+      `/field-assessment/engagements/${engagementId}/deliveries/${deliveryId}/artifact`,
+    );
+  },
+
+  acknowledgeDelivery(
+    engagementId: string,
+    deliveryId: string,
+    artifactSha256: string,
+  ): Promise<DeliveryAcknowledgment> {
+    return request(
+      `/field-assessment/engagements/${engagementId}/deliveries/${deliveryId}/receipt`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ artifact_sha256: artifactSha256 }),
+      },
+    );
   },
 
   // Governance Assets

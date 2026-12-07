@@ -31425,6 +31425,22 @@
         "title": "PortalControlSummary",
         "type": "object"
       },
+      "PortalDeliveryReceiptBody": {
+        "additionalProperties": false,
+        "description": "Explicit acknowledgment: names the exact artifact being acknowledged.",
+        "properties": {
+          "artifact_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Artifact Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_sha256"
+        ],
+        "title": "PortalDeliveryReceiptBody",
+        "type": "object"
+      },
       "PortalEnrollBody": {
         "additionalProperties": false,
         "properties": {
@@ -81290,6 +81306,179 @@
           }
         },
         "summary": "Revoke Customer Authorization",
+        "tags": [
+          "field-assessment"
+        ]
+      }
+    },
+    "/field-assessment/engagements/{engagement_id}/deliveries": {
+      "get": {
+        "description": "Governed deliveries addressed to the caller's named portal membership.\n\nFG-C1-PORTAL-GOVERNED-DELIVERY-001. This module is NOT standalone; it is a\ntenant-scoped component of the Field Assessment Engagement Substrate.\nOnly the caller's own deliveries and own receipts are listed. Current\navailability is re-derived from the canonical release decision; a\ndelivery that is no longer released stays listed as historical, without\ndownload.",
+        "operationId": "list_portal_deliveries_route_field_assessment_engagements__engagement_id__deliveries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response List Portal Deliveries Route Field Assessment Engagements  Engagement Id  Deliveries Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Portal Deliveries Route",
+        "tags": [
+          "field-assessment"
+        ]
+      }
+    },
+    "/field-assessment/engagements/{engagement_id}/deliveries/{delivery_id}/artifact": {
+      "get": {
+        "description": "The exact authorized artifact of a membership-bound delivery.\n\nFG-C1-PORTAL-GOVERNED-DELIVERY-001. This module is NOT standalone; it is a\ntenant-scoped component of the Field Assessment Engagement Substrate.\nEvery condition is re-validated on every request (named membership,\nsigned authorization, qualification, version state, production release\ngate, canonical RELEASED decision, manifest and artifact SHA-256). The\ndownload is audited; it is not a receipt.",
+        "operationId": "download_portal_delivery_artifact_route_field_assessment_engagements__engagement_id__deliveries__delivery_id__artifact_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "delivery_id",
+            "required": true,
+            "schema": {
+              "title": "Delivery Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Portal Delivery Artifact Route",
+        "tags": [
+          "field-assessment"
+        ]
+      }
+    },
+    "/field-assessment/engagements/{engagement_id}/deliveries/{delivery_id}/receipt": {
+      "post": {
+        "description": "Record the named member's explicit acknowledgment of a delivery.\n\nFG-C1-PORTAL-GOVERNED-DELIVERY-001. This module is NOT standalone; it is a\ntenant-scoped component of the Field Assessment Engagement Substrate.\nAppend-only and idempotent: one receipt per (delivery attempt, member);\nrepeated and concurrent acknowledgments converge on it. Requires current\navailability and the exact artifact SHA-256. A receipt is not acceptance\nof findings, risk acceptance, remediation approval, certification or legal\nacceptance; it is not cryptographically signed.",
+        "operationId": "acknowledge_portal_delivery_route_field_assessment_engagements__engagement_id__deliveries__delivery_id__receipt_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "delivery_id",
+            "required": true,
+            "schema": {
+              "title": "Delivery Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalDeliveryReceiptBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Acknowledge Portal Delivery Route Field Assessment Engagements  Engagement Id  Deliveries  Delivery Id  Receipt Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acknowledge Portal Delivery Route",
         "tags": [
           "field-assessment"
         ]

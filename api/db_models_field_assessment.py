@@ -54,6 +54,7 @@ from __future__ import annotations
 from sqlalchemy import (
     Boolean,
     Float,
+    ForeignKey,
     Index,
     Integer,
     String,
@@ -1408,6 +1409,80 @@ def _block_governed_delivery_attempt_update(mapper, connection, target):
 def _block_governed_delivery_attempt_delete(mapper, connection, target):
     raise RuntimeError(
         "fa_governed_delivery_attempts is append-only — deletes are forbidden"
+    )
+
+
+class FaGovernedDeliveryReceipt(Base):
+    """Append-only customer acknowledgment of a delivered artifact
+    (FG-C1-PORTAL-GOVERNED-DELIVERY-001, C1-GAP-0003).
+
+    One row records that an authenticated portal user, acting through an
+    active named portal membership, explicitly acknowledged receipt of the
+    exact artifact made available by one SUCCEEDED governed delivery attempt.
+
+    A receipt is not acceptance of findings, risk acceptance, remediation
+    approval, certification, legal acceptance or evidence that every page was
+    reviewed. It is not cryptographically signed. Downloads are audit events,
+    never receipts.
+
+    Idempotency identity: one receipt per (tenant, delivery attempt, recipient
+    membership) — the attempt is immutable, so a repeat acknowledgment of the
+    same delivery by the same membership is the same receipt.
+
+    This is NOT standalone. It is a tenant-scoped component of the Field
+    Assessment Engagement Substrate.
+    """
+
+    __tablename__ = "fa_governed_delivery_receipts"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    engagement_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    delivery_request_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    authorization_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    delivery_attempt_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("fa_governed_delivery_attempts.id"), nullable=False
+    )
+    report_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    report_version_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    report_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    manifest_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    artifact_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    recipient_membership_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    portal_user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    acknowledged_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    correlation_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    schema_version: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="1.0"
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "delivery_attempt_id",
+            "recipient_membership_id",
+            name="uq_fa_governed_delivery_receipts_attempt_member",
+        ),
+        Index(
+            "ix_fa_governed_delivery_receipts_tenant_member",
+            "tenant_id",
+            "engagement_id",
+            "recipient_membership_id",
+        ),
+    )
+
+
+@sa_event.listens_for(FaGovernedDeliveryReceipt, "before_update")
+def _block_governed_delivery_receipt_update(mapper, connection, target):
+    raise RuntimeError(
+        "fa_governed_delivery_receipts is append-only — updates are forbidden"
+    )
+
+
+@sa_event.listens_for(FaGovernedDeliveryReceipt, "before_delete")
+def _block_governed_delivery_receipt_delete(mapper, connection, target):
+    raise RuntimeError(
+        "fa_governed_delivery_receipts is append-only — deletes are forbidden"
     )
 
 

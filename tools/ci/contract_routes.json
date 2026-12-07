@@ -2348,6 +2348,24 @@
     },
     {
       "method": "GET",
+      "path": "/field-assessment/engagements/{engagement_id}/deliveries",
+      "scopes": [],
+      "source": "contract"
+    },
+    {
+      "method": "GET",
+      "path": "/field-assessment/engagements/{engagement_id}/deliveries/{delivery_id}/artifact",
+      "scopes": [],
+      "source": "contract"
+    },
+    {
+      "method": "POST",
+      "path": "/field-assessment/engagements/{engagement_id}/deliveries/{delivery_id}/receipt",
+      "scopes": [],
+      "source": "contract"
+    },
+    {
+      "method": "GET",
       "path": "/field-assessment/engagements/{engagement_id}/document-analyses",
       "scopes": [],
       "source": "contract"
@@ -6295,7 +6313,7 @@
       "source": "contract"
     }
   ],
-  "generated_at": "2026-11-18T17:13:48.089482+00:00",
+  "generated_at": "2026-12-07T00:37:27.613586+00:00",
   "generated_by": "tools/ci/check_route_inventory.py",
   "schema_version": "v1"
 }

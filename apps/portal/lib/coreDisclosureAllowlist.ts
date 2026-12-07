@@ -28,6 +28,9 @@ export const ENGAGEMENT_DISCLOSURE_ALLOWLIST: ReadonlyArray<{ method: string; te
   { method: 'GET', template: 'field-assessment/engagements/{engagement_id}/reports/{version}' },
   { method: 'GET', template: 'field-assessment/engagements/{engagement_id}/reports/{version}/export' },
   { method: 'POST', template: 'field-assessment/engagements/{engagement_id}/reports/{version}/verify' },
+  { method: 'GET', template: 'field-assessment/engagements/{engagement_id}/deliveries' },
+  { method: 'GET', template: 'field-assessment/engagements/{engagement_id}/deliveries/{delivery_id}/artifact' },
+  { method: 'POST', template: 'field-assessment/engagements/{engagement_id}/deliveries/{delivery_id}/receipt' },
 ];
 
 const SEGMENT = /^[A-Za-z0-9_-]{1,128}$/;
