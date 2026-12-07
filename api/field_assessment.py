@@ -12564,17 +12564,40 @@ def create_engagement_report_route(
         )
         db.add(record)
         db.flush()
-        report_link_count = _create_report_links_for_report(
-            db,
-            tenant_id=tenant_id,
-            engagement_id=engagement_id,
-            report_id=record.id,
-            report_hash=manifest_hash,
-            report_signature=_report_envelope.signature,
-            report_json=report_json,
-            linked_by=record.compiled_by,
-            input_evidence_ids=scan_result_ids,
+        from services.field_assessment.trust_enforcement import (  # noqa: PLC0415
+            TrustEnforcementError,
         )
+
+        try:
+            report_link_count = _create_report_links_for_report(
+                db,
+                tenant_id=tenant_id,
+                engagement_id=engagement_id,
+                report_id=record.id,
+                report_hash=manifest_hash,
+                report_signature=_report_envelope.signature,
+                report_json=report_json,
+                linked_by=record.compiled_by,
+                input_evidence_ids=scan_result_ids,
+            )
+        except TrustEnforcementError as _te:
+            # FG-C1-PORTAL-GOVERNED-DELIVERY-INTEGRITY-001 (R05): a STRICT
+            # report-link trust refusal is a controlled refusal, not a 500.
+            # Nothing of this generation persists (report row, links, audit):
+            # the uncommitted transaction is rolled back. Same mapping as the
+            # export route's report trust gate.
+            db.rollback()
+            log.warning(
+                "report_generation_trust_refused",
+                extra={
+                    "event": "report.generation_trust_refused",
+                    "engagement_id": engagement_id,
+                },
+            )
+            raise HTTPException(
+                status_code=403,
+                detail=api_error("TRUST_ENFORCEMENT_BLOCKED", str(_te)),
+            ) from _te
 
         # Emit audit BEFORE commit so report row and audit event commit atomically.
         # (Previously: commit happened first; audit was in a new transaction that was
@@ -20181,7 +20204,12 @@ def _execute_portal_membership_transport(
 
 
 def _portal_named_membership(
-    request: Request, db: Session, *, tenant_id: str, engagement_id: str
+    request: Request,
+    db: Session,
+    *,
+    tenant_id: str,
+    engagement_id: str,
+    lock: bool = False,
 ) -> tuple[str, str]:
     """(membership_id, portal_user_id) of the caller's named portal session.
 
@@ -20224,6 +20252,15 @@ def _portal_named_membership(
               AND pu.status = 'active'
             LIMIT 1
             """
+            # I-3.1: a write (receipt) locks the membership row FOR SHARE: a
+            # concurrent revocation is serialized against it (linearization
+            # point), so no receipt is recorded after a committed revocation.
+            # (SQLite has no row locks and serializes writers itself.)
+            + (
+                " FOR SHARE OF pum"
+                if lock and db.get_bind().dialect.name == "postgresql"
+                else ""
+            )
         ),
         {
             "mid": str(membership_id),
@@ -20289,7 +20326,109 @@ def _member_delivery(
     return req_row, auth_row, attempt
 
 
-def _portal_delivery_recheck(
+# FG-C1-PORTAL-GOVERNED-DELIVERY-INTEGRITY-001 (I-3.1): one canonical delivery
+# eligibility decision shared by the customer listing, the artifact download
+# and the explicit receipt. Composition of existing authorities only:
+#   release (choose_disclosure_snapshot, release only) -> production gate ->
+#   report-content trust (_report_export_trust_gate, as customer export) ->
+#   canonical content-access decision (draft_access_decision) ->
+#   recipient/artifact binding (signed authorization, qualification, version,
+#   exact artifact bytes).
+# Evaluation is side-effect-free: it runs in a savepoint that is always rolled
+# back, so no trust/audit/evidence write survives it. Operation handlers keep
+# their own audit responsibilities.
+
+_ELIGIBLE = "ELIGIBLE"
+_NOT_CURRENTLY_ELIGIBLE = "NOT_CURRENTLY_ELIGIBLE"
+_INTEGRITY_FAILURE = "INTEGRITY_FAILURE"
+_AUTHORITY_UNAVAILABLE = "AUTHORITY_UNAVAILABLE"
+_INTEGRITY_CODES = frozenset(
+    {"ARTIFACT_INTEGRITY_FAILED", "REPORT_CONTENT_INTEGRITY_FAILED"}
+)
+
+
+@dataclass(frozen=True)
+class DeliveryEligibility:
+    """Canonical eligibility of one membership-bound delivery at evaluation time.
+
+    ``outcome`` and ``reason`` are internal (logs and telemetry only);
+    customers only ever see the generic unavailable state.
+    """
+
+    eligible: bool
+    outcome: str
+    reason: str
+    record: Any = None
+    artifact: bytes | None = None
+    report_state: dict[str, Any] | None = None
+
+
+def _delivery_report_facts(
+    db: Session,
+    *,
+    tenant_id: str,
+    engagement: Any,
+    report_id: str,
+    report_version_id: str,
+    actor_permissions: Any,
+    memo: dict[Any, Any] | None,
+) -> tuple[GovernanceReportRecord, bytes, str, dict[str, Any]]:
+    """Report-level conditions, shared by every delivery of one report version
+    within a request (memoized per request, never across requests)."""
+    key = ("facts", report_id, report_version_id)
+    if memo is not None and key in memo:
+        cached = memo[key]
+        if isinstance(cached, HTTPException):
+            raise cached
+        return cast(tuple[GovernanceReportRecord, bytes, str, dict[str, Any]], cached)
+    try:
+        record_for_gate = _load_report_record(
+            db,
+            tenant_id=tenant_id,
+            engagement_id=str(engagement.id),
+            report_id=report_id,
+        )
+        _require_production_qualified(
+            record_for_gate.report_json or {},
+            db,
+            report_id=report_id,
+            tenant_id=tenant_id,
+            report_version_id=report_version_id,
+        )
+        record, artifact, artifact_sha256 = _released_delivery_artifact(
+            db, tenant_id=tenant_id, engagement=engagement, report_id=report_id
+        )
+        report_state = _report_export_trust_gate(
+            db, tenant_id=tenant_id, engagement_id=str(engagement.id), record=record
+        )
+        from services.field_assessment import (  # noqa: PLC0415
+            assessment_assurance as _assurance,
+        )
+
+        allowed, _basis = _assurance.draft_access_decision(
+            actor_permissions=actor_permissions,
+            portal_origin=True,
+            engagement_metadata=getattr(engagement, "engagement_metadata", None),
+            report_state=str(report_state.get("state")),
+        )
+        if not allowed:
+            raise HTTPException(
+                status_code=403,
+                detail=api_error(
+                    "REPORT_DRAFT_ACCESS_DENIED", "Report content access refused."
+                ),
+            )
+    except HTTPException as exc:
+        if memo is not None:
+            memo[key] = exc
+        raise
+    facts = (record, artifact, artifact_sha256, report_state)
+    if memo is not None:
+        memo[key] = facts
+    return facts
+
+
+def _delivery_eligibility(
     db: Session,
     *,
     tenant_id: str,
@@ -20297,114 +20436,135 @@ def _portal_delivery_recheck(
     req_row: FaGovernedDeliveryRequest,
     auth_row: FaGovernedDeliveryAuthorization,
     attempt: FaGovernedDeliveryAttempt,
-) -> tuple[GovernanceReportRecord, bytes]:
-    """Re-validate every delivery condition for customer access.
-
-    Any failed condition is reported to the customer as one generic
-    DELIVERY_NOT_CURRENTLY_AVAILABLE (no internal reason disclosed); the
-    reason code is logged for operators.
-    """
+    actor_permissions: Any,
+    memo: dict[Any, Any] | None = None,
+) -> DeliveryEligibility:
+    """The canonical delivery eligibility decision (side-effect-free)."""
+    savepoint = db.begin_nested()
+    result: DeliveryEligibility
     try:
-        # One savepoint for the whole evaluation: a gate that writes (for
-        # example evidence re-verification marking an envelope INVALID) and
-        # fails cannot poison the request transaction, and any gate or
-        # database error denies (fail closed) instead of surfacing a 500.
-        with db.begin_nested():
-            record, artifact = _portal_delivery_gates(
-                db,
-                tenant_id=tenant_id,
-                engagement=engagement,
-                req_row=req_row,
-                auth_row=auth_row,
-                attempt=attempt,
+        if auth_row.outcome != "AUTHORIZED":
+            raise _delivery_unavailable()
+        _verify_delivery_authorization_trust(auth_row, delivery_request_id=req_row.id)
+        fingerprint = (req_row.report_fingerprint or "").strip()
+        if not fingerprint:
+            raise _delivery_unavailable()
+        # Request-scoped memoization only (never cached across requests): one
+        # qualification / version lookup per distinct report version on a page.
+        q_key = ("qualified", req_row.report_id, req_row.report_version_id, fingerprint)
+        if memo is not None and q_key in memo:
+            qualified = bool(memo[q_key])
+        else:
+            qualified = (
+                _load_qualification_decision(
+                    db,
+                    tenant_id=tenant_id,
+                    report_id=req_row.report_id,
+                    report_version_id=req_row.report_version_id,
+                    report_fingerprint=fingerprint,
+                )
+                is not None
             )
-    except (HTTPException, SQLAlchemyError) as exc:
-        detail = getattr(exc, "detail", None)
-        reason = (
-            str(detail.get("code", "UNKNOWN"))
-            if isinstance(detail, dict)
-            else ("GATE_EVALUATION_ERROR:" + exc.__class__.__name__)
+            if memo is not None:
+                memo[q_key] = qualified
+        if not qualified:
+            raise _delivery_unavailable()
+        v_key = ("version", req_row.report_id, req_row.report_version_id)
+        if memo is not None and v_key in memo:
+            rv = memo[v_key]
+        else:
+            rv = db.execute(
+                select(FaReportVersion).where(
+                    FaReportVersion.id == req_row.report_version_id,
+                    FaReportVersion.tenant_id == tenant_id,
+                    FaReportVersion.engagement_id == str(engagement.id),
+                    FaReportVersion.report_id == req_row.report_id,
+                )
+            ).scalar_one_or_none()
+            if memo is not None:
+                memo[v_key] = rv
+        if (
+            rv is None
+            or rv.report_id != req_row.report_id
+            or rv.status in ("superseded", "rejected")
+        ):
+            raise _delivery_unavailable()
+        record, artifact, artifact_sha256, report_state = _delivery_report_facts(
+            db,
+            tenant_id=tenant_id,
+            engagement=engagement,
+            report_id=req_row.report_id,
+            report_version_id=rv.id,
+            actor_permissions=actor_permissions,
+            memo=memo,
         )
+        if (
+            artifact_sha256 != attempt.artifact_sha256
+            or len(artifact) != (attempt.artifact_bytes_length or -1)
+            or attempt.report_id != record.id
+            or attempt.report_version_id != rv.id
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=api_error(
+                    "ARTIFACT_INTEGRITY_FAILED",
+                    "Artifact bytes do not match the delivered artifact.",
+                ),
+            )
+        result = DeliveryEligibility(
+            True, _ELIGIBLE, _ELIGIBLE, record, artifact, dict(report_state)
+        )
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        code = str(detail.get("code", "UNKNOWN"))
+        result = DeliveryEligibility(
+            False,
+            _INTEGRITY_FAILURE if code in _INTEGRITY_CODES else _NOT_CURRENTLY_ELIGIBLE,
+            code,
+        )
+    except SQLAlchemyError as exc:
+        # A gate that fails at the database (for example evidence
+        # re-verification refused by an append-only guard) denies, fail
+        # closed, exactly as in I-3; the savepoint keeps the request usable.
+        result = DeliveryEligibility(
+            False,
+            _NOT_CURRENTLY_ELIGIBLE,
+            "GATE_EVALUATION_ERROR:" + exc.__class__.__name__,
+        )
+    except Exception as exc:  # noqa: BLE001 — trust provider / authority outage
+        # An unavailable authority is never eligibility. Classified (not
+        # swallowed): logged below and mapped to 503 for download and receipt.
+        result = DeliveryEligibility(
+            False, _AUTHORITY_UNAVAILABLE, "AUTHORITY_ERROR:" + exc.__class__.__name__
+        )
+    finally:
+        if savepoint.is_active:
+            savepoint.rollback()
+    if not result.eligible:
         log.warning(
-            "portal_delivery_unavailable",
+            "portal_delivery_ineligible",
             extra={
-                "event": "portal.delivery_unavailable",
-                "reason_code": reason[:96],
+                "event": "portal.delivery_ineligible",
+                "outcome": result.outcome,
+                "reason_code": result.reason[:96],
                 "delivery_request_id": req_row.id,
             },
         )
-        raise _delivery_unavailable() from None
-    return record, artifact
+    return result
 
 
-def _portal_delivery_gates(
-    db: Session,
-    *,
-    tenant_id: str,
-    engagement: Any,
-    req_row: FaGovernedDeliveryRequest,
-    auth_row: FaGovernedDeliveryAuthorization,
-    attempt: FaGovernedDeliveryAttempt,
-) -> tuple[GovernanceReportRecord, bytes]:
-    """The delivery conditions, evaluated in order; raises on the first failure."""
-    if auth_row.outcome != "AUTHORIZED":
-        raise _delivery_unavailable()
-    _verify_delivery_authorization_trust(auth_row, delivery_request_id=req_row.id)
-    fingerprint = (req_row.report_fingerprint or "").strip()
-    if not fingerprint or (
-        _load_qualification_decision(
-            db,
-            tenant_id=tenant_id,
-            report_id=req_row.report_id,
-            report_version_id=req_row.report_version_id,
-            report_fingerprint=fingerprint,
-        )
-        is None
-    ):
-        raise _delivery_unavailable()
-    rv = db.execute(
-        select(FaReportVersion).where(
-            FaReportVersion.id == req_row.report_version_id,
-            FaReportVersion.tenant_id == tenant_id,
-            FaReportVersion.engagement_id == str(engagement.id),
-            FaReportVersion.report_id == req_row.report_id,
-        )
-    ).scalar_one_or_none()
-    if rv is None or rv.status in ("superseded", "rejected"):
-        raise _delivery_unavailable()
-    record_for_gate = _load_report_record(
-        db,
-        tenant_id=tenant_id,
-        engagement_id=str(engagement.id),
-        report_id=req_row.report_id,
-    )
-    _require_production_qualified(
-        record_for_gate.report_json or {},
-        db,
-        report_id=req_row.report_id,
-        tenant_id=tenant_id,
-        report_version_id=rv.id,
-    )
-    record, artifact, artifact_sha256 = _released_delivery_artifact(
-        db,
-        tenant_id=tenant_id,
-        engagement=engagement,
-        report_id=req_row.report_id,
-    )
-    if (
-        artifact_sha256 != attempt.artifact_sha256
-        or len(artifact) != (attempt.artifact_bytes_length or -1)
-        or attempt.report_id != record.id
-        or attempt.report_version_id != rv.id
-    ):
-        raise HTTPException(
-            status_code=409,
+def _eligibility_denial(eligibility: DeliveryEligibility) -> HTTPException:
+    """Customer-visible refusal: one generic state; an authority outage keeps
+    infrastructure semantics (503) instead of claiming unavailability."""
+    if eligibility.outcome == _AUTHORITY_UNAVAILABLE:
+        return HTTPException(
+            status_code=503,
             detail=api_error(
-                "ARTIFACT_INTEGRITY_FAILED",
-                "Artifact bytes do not match the delivered artifact.",
+                "DELIVERY_AUTHORITY_UNAVAILABLE",
+                "This delivery cannot be verified right now. Try again later.",
             ),
         )
-    return record, artifact
+    return _delivery_unavailable()
 
 
 def _delivery_correlation_id(request: Request) -> str:
@@ -20437,10 +20597,10 @@ def list_portal_deliveries_route(
 
     FG-C1-PORTAL-GOVERNED-DELIVERY-001. This module is NOT standalone; it is a
     tenant-scoped component of the Field Assessment Engagement Substrate.
-    Only the caller's own deliveries and own receipts are listed. Current
-    availability is re-derived from the canonical release decision; a
-    delivery that is no longer released stays listed as historical, without
-    download.
+    Only the caller's own deliveries and own receipts are listed. AVAILABLE
+    is the canonical delivery eligibility decision (I-3.1): every condition
+    download and receipt enforce holds now. Anything else stays listed as
+    historical, NOT_CURRENTLY_AVAILABLE, without download.
     """
     from services.field_assessment import customer_disclosure as _cdm  # noqa: PLC0415
     from api.db_models_field_assessment import (  # noqa: PLC0415
@@ -20454,68 +20614,114 @@ def list_portal_deliveries_route(
     membership_id, _user = _portal_named_membership(
         request, db, tenant_id=tenant_id, engagement_id=engagement_id
     )
-    attempts = list(
+    # I-3.1 (R03): bounded in SQL. One scoped count, one page query (stable
+    # order attempted_at DESC, id DESC; served by the partial portal-member
+    # index of migration 0217) and batched parent/receipt loads per page.
+    scope = (
+        FaGovernedDeliveryAttempt.tenant_id == tenant_id,
+        FaGovernedDeliveryAttempt.engagement_id == engagement_id,
+        FaGovernedDeliveryAttempt.outcome == "SUCCEEDED",
+        FaGovernedDeliveryAttempt.transport_type == _PORTAL_DELIVERY_TRANSPORT,
+        FaGovernedDeliveryAttempt.recipient_id == membership_id,
+    )
+    total_count = int(
+        db.execute(
+            select(func.count()).select_from(FaGovernedDeliveryAttempt).where(*scope)
+        ).scalar_one()
+    )
+    page = list(
         db.execute(
             select(FaGovernedDeliveryAttempt)
-            .where(
-                FaGovernedDeliveryAttempt.tenant_id == tenant_id,
-                FaGovernedDeliveryAttempt.engagement_id == engagement_id,
-                FaGovernedDeliveryAttempt.outcome == "SUCCEEDED",
-                FaGovernedDeliveryAttempt.transport_type == _PORTAL_DELIVERY_TRANSPORT,
-                FaGovernedDeliveryAttempt.recipient_id == membership_id,
-            )
+            .where(*scope)
             .order_by(
                 FaGovernedDeliveryAttempt.attempted_at.desc(),
                 FaGovernedDeliveryAttempt.id.desc(),
             )
+            .limit(limit)
+            .offset(offset)
         ).scalars()
     )
+    auth_by_id: dict[str, FaGovernedDeliveryAuthorization] = {}
+    req_by_id: dict[str, FaGovernedDeliveryRequest] = {}
+    receipt_by_attempt: dict[str, Any] = {}
+    hist_version: dict[str, int] = {}
+    if page:
+        auth_by_id = {
+            row.id: row
+            for row in db.execute(
+                select(FaGovernedDeliveryAuthorization).where(
+                    FaGovernedDeliveryAuthorization.tenant_id == tenant_id,
+                    FaGovernedDeliveryAuthorization.id.in_(
+                        {a.authorization_id for a in page}
+                    ),
+                )
+            ).scalars()
+        }
+        if auth_by_id:
+            req_by_id = {
+                row.id: row
+                for row in db.execute(
+                    select(FaGovernedDeliveryRequest).where(
+                        FaGovernedDeliveryRequest.tenant_id == tenant_id,
+                        FaGovernedDeliveryRequest.engagement_id == engagement_id,
+                        FaGovernedDeliveryRequest.recipient_type
+                        == _PORTAL_DELIVERY_TRANSPORT,
+                        FaGovernedDeliveryRequest.recipient_id == membership_id,
+                        FaGovernedDeliveryRequest.id.in_(
+                            {r.delivery_request_id for r in auth_by_id.values()}
+                        ),
+                    )
+                ).scalars()
+            }
+        receipt_by_attempt = {
+            row.delivery_attempt_id: row
+            for row in db.execute(
+                select(FaGovernedDeliveryReceipt).where(
+                    FaGovernedDeliveryReceipt.tenant_id == tenant_id,
+                    FaGovernedDeliveryReceipt.recipient_membership_id == membership_id,
+                    FaGovernedDeliveryReceipt.delivery_attempt_id.in_(
+                        {a.id for a in page}
+                    ),
+                )
+            ).scalars()
+        }
+        hist_version = {
+            str(rid): int(ver or 0)
+            for rid, ver in db.execute(
+                select(GovernanceReportRecord.id, GovernanceReportRecord.version).where(
+                    GovernanceReportRecord.tenant_id == tenant_id,
+                    GovernanceReportRecord.id.in_({a.report_id for a in page}),
+                )
+            ).all()
+        }
+    memo: dict[Any, Any] = {}
     items: list[dict[str, Any]] = []
-    for attempt in attempts[offset : offset + limit]:
-        auth_row = db.execute(
-            select(FaGovernedDeliveryAuthorization).where(
-                FaGovernedDeliveryAuthorization.tenant_id == tenant_id,
-                FaGovernedDeliveryAuthorization.id == attempt.authorization_id,
-            )
-        ).scalar_one_or_none()
-        if auth_row is None:
-            continue
-        req_row, auth_row, attempt = _member_delivery(
+    for attempt in page:
+        auth_row = auth_by_id.get(attempt.authorization_id)
+        req_row = (
+            req_by_id.get(auth_row.delivery_request_id)
+            if auth_row is not None
+            else None
+        )
+        if auth_row is None or req_row is None:
+            continue  # parent rows outside this member's scope: never listed
+        eligibility = _delivery_eligibility(
             db,
             tenant_id=tenant_id,
-            engagement_id=engagement_id,
-            delivery_id=auth_row.delivery_request_id,
-            membership_id=membership_id,
+            engagement=engagement,
+            req_row=req_row,
+            auth_row=auth_row,
+            attempt=attempt,
+            actor_permissions=actor_ctx.permissions,
+            memo=memo,
         )
-        available = True
-        try:
-            record, _bytes = _portal_delivery_recheck(
-                db,
-                tenant_id=tenant_id,
-                engagement=engagement,
-                req_row=req_row,
-                auth_row=auth_row,
-                attempt=attempt,
-            )
-            report_version = int(record.version)
-            manifest_hash: str | None = record.manifest_hash
-        except HTTPException:
-            available = False
+        if eligibility.eligible and eligibility.record is not None:
+            report_version = int(eligibility.record.version)
+            manifest_hash: str | None = eligibility.record.manifest_hash
+        else:
+            report_version = hist_version.get(str(attempt.report_id), 0)
             manifest_hash = None
-            hist = db.execute(
-                select(GovernanceReportRecord.version).where(
-                    GovernanceReportRecord.tenant_id == tenant_id,
-                    GovernanceReportRecord.id == attempt.report_id,
-                )
-            ).scalar_one_or_none()
-            report_version = int(hist or 0)
-        receipt = db.execute(
-            select(FaGovernedDeliveryReceipt).where(
-                FaGovernedDeliveryReceipt.tenant_id == tenant_id,
-                FaGovernedDeliveryReceipt.delivery_attempt_id == attempt.id,
-                FaGovernedDeliveryReceipt.recipient_membership_id == membership_id,
-            )
-        ).scalar_one_or_none()
+        receipt = receipt_by_attempt.get(attempt.id)
         items.append(
             {
                 "delivery_id": req_row.id,
@@ -20524,7 +20730,7 @@ def list_portal_deliveries_route(
                 "report_version": report_version,
                 "made_available_at": attempt.attempted_at,
                 "availability": _cdm.DELIVERY_AVAILABLE
-                if available
+                if eligibility.eligible
                 else _cdm.DELIVERY_NOT_AVAILABLE,
                 "artifact_sha256": attempt.artifact_sha256 or "",
                 "artifact_bytes": int(attempt.artifact_bytes_length or 0),
@@ -20537,7 +20743,7 @@ def list_portal_deliveries_route(
         )
     body = {
         "items": items,
-        "total_count": len(attempts),
+        "total_count": total_count,
         "limit": limit,
         "offset": offset,
         "schema_version": _cdm.SCHEMA_VERSION,
@@ -20580,33 +20786,37 @@ def download_portal_delivery_artifact_route(
         delivery_id=delivery_id,
         membership_id=membership_id,
     )
-    record, artifact = _portal_delivery_recheck(
+    eligibility = _delivery_eligibility(
         db,
         tenant_id=tenant_id,
         engagement=engagement,
         req_row=req_row,
         auth_row=auth_row,
         attempt=attempt,
+        actor_permissions=actor_ctx.permissions,
     )
+    if (
+        not eligibility.eligible
+        or eligibility.record is None
+        or eligibility.artifact is None
+    ):
+        raise _eligibility_denial(eligibility)
+    record, artifact = eligibility.record, eligibility.artifact
     artifact_sha256 = attempt.artifact_sha256 or ""
     manifest_hash = record.manifest_hash
     version = int(record.version)
     request_id, attempt_id = req_row.id, attempt.id
-    # Authorization equivalence (AC-03 reconciliation): the delivered artifact
-    # also passes the customer export route's report-content trust gate and
-    # its canonical access decision, so delivery can never serve a report the
-    # same customer could not export. Any refusal is the same generic denial.
+    # The access decision is recorded (audited and committed) by the same
+    # canonical content-access helper the export route uses; eligibility has
+    # already established it allows this caller.
     try:
-        report_state = _report_export_trust_gate(
-            db, tenant_id=tenant_id, engagement_id=engagement_id, record=record
-        )
         _enforce_report_content_access(
             db,
             request=request,
             actor_ctx=actor_ctx,
             engagement=engagement,
             record=record,
-            report_state=report_state,
+            report_state=eligibility.report_state or {},
             channel="delivery:artifact",
         )
     except HTTPException as exc:
@@ -20680,8 +20890,9 @@ def acknowledge_portal_delivery_route(
     FG-C1-PORTAL-GOVERNED-DELIVERY-001. This module is NOT standalone; it is a
     tenant-scoped component of the Field Assessment Engagement Substrate.
     Append-only and idempotent: one receipt per (delivery attempt, member);
-    repeated and concurrent acknowledgments converge on it. Requires current
-    availability and the exact artifact SHA-256. A receipt is not acceptance
+    repeated and concurrent acknowledgments converge on it. Requires the
+    canonical delivery eligibility decision (I-3.1, the same as download and
+    listing) and the exact artifact SHA-256. A receipt is not acceptance
     of findings, risk acceptance, remediation approval, certification or legal
     acceptance; it is not cryptographically signed.
     """
@@ -20694,8 +20905,10 @@ def acknowledge_portal_delivery_route(
     engagement = _portal_engagement(
         db, engagement_id=engagement_id, tenant_id=tenant_id
     )
+    # lock=True: the membership row is held FOR SHARE until commit, so a
+    # concurrent revocation serializes against this receipt.
     membership_id, portal_user_id = _portal_named_membership(
-        request, db, tenant_id=tenant_id, engagement_id=engagement_id
+        request, db, tenant_id=tenant_id, engagement_id=engagement_id, lock=True
     )
     req_row, auth_row, attempt = _member_delivery(
         db,
@@ -20704,14 +20917,22 @@ def acknowledge_portal_delivery_route(
         delivery_id=delivery_id,
         membership_id=membership_id,
     )
-    record, _artifact = _portal_delivery_recheck(
+    # I-3.1 (R01): the same canonical eligibility decision as download and
+    # listing, evaluated before any receipt is read or written. A replay of an
+    # already-recorded receipt is also refused while ineligible; the historical
+    # receipt itself is never altered.
+    eligibility = _delivery_eligibility(
         db,
         tenant_id=tenant_id,
         engagement=engagement,
         req_row=req_row,
         auth_row=auth_row,
         attempt=attempt,
+        actor_permissions=actor_ctx.permissions,
     )
+    if not eligibility.eligible or eligibility.record is None:
+        raise _eligibility_denial(eligibility)
+    record = eligibility.record
     if body.artifact_sha256 != attempt.artifact_sha256:
         raise HTTPException(
             status_code=409,

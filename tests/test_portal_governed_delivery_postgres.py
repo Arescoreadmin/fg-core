@@ -23,8 +23,10 @@ All tenants, users and content are synthetic.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import os
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -32,7 +34,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import DBAPIError
 
 BASE = "/field-assessment/engagements"
@@ -1408,4 +1410,717 @@ def test_previous_artifact_accepts_the_0216_schema(
     with pg.su.connect() as conn:
         analysis = sa.check_schema_compatibility(conn)
     assert analysis.code == sa.SCHEMA_AHEAD, analysis
-    assert set(analysis.unknown) == {"0216"}
+    # Every later additive migration also declares 0214 (I-3.1 adds 0217).
+    assert set(analysis.unknown) == {v for v in real if v >= "0216"}
+
+
+# ═══ FG-C1-PORTAL-GOVERNED-DELIVERY-INTEGRITY-001 (I-3.1) ═══════════════════
+# R01/R02: one canonical eligibility decision for listing, download and receipt.
+# R03: SQL-bounded pagination. R04: database-enforced receipt provenance.
+# R05: controlled STRICT-mode refusal of report generation.
+
+
+def _fresh_delivery(pg: SimpleNamespace) -> tuple[dict, dict, str, str]:
+    """Setup always runs in the default provenance mode (generation under
+    STRICT is covered separately by the R05 test)."""
+    saved = os.environ.pop("FG_PROVENANCE_MODE", None)
+    try:
+        e = _released(pg)
+        m = _member(pg, e)
+        rid = _deliver(e, m)
+        sha = _list(m).json()["items"][0]["artifact_sha256"]
+        return e, m, rid, sha
+    finally:
+        if saved is not None:
+            os.environ["FG_PROVENANCE_MODE"] = saved
+
+
+def _receipt_state(pg: SimpleNamespace, e: dict, rid: str) -> tuple[int, int]:
+    return (
+        _count(pg, "fa_governed_delivery_receipts", delivery_request_id=rid),
+        _count(
+            pg,
+            "fa_engagement_audit_events",
+            engagement_id=e["eid"],
+            event_type="portal.delivery_receipt_acknowledged",
+        ),
+    )
+
+
+_FORGED_SIG = base64.b64encode(b"\x00" * 64).decode()
+
+TRUST_FAULTS = {
+    "forged_signature": ("trust_signature", _FORGED_SIG),
+    "missing_signature": ("trust_signature", None),
+    "invalid_signature_encoding": ("trust_signature", "not-base64-!!"),
+    "unsupported_signing_algorithm": ("trust_signing_algorithm", "rsa-unknown"),
+}
+
+
+@pytest.mark.parametrize("fault", sorted(TRUST_FAULTS))
+def test_i31_strict_trust_refusal_is_consistent_across_listing_download_and_receipt(
+    pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    e, m, rid, sha = _fresh_delivery(pg)
+    monkeypatch.setenv("FG_PROVENANCE_MODE", "strict")
+    column, value = TRUST_FAULTS[fault]
+    _owner_tamper(
+        pg,
+        "governance_reports",
+        f"UPDATE governance_reports SET {column} = :v WHERE id = :r",
+        v=value,
+        r=e["rep"]["report_id"],
+    )
+    exported = _export(m, e["rep"]["version"])
+    assert exported.status_code == 403, exported.text
+    dl = _download(m, rid)
+    assert dl.status_code == 409 and _code(dl) == "DELIVERY_NOT_CURRENTLY_AVAILABLE"
+    item = _list(m).json()["items"][0]
+    assert item["availability"] == "NOT_CURRENTLY_AVAILABLE"
+    assert item["manifest_hash"] is None
+    before = _receipt_state(pg, e, rid)
+    ack = _ack(m, rid, sha)
+    assert ack.status_code == 409 and _code(ack) == "DELIVERY_NOT_CURRENTLY_AVAILABLE"
+    assert ack.json().get("acknowledged") is None
+    assert _receipt_state(pg, e, rid) == before == (0, 0)
+    _assert_no_content_leak(pg, ack, e)
+
+
+def test_i31_historical_receipt_survives_refusal_and_replay_is_refused(
+    pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    e, m, rid, sha = _fresh_delivery(pg)
+    first = _ack(m, rid, sha)
+    assert first.status_code == 200 and first.json()["created"] is True
+    rows_before = pg.owner_sql(
+        "SELECT id, acknowledged_at, artifact_sha256 FROM fa_governed_delivery_receipts"
+        " WHERE delivery_request_id = :d",
+        d=rid,
+    )
+    monkeypatch.setenv("FG_PROVENANCE_MODE", "strict")
+    _owner_tamper(
+        pg,
+        "governance_reports",
+        "UPDATE governance_reports SET trust_signature = :v WHERE id = :r",
+        v=_FORGED_SIG,
+        r=e["rep"]["report_id"],
+    )
+    replay = _ack(m, rid, sha)
+    assert (
+        replay.status_code == 409
+        and _code(replay) == "DELIVERY_NOT_CURRENTLY_AVAILABLE"
+    )
+    item = _list(m).json()["items"][0]
+    assert item["availability"] == "NOT_CURRENTLY_AVAILABLE"
+    # History is not current eligibility, and it is never rewritten.
+    assert item["receipt"]["acknowledged"] is True
+    assert (
+        pg.owner_sql(
+            "SELECT id, acknowledged_at, artifact_sha256 FROM fa_governed_delivery_receipts"
+            " WHERE delivery_request_id = :d",
+            d=rid,
+        )
+        == rows_before
+    )
+
+
+def test_i31_warn_mode_keeps_existing_behaviour(
+    pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WARN policy is unchanged: a forged report signature is observed, not
+    enforced, so export, listing, download and receipt agree (all allowed)."""
+    e, m, rid, sha = _fresh_delivery(pg)
+    monkeypatch.setenv("FG_PROVENANCE_MODE", "warn")
+    _owner_tamper(
+        pg,
+        "governance_reports",
+        "UPDATE governance_reports SET trust_signature = :v WHERE id = :r",
+        v=_FORGED_SIG,
+        r=e["rep"]["report_id"],
+    )
+    assert _export(m, e["rep"]["version"]).status_code == 200
+    assert _list(m).json()["items"][0]["availability"] == "AVAILABLE"
+    assert _download(m, rid).status_code == 200
+    assert _ack(m, rid, sha).status_code == 200
+
+
+def test_i31_content_access_decision_is_shared(
+    pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Layer isolation: the canonical content-access decision refuses; the
+    listing, download and receipt all refuse with it."""
+    import services.field_assessment.assessment_assurance as aa
+
+    e, m, rid, sha = _fresh_delivery(pg)
+    monkeypatch.setattr(
+        aa, "draft_access_decision", lambda **_k: (False, "SYNTHETIC_ACCESS_REFUSAL")
+    )
+    assert _list(m).json()["items"][0]["availability"] == "NOT_CURRENTLY_AVAILABLE"
+    assert _download(m, rid).status_code == 409
+    ack = _ack(m, rid, sha)
+    assert ack.status_code == 409
+    assert _receipt_state(pg, e, rid) == (0, 0)
+
+
+def test_i31_eligibility_evaluation_has_no_side_effects(
+    pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Listing evaluates eligibility for every item without writing anything:
+    no audit, trust or delivery events, eligible or not."""
+    e, m, rid, _sha = _fresh_delivery(pg)
+
+    def events() -> int:
+        return _count(pg, "fa_engagement_audit_events", engagement_id=e["eid"])
+
+    before = events()
+    assert _list(m).status_code == 200
+    assert events() == before
+    monkeypatch.setenv("FG_PROVENANCE_MODE", "strict")
+    _owner_tamper(
+        pg,
+        "governance_reports",
+        "UPDATE governance_reports SET trust_signature = :v WHERE id = :r",
+        v=_FORGED_SIG,
+        r=e["rep"]["report_id"],
+    )
+    assert _list(m).json()["items"][0]["availability"] == "NOT_CURRENTLY_AVAILABLE"
+    assert events() == before
+
+
+def test_i31_receipt_serializes_against_a_concurrent_revocation(
+    pg: SimpleNamespace,
+) -> None:
+    """Linearization point: the receipt locks the membership row FOR SHARE, so
+    a revocation in flight is waited for; once it commits, no receipt is
+    recorded for the revoked membership."""
+    import threading
+    import time
+
+    e, m, rid, sha = _fresh_delivery(pg)
+    locked = threading.Event()
+
+    def _revoke() -> None:
+        with pg.su.begin() as conn:
+            conn.exec_driver_sql(
+                "UPDATE portal_user_memberships SET active = false WHERE id = %(m)s",
+                {"m": m["membership_id"]},
+            )
+            locked.set()
+            time.sleep(1.5)
+
+    worker = threading.Thread(target=_revoke)
+    worker.start()
+    assert locked.wait(30)
+    try:
+        r = _ack(m, rid, sha)
+    finally:
+        worker.join(60)
+    assert r.status_code == 403, (r.status_code, r.text)
+    assert _receipt_state(pg, e, rid) == (0, 0)
+
+
+@pytest.mark.parametrize("failure", ["audit", "commit"])
+def test_i31_receipt_persistence_failure_is_never_success(
+    pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    import api.field_assessment as fa
+
+    e, m, rid, sha = _fresh_delivery(pg)
+    if failure == "audit":
+        real = fa.emit_engagement_audit_event
+
+        def _emit(*a: Any, **k: Any) -> None:
+            if k.get("event_type") == "portal.delivery_receipt_acknowledged":
+                raise RuntimeError("synthetic audit persistence failure")
+            real(*a, **k)
+
+        monkeypatch.setattr(fa, "emit_engagement_audit_event", _emit)
+    else:
+        from sqlalchemy.orm import Session as _S
+
+        real_commit = _S.commit
+
+        def _commit(self: Any) -> None:
+            if any(
+                type(o).__name__ == "FaGovernedDeliveryReceipt"
+                for o in list(self.identity_map.values()) + list(self.new)
+            ):
+                raise RuntimeError("synthetic commit failure")
+            real_commit(self)
+
+        monkeypatch.setattr(_S, "commit", _commit)
+    r = _ack(m, rid, sha)
+    assert r.status_code >= 500 and r.json().get("acknowledged") is None
+    monkeypatch.undo()
+    assert _receipt_state(pg, e, rid) == (0, 0)
+    retry = _ack(m, rid, sha)
+    assert retry.status_code == 200 and retry.json()["created"] is True
+
+
+def test_i31_trust_authority_failure_is_not_success(
+    pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import api.field_assessment as fa
+
+    e, m, rid, sha = _fresh_delivery(pg)
+    authority = fa._get_trust_binding_authority()
+
+    def _down(*_a: Any, **_k: Any) -> bool:
+        raise RuntimeError("synthetic trust authority unavailable")
+
+    monkeypatch.setattr(authority, "verify_delivery_authorization", _down)
+    # Infrastructure semantics: an unavailable authority is 503, never 200 and
+    # never a claim that the delivery itself is unavailable.
+    for resp in (_download(m, rid), _ack(m, rid, sha)):
+        assert resp.status_code == 503, resp.text
+        assert _code(resp) == "DELIVERY_AUTHORITY_UNAVAILABLE"
+    item = _list(m).json()["items"][0]
+    assert item["availability"] == "NOT_CURRENTLY_AVAILABLE"
+    assert _receipt_state(pg, e, rid) == (0, 0)
+
+
+# ── R03: SQL-bounded pagination ──────────────────────────────────────────────
+
+
+def _seed_history(
+    pg: SimpleNamespace, e: dict, m: dict, n: int, *, ties: int = 4
+) -> list[str]:
+    from api.db import get_sessionmaker
+    from api.db_models_field_assessment import (
+        FaGovernedDeliveryAttempt,
+        FaGovernedDeliveryAuthorization,
+        FaGovernedDeliveryRequest,
+    )
+
+    ids: list[str] = []
+
+    def _do() -> None:
+        db = get_sessionmaker()()
+        try:
+            for i in range(n):
+                req, auth = uuid.uuid4().hex, uuid.uuid4().hex
+                ts = f"2026-01-01T00:00:{(i // ties) % 60:02d}.{i // ties:06d}Z"
+                common = dict(
+                    tenant_id=m["tenant"],
+                    engagement_id=e["eid"],
+                    report_id=e["rep"]["report_id"],
+                    report_version_id=f"synthetic-{uuid.uuid4().hex[:12]}",
+                    report_fingerprint="f",
+                    recipient_type="portal_membership",
+                    recipient_id=m["membership_id"],
+                    channel="direct_download",
+                    actor_type="human",
+                    schema_version="1.0",
+                )
+                db.add(
+                    FaGovernedDeliveryRequest(
+                        id=req,
+                        qualification_decision_id="q",
+                        requested_by="synthetic",
+                        idempotency_key=uuid.uuid4().hex,
+                        requested_at=ts,
+                        **common,
+                    )
+                )
+                db.add(
+                    FaGovernedDeliveryAuthorization(
+                        id=auth,
+                        delivery_request_id=req,
+                        qualification_decision_id="q",
+                        authorized_by="synthetic",
+                        outcome="AUTHORIZED",
+                        authorized_at=ts,
+                        **common,
+                    )
+                )
+                db.add(
+                    FaGovernedDeliveryAttempt(
+                        id=uuid.uuid4().hex,
+                        authorization_id=auth,
+                        transport_type="portal_membership",
+                        artifact_sha256="a" * 64,
+                        artifact_bytes_length=1,
+                        attempted_by="synthetic",
+                        attempted_at=ts,
+                        outcome="SUCCEEDED",
+                        **common,
+                    )
+                )
+                ids.append(req)
+            db.commit()
+        finally:
+            db.close()
+
+    pg.as_owner(_do)
+    return ids
+
+
+def test_i31_listing_pagination_is_bounded_in_sql(pg: SimpleNamespace) -> None:
+    from api.db import get_engine
+
+    e = _released(pg)
+    m = _member(pg, e)
+    seeded = _seed_history(pg, e, m, 120)
+    other = _engagement(pg, "B")
+    _seed_history(pg, other, _member(pg, other), 30)
+    engine = get_engine()
+    seen: list[dict[str, Any]] = []
+
+    def after(conn, cursor, statement, params, context, executemany):  # noqa: ANN001
+        if "fa_governed_delivery_attempts" in statement:
+            seen.append({"sql": statement, "rows": cursor.rowcount})
+
+    event.listen(engine, "after_cursor_execute", after)
+    statements: list[str] = []
+
+    def before(conn, cursor, statement, params, context, executemany):  # noqa: ANN001
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", before)
+    try:
+        r = _list(m, limit=20, offset=0)
+    finally:
+        event.remove(engine, "after_cursor_execute", after)
+        event.remove(engine, "before_cursor_execute", before)
+    body = r.json()
+    assert (
+        r.status_code == 200 and body["total_count"] == 120 and len(body["items"]) == 20
+    )
+    page_queries = [s for s in seen if "ORDER BY" in s["sql"]]
+    assert page_queries and all("LIMIT" in s["sql"] for s in page_queries)
+    assert max(s["rows"] for s in page_queries) <= 20
+    assert len(statements) <= 90, len(statements)
+    # Stable total order with tied timestamps (attempted_at DESC, id DESC) and
+    # exact page membership.
+    pages: list[str] = []
+    for off in range(0, 120, 50):
+        pages += [
+            i["delivery_id"] for i in _list(m, limit=50, offset=off).json()["items"]
+        ]
+    assert sorted(pages) == sorted(seeded) and len(set(pages)) == 120
+    again: list[str] = []
+    for off in range(0, 120, 50):
+        again += [
+            i["delivery_id"] for i in _list(m, limit=50, offset=off).json()["items"]
+        ]
+    assert pages == again
+    assert _list(m, limit=20, offset=120).json()["items"] == []
+    for bad in ({"limit": 0}, {"limit": 51}, {"offset": -1}):
+        assert _list(m, **bad).status_code == 422
+
+
+def test_i31_listing_query_uses_the_portal_member_index(pg: SimpleNamespace) -> None:
+    e = _released(pg)
+    m = _member(pg, e)
+    _seed_history(pg, e, m, 300)
+    _owner_exec(pg, "ANALYZE fa_governed_delivery_attempts")
+    plan = pg.runtime_sql(
+        "EXPLAIN (FORMAT JSON) SELECT id FROM fa_governed_delivery_attempts"
+        " WHERE tenant_id = :t AND engagement_id = :e AND recipient_id = :m"
+        " AND outcome = 'SUCCEEDED' AND transport_type = 'portal_membership'"
+        " ORDER BY attempted_at DESC, id DESC LIMIT 20",
+        tenant=m["tenant"],
+        t=m["tenant"],
+        e=e["eid"],
+        m=m["membership_id"],
+    )[0][0]
+    assert "ix_fa_governed_delivery_attempts_portal_member" in json.dumps(plan)
+
+
+# ── R04: database-enforced receipt provenance ────────────────────────────────
+
+
+_RECEIPT_INSERT = (
+    "INSERT INTO fa_governed_delivery_receipts (id, tenant_id, engagement_id,"
+    " delivery_request_id, authorization_id, delivery_attempt_id, report_id,"
+    " report_version_id, report_version, manifest_hash, artifact_sha256,"
+    " recipient_membership_id, portal_user_id, acknowledged_at, correlation_id,"
+    " schema_version) VALUES (:id, :t, :e, :d, :a, :at, :r, :v, :rv, :mh, :sha, :mem,"
+    " :u, :ack, :c, '1.0')"
+)
+
+
+def _consistent_receipt(pg: SimpleNamespace) -> tuple[dict, dict]:
+    from datetime import datetime, timezone
+
+    e, m, rid, sha = _fresh_delivery(pg)
+    ((att, auth, vid),) = pg.owner_sql(
+        "SELECT a.id, a.authorization_id, a.report_version_id"
+        " FROM fa_governed_delivery_attempts a JOIN fa_governed_delivery_authorizations z"
+        " ON z.id = a.authorization_id WHERE z.delivery_request_id = :d",
+        d=rid,
+    )
+    rec = _record(pg, e["rep"]["report_id"])
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return m, {
+        "id": uuid.uuid4().hex,
+        "t": m["tenant"],
+        "e": e["eid"],
+        "d": rid,
+        "a": auth,
+        "at": att,
+        "r": e["rep"]["report_id"],
+        "v": vid,
+        "rv": rec["version"],
+        "mh": rec["manifest_hash"],
+        "sha": sha,
+        "mem": m["membership_id"],
+        "u": m["user_id"],
+        "ack": now,
+        "c": "synthetic-correlation",
+    }
+
+
+def test_i31_consistent_receipt_is_accepted_by_the_database(
+    pg: SimpleNamespace,
+) -> None:
+    m, params = _consistent_receipt(pg)
+    pg.runtime_sql(_RECEIPT_INSERT, tenant=m["tenant"], **params)
+    assert _count(pg, "fa_governed_delivery_receipts", id=params["id"]) == 1
+
+
+FORGED_PROVENANCE: dict[str, dict[str, Any]] = {
+    "delivery_request_id": {"d": "forged-request"},
+    "report_id": {"r": "forged-report"},
+    "report_version_id": {"v": "forged-version"},
+    "report_version": {"rv": 999},
+    "manifest_hash": {"mh": "0" * 64},
+    "portal_user_id": {"u": "00000000-0000-0000-0000-000000000000"},
+    "wrong_artifact_hash": {"sha": "e" * 64},
+    "wrong_membership": {"mem": "00000000-0000-0000-0000-000000000000"},
+    "backdated_acknowledgment": {"ack": "1970-01-01T00:00:00Z"},
+    "future_acknowledgment": {"ack": "2999-01-01T00:00:00Z"},
+    "malformed_acknowledgment": {"ack": "yesterday"},
+    "invalid_correlation_id": {"c": "bad correlation; DROP"},
+    "foreign_parent_attempt": {"at": "foreign-attempt"},
+}
+
+
+@pytest.mark.parametrize("field", sorted(FORGED_PROVENANCE))
+def test_i31_forged_receipt_provenance_is_rejected_by_the_database(
+    pg: SimpleNamespace, field: str
+) -> None:
+    m, params = _consistent_receipt(pg)
+    with pytest.raises(DBAPIError):
+        pg.runtime_sql(
+            _RECEIPT_INSERT,
+            tenant=m["tenant"],
+            **{**params, **FORGED_PROVENANCE[field]},
+        )
+    assert (
+        _count(pg, "fa_governed_delivery_receipts", delivery_request_id=params["d"])
+        == 0
+    )
+
+
+def test_i31_receipt_requires_a_successful_portal_parent_attempt(
+    pg: SimpleNamespace,
+) -> None:
+    """A FAILED attempt, or a SUCCEEDED operator_direct attempt, is never a
+    receipt parent, even with otherwise consistent fields."""
+    m, params = _consistent_receipt(pg)
+    for change in (
+        "UPDATE fa_governed_delivery_attempts SET outcome = 'FAILED' WHERE id = :at",
+        "UPDATE fa_governed_delivery_attempts SET recipient_type = 'operator_direct' WHERE id = :at",
+    ):
+        _owner_tamper(pg, "fa_governed_delivery_attempts", change, at=params["at"])
+        with pytest.raises(DBAPIError):
+            pg.runtime_sql(
+                _RECEIPT_INSERT,
+                tenant=m["tenant"],
+                **{**params, "id": uuid.uuid4().hex},
+            )
+        _owner_tamper(
+            pg,
+            "fa_governed_delivery_attempts",
+            "UPDATE fa_governed_delivery_attempts SET outcome = 'SUCCEEDED',"
+            " recipient_type = 'portal_membership' WHERE id = :at",
+            at=params["at"],
+        )
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "TRUNCATE fa_governed_delivery_receipts",
+        "ALTER TABLE fa_governed_delivery_receipts DISABLE TRIGGER USER",
+        "ALTER TABLE fa_governed_delivery_receipts NO FORCE ROW LEVEL SECURITY",
+        "ALTER TABLE fa_governed_delivery_receipts DISABLE ROW LEVEL SECURITY",
+        "DROP POLICY fa_governed_delivery_receipts_tenant_fail_closed ON fa_governed_delivery_receipts",
+        "CREATE OR REPLACE FUNCTION append_only_guard() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$",
+    ],
+)
+def test_i31_runtime_role_cannot_weaken_receipt_protection(
+    pg: SimpleNamespace, statement: str
+) -> None:
+    with pytest.raises(DBAPIError):
+        pg.runtime_sql(statement, tenant=pg.tenants["A"])
+    ((owner,),) = pg.owner_sql(
+        "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname = 'fa_governed_delivery_receipts'"
+    )
+    with pytest.raises(DBAPIError):
+        pg.runtime_sql(f'SET ROLE "{owner}"', tenant=pg.tenants["A"])
+
+
+def test_i31_migration_0217_alone_states_the_provenance_and_index(
+    pg: SimpleNamespace,
+) -> None:
+    """Migrations-only path: 0216 then 0217 applied by themselves in an
+    isolated schema yield the provenance policy, the index and FORCE RLS."""
+    from pathlib import Path
+
+    schema = f"i31_mig_{uuid.uuid4().hex[:8]}"
+    root = Path(__file__).resolve().parents[1] / "migrations" / "postgres"
+    with pg.su.begin() as conn:
+        conn.exec_driver_sql(f"CREATE SCHEMA {schema}")
+        conn.exec_driver_sql(f"SET LOCAL search_path TO {schema}, public")
+        for t in ("fa_governed_delivery_attempts",):
+            conn.exec_driver_sql(f"CREATE TABLE {t} (LIKE public.{t} INCLUDING ALL)")
+        conn.exec_driver_sql((root / "0216_governed_delivery_receipts.sql").read_text())
+        conn.exec_driver_sql(
+            (root / "0217_governed_delivery_integrity.sql").read_text()
+        )
+    try:
+        ((forced,),) = pg.owner_sql(
+            "SELECT c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+            " WHERE n.nspname = :s AND c.relname = 'fa_governed_delivery_receipts'",
+            s=schema,
+        )
+        assert forced is True
+        ((check,),) = pg.owner_sql(
+            "SELECT pg_get_expr(p.polwithcheck, p.polrelid) FROM pg_policy p"
+            " JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace"
+            " WHERE n.nspname = :s AND p.polname = 'fa_governed_delivery_receipts_tenant_fail_closed'",
+            s=schema,
+        )
+        for needle in (
+            "delivery_request_id",
+            "manifest_hash",
+            "portal_user_id",
+            "report_version_id",
+            "correlation_id",
+            "acknowledged_at",
+        ):
+            assert needle in check, needle
+        idx = pg.owner_sql(
+            "SELECT indexname FROM pg_indexes WHERE schemaname = :s"
+            " AND indexname = 'ix_fa_governed_delivery_attempts_portal_member'",
+            s=schema,
+        )
+        assert idx
+    finally:
+        _owner_exec(pg, f"DROP SCHEMA {schema} CASCADE")
+
+
+def test_i31_migration_0217_refuses_inconsistent_existing_receipts(
+    pg: SimpleNamespace,
+) -> None:
+    """Existing-row validation: a receipt that violates the stronger rules
+    aborts 0217 with a sanitized diagnostic; nothing is rewritten."""
+    from pathlib import Path
+
+    m, params = _consistent_receipt(pg)
+    schema = f"i31_bad_{uuid.uuid4().hex[:8]}"
+    root = Path(__file__).resolve().parents[1] / "migrations" / "postgres"
+    with pg.su.begin() as conn:
+        conn.exec_driver_sql(f"CREATE SCHEMA {schema}")
+        conn.exec_driver_sql(f"SET LOCAL search_path TO {schema}, public")
+        conn.exec_driver_sql(
+            "CREATE TABLE fa_governed_delivery_attempts (LIKE public.fa_governed_delivery_attempts INCLUDING ALL)"
+        )
+        conn.exec_driver_sql(
+            f"INSERT INTO {schema}.fa_governed_delivery_attempts SELECT * FROM public.fa_governed_delivery_attempts WHERE id = %(at)s",
+            {"at": params["at"]},
+        )
+        conn.exec_driver_sql((root / "0216_governed_delivery_receipts.sql").read_text())
+        conn.exec_driver_sql(
+            f"ALTER TABLE {schema}.fa_governed_delivery_receipts DISABLE TRIGGER USER"
+        )
+        conn.exec_driver_sql(
+            f"ALTER TABLE {schema}.fa_governed_delivery_receipts DISABLE ROW LEVEL SECURITY"
+        )
+        conn.exec_driver_sql(
+            f"INSERT INTO {schema}.fa_governed_delivery_receipts (id, tenant_id, engagement_id,"
+            " delivery_request_id, authorization_id, delivery_attempt_id, report_id, report_version_id,"
+            " report_version, manifest_hash, artifact_sha256, recipient_membership_id, portal_user_id,"
+            " acknowledged_at, correlation_id, schema_version) VALUES (%(id)s, %(t)s, %(e)s,"
+            " 'forged-request', %(a)s, %(at)s, %(r)s, %(v)s, %(rv)s, %(mh)s, %(sha)s, %(mem)s, %(u)s,"
+            " %(ack)s, %(c)s, '1.0')",
+            params,
+        )
+        conn.exec_driver_sql(
+            f"ALTER TABLE {schema}.fa_governed_delivery_receipts ENABLE ROW LEVEL SECURITY"
+        )
+        conn.exec_driver_sql(
+            f"ALTER TABLE {schema}.fa_governed_delivery_receipts ENABLE TRIGGER USER"
+        )
+    try:
+        with pytest.raises(DBAPIError) as refused:
+            with pg.su.begin() as conn:
+                conn.exec_driver_sql(f"SET LOCAL search_path TO {schema}, public")
+                conn.exec_driver_sql(
+                    (root / "0217_governed_delivery_integrity.sql").read_text()
+                )
+        message = str(refused.value)
+        assert "inconsistent provenance" in message and "forged-request" not in message
+        assert _count(pg, f"{schema}.fa_governed_delivery_receipts") == 1
+    finally:
+        _owner_exec(pg, f"DROP SCHEMA {schema} CASCADE")
+
+
+def test_i31_previous_artifact_accepts_the_0217_schema(
+    pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import api.schema_authority as sa
+
+    real = sa.artifact_versions()
+    assert "0217" in real
+    ((declared,),) = pg.owner_sql(
+        "SELECT min_artifact_head FROM schema_compatibility WHERE version = '0217'"
+    )
+    assert declared == "0214"
+    monkeypatch.setattr(
+        sa, "artifact_versions", lambda: [v for v in real if v < "0217"]
+    )
+    with pg.su.connect() as conn:
+        analysis = sa.check_schema_compatibility(conn)
+    assert analysis.code == sa.SCHEMA_AHEAD, analysis
+    assert set(analysis.unknown) == {v for v in real if v >= "0217"}
+
+
+# ── R05: controlled STRICT-mode report generation refusal ────────────────────
+
+
+def test_i31_strict_report_generation_refusal_is_controlled(
+    pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.test_report_proof import _synthetic as S
+
+    e = _engagement(pg)
+    reports_before = _count(pg, "governance_reports", engagement_id=e["eid"])
+    created_before = _count(
+        pg,
+        "fa_engagement_audit_events",
+        engagement_id=e["eid"],
+        event_type="engagement_report_created",
+    )
+    monkeypatch.setenv("FG_PROVENANCE_MODE", "strict")
+    for _attempt in range(2):  # retry is safe and deterministic
+        r = e["author"].post(
+            f"{BASE}/{e['eid']}/reports", json={"report_type": "full_assessment"}
+        )
+        assert r.status_code == 403, r.text
+        assert _code(r) == "TRUST_ENFORCEMENT_BLOCKED"
+        assert "Traceback" not in r.text
+    assert _count(pg, "governance_reports", engagement_id=e["eid"]) == reports_before
+    assert (
+        _count(
+            pg,
+            "fa_engagement_audit_events",
+            engagement_id=e["eid"],
+            event_type="engagement_report_created",
+        )
+        == created_before
+    )
+    monkeypatch.delenv("FG_PROVENANCE_MODE")
+    assert S.generate_report(e["author"], e["eid"])["version"] >= 1

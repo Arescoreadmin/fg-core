@@ -577,10 +577,11 @@ BFF-asserted `X-FG-Membership-*` headers never qualify
 caller-supplied membership id.
 
 - `GET deliveries` (limit 1–50, offset): the caller's own SUCCEEDED portal
-  deliveries, newest first, with `availability` (`AVAILABLE` only when every
-  download condition holds now; otherwise `NOT_CURRENTLY_AVAILABLE`, shown as
-  history with no manifest hash) and the caller's own receipt status. No
-  other member's deliveries or receipts, no internal identifiers.
+  deliveries, newest first, with `availability` (`AVAILABLE` only when the
+  canonical delivery eligibility decision of §17.12 holds now; otherwise
+  `NOT_CURRENTLY_AVAILABLE`, shown as history with no manifest hash) and the
+  caller's own receipt status. No other member's deliveries or receipts, no
+  internal identifiers. Paginated in SQL (§17.12).
 - `GET deliveries/{delivery_id}/artifact`: every condition re-verified
   (signed authorization, qualification, version state, production gate,
   RELEASED decision, manifest, artifact SHA-256), plus the customer export
@@ -596,7 +597,9 @@ caller-supplied membership id.
   `X-FG-Artifact-SHA256`, `X-Manifest-Hash`. The download is audited
   (`portal.delivery_artifact_downloaded`) and is never a receipt.
 - `POST deliveries/{delivery_id}/receipt` `{"artifact_sha256": "<hex>"}`:
-  requires current availability and the exact artifact hash.
+  requires the canonical delivery eligibility decision (§17.12, the same as
+  download, including the report-content trust gate) and the exact artifact
+  hash.
 - Missing, foreign-tenant, other-engagement, other-member, unexecuted and
   malformed delivery ids are one indistinguishable `404 DELIVERY_NOT_FOUND`.
 
@@ -698,6 +701,83 @@ reconciled. Local disposable tests are not production approval.
   `evidence_envelope_id`, `evidence_ref_ids`, `source_attribution`). I-3
   adds no field and no evidence retrieval permission; signed bytes are not
   redacted. Equivalence tests: `test_ac03_*`.
+
+### 17.12 Delivery integrity (FG-C1-PORTAL-GOVERNED-DELIVERY-INTEGRITY-001, I-3.1)
+
+Corrective repair of #970 (findings R01–R05 of the POST-970 verification).
+
+**One eligibility decision.** `_delivery_eligibility` is the only delivery
+eligibility decision; listing, download and receipt all call it. It composes
+existing authorities only: signed authorization (`AUTHORIZED`), qualification
+by fingerprint, version state, `_require_production_qualified`, the canonical
+release decision and exact artifact bytes (`_released_delivery_artifact`),
+the export route's report-content trust gate (`_report_export_trust_gate`:
+manifest re-derivation, report signature, provenance trust policy, including
+STRICT refusals) and the canonical content-access decision
+(`draft_access_decision`, pure), then the attempt's artifact hash, length,
+report and version. Outcomes (internal, logged as
+`portal.delivery_ineligible` with a reason code; never shown to customers):
+`ELIGIBLE`, `NOT_CURRENTLY_ELIGIBLE`, `INTEGRITY_FAILURE`,
+`AUTHORITY_UNAVAILABLE`.
+
+**Side-effect-free.** Evaluation runs in a savepoint that is always rolled
+back: no trust-enforcement audit, evidence re-verification write, download
+event or receipt survives it. Operation handlers keep their own audit:
+download records the access decision (`_enforce_report_content_access`,
+channel `delivery:artifact`) and `portal.delivery_artifact_downloaded`;
+receipt records `portal.delivery_receipt_acknowledged`. A database error
+inside a gate denies (fail closed, as in I-3). Any other exception from a
+trust authority is `AUTHORITY_UNAVAILABLE`: the listing shows
+`NOT_CURRENTLY_AVAILABLE`, download and receipt return
+`503 DELIVERY_AUTHORITY_UNAVAILABLE` (never success, never `AVAILABLE`).
+
+**Availability.** `AVAILABLE` means every condition download and receipt
+enforce held when the listing was produced. It is a point-in-time statement:
+a later change (for example a STRICT trust refusal) makes the next download
+or receipt fail with the same generic `409`, and the portal then re-reads the
+list, so the stale state and its actions disappear. Refusal copy is generic.
+
+**Receipt and replay.** The receipt handler locks the caller's membership row
+`FOR SHARE` (a concurrent revocation serializes against the receipt), then
+evaluates eligibility before reading or writing any receipt. A replay of an
+existing receipt while the delivery is ineligible is refused (`409`); the
+historical receipt is never altered and the listing still reports it as
+acknowledged. When eligible, a replay returns the existing receipt
+(`created: false`). Persistence or audit failure is never reported as
+success; the transaction is rolled back and a retry creates the receipt.
+
+**Pagination.** One scoped `count(*)`, one page query
+(`ORDER BY attempted_at DESC, id DESC LIMIT/OFFSET`) served by the partial
+index `ix_fa_governed_delivery_attempts_portal_member` (0217), and one batched
+`IN` load each for authorizations, requests, receipts and historical report
+versions. Qualification, version and report-level facts are memoized per
+request only (never across requests or tenants). Measured results:
+evidence archive item 12.
+
+**Database-enforced receipt provenance (0217).** The restrictive policy's
+WITH CHECK additionally requires the parent attempt's report and version, the
+authorization's request, outcome and recipient, the report's version and
+manifest hash, an active membership of the tenant and engagement held by the
+receipt's `portal_user_id`, a `correlation_id` matching
+`^[A-Za-z0-9._-]{1,128}$`, and an ISO-8601 UTC `acknowledged_at` within
+[database clock − 5 min, + 1 min] and not before the attempt. 0217 validates
+existing receipts first (structural rules only) and aborts with a count, no
+identifiers, if any is inconsistent. Lock timeout 5 s; schema compatibility
+`('0217', '0214')`. 0216 is unchanged.
+
+**Residual (structural versus actor provenance).** The database proves a
+receipt is consistent with a real, current, successful, membership-bound
+delivery. It cannot prove the named person acted: a compromised runtime that
+holds a tenant binding can still insert a structurally consistent, fresh
+receipt for an active member of that tenant. The runtime role cannot weaken
+the protection (no TRUNCATE, trigger, RLS or policy changes, no guard
+replacement, no `SET ROLE` to the owner). Actor provenance would need a
+signed customer action; not implemented.
+
+**R05.** A STRICT report-link trust refusal during `POST /reports` is now
+`403 TRUST_ENFORCEMENT_BLOCKED` with the transaction rolled back (no report,
+link or audit row), the mapping the export route already uses; previously
+an unhandled `TrustEnforcementError` (500).
 
 ### 17.11 Future extension (not implemented)
 

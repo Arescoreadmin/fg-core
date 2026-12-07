@@ -27033,3 +27033,29 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **CI finding (fixed):** `tests/test_release_trust_continuity_postgres.py::test_release_lane_postgres_tests_require_the_database_of_their_run` pins the phrase `not bound to verification run` for an unbound database on PG16/PG18. The missing-marker refusal now carries that phrase as well as naming the missing database-level marker. The test is unchanged and passes on disposable PG16 and PG18.
 - **Evidence binding:** `customer_one/offline_simulation_evidence.json` was regenerated (`tools/ci/run_offline_ceremony_simulation.py`) because the source tree hash covers the changed files.
 - **Not changed:** Makefile, release lane scripts, workflows, migrations and runtime code. F01–F04 are not addressed. Customer One NO_GO; production NOT_VERIFIED.
+
+## fix(portal): FG-C1-PORTAL-GOVERNED-DELIVERY-INTEGRITY-001 — unify delivery trust, enforce receipt provenance and bound pagination
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED. Corrective repair of #970 (merged `0ddf576be`), findings R01–R05 of the POST-970 verification. I-4 is not authorized.
+- **R01/R02:** `_delivery_eligibility` is the single canonical delivery eligibility decision, used by listing, download and receipt.
+  - It composes existing authorities: signed authorization, qualification, version, production gate, release decision and artifact, the export route's `_report_export_trust_gate` and `draft_access_decision`.
+  - It runs in an always-rolled-back savepoint, so it has no side effects.
+  - A STRICT trust refusal now gives NOT_CURRENTLY_AVAILABLE in the listing, `409` for download, and `409` for the receipt, with no row and no success audit.
+  - A replay while ineligible is refused, and historical receipts are unchanged.
+  - A trust-authority exception returns `503 DELIVERY_AUTHORITY_UNAVAILABLE`. A database error inside a gate still denies (`409`), as in I-3.
+  - The receipt locks the membership row `FOR SHARE` on PostgreSQL.
+- **R03:** the listing uses a scoped `count(*)` and a page with `LIMIT/OFFSET` ordered by `attempted_at DESC, id DESC`. Parents, receipts and historical versions are batch-loaded; memoization is request-scoped only. 0217 adds the partial index `ix_fa_governed_delivery_attempts_portal_member`.
+  - PG16 at 10k rows: peak Python allocation is 97–98% lower.
+  - Statements for a page of 20: 136 → 21.
+  - At 100k rows: 293 MB → 0.45 MB and 3.9 s → 66 ms.
+- **R04:** migration 0217 (additive; 0216 unchanged) strengthens the restrictive receipt WITH CHECK. It now binds the request, report and version id, the version number, the manifest hash, the portal user, an active membership, a correlation-id pattern, and a fresh `acknowledged_at` that is not before the attempt.
+  - Existing rows are validated first; on failure the migration aborts with a count only.
+  - Lock timeout is 5 s. Compatibility is declared as `('0217','0214')`.
+  - Residual: provenance is structural, not actor-based (§17.12).
+- **R05:** a STRICT report-link refusal in `POST /reports` now returns a controlled `403 TRUST_ENFORCEMENT_BLOCKED` and rolls back, instead of a `500`.
+- **Portal:** any refused download or acknowledgment re-reads the list from Core. Actions are locked during the refresh, and refusal copy is generic.
+- **Tests:** 40 I-3.1 PostgreSQL tests, written test-first; 24 of them failed on the baseline. Existing tests changed:
+  - `test_previous_artifact_accepts_the_0216_schema` now expects every later declared migration.
+  - Two portal source tests were added.
+- **Docs:** `customer_disclosure_authority.md` §17.4, §17.12; INV-PORTAL-DELIVERY-001 extended; `path_to_invariants.yaml` maps 0217.
+- **Not done:** no production access or deployment, no CI or workflow change, no route or contract change, no dependency change. Customer One stays NO_GO; production stays NOT_VERIFIED.
