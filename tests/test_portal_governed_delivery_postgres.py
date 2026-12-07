@@ -1945,6 +1945,43 @@ def test_i31_forged_receipt_provenance_is_rejected_by_the_database(
     )
 
 
+def test_i31_receipt_acknowledgment_time_window_is_enforced_by_the_database(
+    pg: SimpleNamespace,
+) -> None:
+    """The freshness window is its own condition, not a by-product of the
+    "not before the attempt" rule: with the attempt aged two hours, an
+    acknowledgment 30 minutes old (after the attempt) or 10 minutes in the
+    future is refused; one at the database clock is accepted."""
+    from datetime import datetime, timedelta, timezone
+
+    m, params = _consistent_receipt(pg)
+    now = datetime.now(timezone.utc)
+
+    def iso(d: datetime) -> str:
+        return d.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+    _owner_tamper(
+        pg,
+        "fa_governed_delivery_attempts",
+        "UPDATE fa_governed_delivery_attempts SET attempted_at = :ts WHERE id = :at",
+        ts=iso(now - timedelta(hours=2)),
+        at=params["at"],
+    )
+    for ack in (now - timedelta(minutes=30), now + timedelta(minutes=10)):
+        with pytest.raises(DBAPIError):
+            pg.runtime_sql(
+                _RECEIPT_INSERT,
+                tenant=m["tenant"],
+                **{**params, "id": uuid.uuid4().hex, "ack": iso(ack)},
+            )
+    assert (
+        _count(pg, "fa_governed_delivery_receipts", delivery_request_id=params["d"])
+        == 0
+    )
+    pg.runtime_sql(_RECEIPT_INSERT, tenant=m["tenant"], **{**params, "ack": iso(now)})
+    assert _count(pg, "fa_governed_delivery_receipts", id=params["id"]) == 1
+
+
 def test_i31_receipt_requires_a_successful_portal_parent_attempt(
     pg: SimpleNamespace,
 ) -> None:
