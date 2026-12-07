@@ -108,6 +108,9 @@ Every pair not listed below is **OPERATOR_ONLY** for portal origin.
 | GET/HEAD | `/{engagement_id}/reports/{version}` | AUTHORIZED_DRAFT_REVIEW_ONLY | Existing canonical draft-access policy |
 | GET/HEAD | `/{engagement_id}/reports/{version}/export` | AUTHORIZED_DRAFT_REVIEW_ONLY | Existing canonical draft-access policy |
 | POST | `/{engagement_id}/reports/{version}/verify` | AUTHORIZED_DRAFT_REVIEW_ONLY | Signature verification of an accessible version only (now enforced) |
+| GET/HEAD | `/{engagement_id}/deliveries` | RELEASED_SNAPSHOT_ONLY | Deliveries addressed to the caller's own named membership (§17) |
+| GET/HEAD | `/{engagement_id}/deliveries/{delivery_id}/artifact` | RELEASED_SNAPSHOT_ONLY | Exact authorized artifact, only while its report is the RELEASED snapshot (§17) |
+| POST | `/{engagement_id}/deliveries/{delivery_id}/receipt` | RELEASED_SNAPSHOT_ONLY | Explicit, append-only receipt (§17) |
 | PATCH | `/{engagement_id}/findings/{finding_id}` | DENIED | Customers cannot edit assessor findings |
 
 Explicitly withheld (a sample of what was readable before this change):
@@ -297,7 +300,8 @@ Then run it on the PR head and compare.
 
 ## 11. Handoff
 
-- **I-3 FG-C1-PORTAL-GOVERNED-DELIVERY-001.** Deliver from the same
+- **I-3 FG-C1-PORTAL-GOVERNED-DELIVERY-001.** Implemented as specified
+  here; see §17. Deliver from the same
   disclosure decision. A governed portal delivery should require
   `choose_disclosure_snapshot(...).state == RELEASED`, and should bind the
   delivered artefact to `decision.record.id` and `manifest_hash`. Do not add
@@ -512,3 +516,184 @@ response echoes a reference
 (`test_evidence_references_in_signed_body_retrieve_nothing`). They refer only
 to the customer's own engagement evidence.
 
+
+## 17. Governed portal delivery (FG-C1-PORTAL-GOVERNED-DELIVERY-001, I-3)
+
+This subsystem is NOT standalone. It is a tenant-scoped component of the
+Field Assessment Engagement Substrate. Invariant: `INV-PORTAL-DELIVERY-001`.
+
+### 17.1 Authority ownership (nothing new is an authority)
+
+| Concern | Authority (reused) | I-3 addition |
+|---|---|---|
+| Qualification | `_require_production_qualified`, `FaQualificationDecision` (QUALIFIED, signed APPROVAL binding) | none |
+| Release | `choose_disclosure_snapshot` through `_customer_disclosure_snapshot(release_only=True)`: newest FINAL wins; draft review never qualifies for delivery | none |
+| Delivery authorization | `governed_delivery_route` and its ACCEPTANCE trust signature (`_verify_delivery_authorization_trust`, extracted unchanged from `/execute`) | none |
+| Transport evidence | `fa_governed_delivery_attempts` (0192): append-only, one SUCCEEDED attempt per authorization | `transport_type = portal_membership` |
+| Recipient | `portal_user_memberships` via the named `pnu1.` session (`PortalClientScopeMiddleware` -> `validate_session`) | re-checked in every customer handler |
+| Receipt | — | `fa_governed_delivery_receipts` (0216) |
+
+### 17.2 Transports
+
+- `operator_direct`: unchanged (bytes served once to the operator by `/execute`).
+- `portal_membership`: `/execute` runs every existing check (signed
+  authorization, current qualification, version not superseded or
+  QA-rejected, recipient membership active, production release gate), then
+  requires channel `direct_download` and the canonical RELEASED decision for
+  exactly the authorized report, and records one SUCCEEDED attempt with the
+  artifact SHA-256 and length. The operator receives availability metadata
+  only (`artifact_bytes_served_to_operator: false`), never the bytes.
+- `portal_grant`: fail-closed (501), pending founder decision D-9 (C1-GAP-0030).
+- `portal_invitation`: fail-closed (501). An invitation never grants artifact
+  access; after acceptance, the operator authorizes a delivery to the
+  resulting membership (a new signed authorization, never a rewrite).
+
+A SUCCEEDED portal attempt means the artifact was durably made available to
+the named membership. It does not mean it was downloaded, acknowledged or
+accepted.
+
+### 17.3 Artifact identity
+
+The artifact is the existing governed-delivery artifact: the canonical JSON
+serialization (`sort_keys`, compact separators, ASCII) of the signed
+`GovernanceReportRecord.report_json`. It is deterministic, so no separate
+blob store exists: every download re-renders the bytes and serves them only
+when (a) the stored `manifest_hash` re-derives from the same content and (b)
+the SHA-256 and length equal the SUCCEEDED attempt's `artifact_sha256` and
+`artifact_bytes_length`, for the same report record and report version. The
+binding chain: delivery request -> signed authorization -> SUCCEEDED attempt
+(tenant, engagement, report record, report version, result fingerprint,
+recipient membership, artifact SHA-256) -> receipt (adds manifest hash and
+report version number). Signed report bodies are not modified.
+
+### 17.4 Customer routes and recipient semantics
+
+Customer access requires a portal-origin request with a named `pnu1.`
+session whose membership is bound to the engagement in the path. Each handler
+re-checks the membership row (active, same tenant, engagement and portal
+user; user active). Operator credentials, legacy grant sessions and the
+BFF-asserted `X-FG-Membership-*` headers never qualify
+(`403 PORTAL_NAMED_MEMBERSHIP_REQUIRED`). Identity never comes from a
+caller-supplied membership id.
+
+- `GET deliveries` (limit 1–50, offset): the caller's own SUCCEEDED portal
+  deliveries, newest first, with `availability` (`AVAILABLE` only when every
+  download condition holds now; otherwise `NOT_CURRENTLY_AVAILABLE`, shown as
+  history with no manifest hash) and the caller's own receipt status. No
+  other member's deliveries or receipts, no internal identifiers.
+- `GET deliveries/{delivery_id}/artifact`: every condition re-verified
+  (signed authorization, qualification, version state, production gate,
+  RELEASED decision, manifest, artifact SHA-256). Denials are one generic
+  `409 DELIVERY_NOT_CURRENTLY_AVAILABLE` (the reason is logged for operators,
+  not disclosed). The gate evaluation runs in a savepoint, so a failing gate
+  or database error denies without poisoning the request. Response:
+  `Cache-Control: no-store`, `nosniff`, a fixed
+  `attachment; filename="frostgate-assessment-report-v<N>.json"`,
+  `X-FG-Artifact-SHA256`, `X-Manifest-Hash`. The download is audited
+  (`portal.delivery_artifact_downloaded`) and is never a receipt.
+- `POST deliveries/{delivery_id}/receipt` `{"artifact_sha256": "<hex>"}`:
+  requires current availability and the exact artifact hash.
+- Missing, foreign-tenant, other-engagement, other-member, unexecuted and
+  malformed delivery ids are one indistinguishable `404 DELIVERY_NOT_FOUND`.
+
+### 17.5 Receipt semantics
+
+A receipt records that an authenticated portal user, through an active named
+membership, explicitly acknowledged the exact delivered artifact. It is not
+acceptance of findings, risk acceptance, remediation approval, certification,
+legal acceptance or evidence that every page was reviewed, and it is not
+cryptographically signed. One receipt per (tenant, delivery attempt,
+membership): repeated or concurrent acknowledgments converge on one row
+(`created: false` for all but the first). Receipts are append-only (database
+triggers and ORM listeners) and bind tenant, engagement, request,
+authorization, attempt, report record, version id and number, manifest hash,
+artifact SHA-256, membership, portal user, server timestamp and request
+correlation id. Audit: `portal.delivery_receipt_acknowledged`.
+
+### 17.6 Revocation, supersession and history
+
+New access fails closed when qualification is lost, the version is
+superseded or QA-rejected, evidence changes so the version is no longer
+FINAL, a newer FINAL replaces it as the release, the membership is revoked or
+its auth version bumped, the user is suspended, or the session is revoked.
+Historical attempts and receipts are never rewritten; the listing keeps them
+(`NOT_CURRENTLY_AVAILABLE`). FrostGate cannot recall bytes a customer already
+downloaded. Report withdrawal (C1-GAP-0031) is not implemented here; every
+existing denial mechanism above is enforced.
+
+### 17.7 Retry, idempotency and recovery
+
+- `/execute` is idempotent per authorization: one SUCCEEDED attempt (partial
+  unique index, 0192); a repeat or concurrent call returns
+  `409 DELIVERY_ALREADY_EXECUTED`. Gate failures write no attempt. The
+  attempt, the version's `delivered` transition and the audit event commit
+  together, before the response.
+- One active authorization per (version, recipient, channel) is enforced by
+  `uq_fa_governed_delivery_authorizations_active` (0191).
+- Receipt POST: insert, or converge on the winner after a unique violation.
+- Recovery: an interrupted `/execute` either committed (repeat returns 409 and
+  the listing shows the delivery) or did not (repeat succeeds). No manual
+  repair state exists.
+
+### 17.8 Migration 0216 (forward-only, additive)
+
+Creates `fa_governed_delivery_receipts` with ENABLE + FORCE RLS, the
+permissive `_tenant_isolation` and restrictive `_tenant_fail_closed` policies
+(blank-context guard; the restrictive WITH CHECK requires a SUCCEEDED
+`portal_membership` attempt of the same tenant, engagement, authorization,
+recipient and artifact hash), a unique (tenant, attempt, membership)
+constraint, a foreign key to the attempt, and append-only triggers on the
+shared `append_only_guard()` (0013). Nothing existing changes.
+
+Production preflight (read-only; not executed by this change):
+1. Confirm 0215 is the latest applied version and 0216 is absent
+   (`SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 3`).
+2. Confirm `to_regclass('public.fa_governed_delivery_receipts') IS NULL`, or
+   that an existing table matches the ORM (the migration aborts on drift).
+3. Confirm `append_only_guard()` exists and the runtime role is NOSUPERUSER,
+   NOBYPASSRLS and owns no table (the AC58 finding must be resolved first).
+Rollback assessment: the change is additive. Rolling the application back
+leaves the table unused and harmless; dropping it would destroy receipt
+evidence and is not part of any rollback. Forward recovery: a failed
+migration applies nothing (single transaction, lock timeout 5 s); fix and
+re-run.
+
+### 17.9 Production prerequisites (not verified)
+
+Production remains NOT_VERIFIED. Before any production use: the release
+authority and restricted runtime role (#953–#955 containment, AC58), a
+production trust-binding authority for signed authorizations, production
+qualification under real gates (C1-GAP-0012), the portal BFF credential with
+`portal:bff` scope, named-user (`pnu1.`) login in production, and
+independent acceptance of this change with #961, #965, #966 and #967
+reconciled. Local disposable tests are not production approval.
+
+### 17.10 Known limitations
+
+- The delivered artifact is the signed JSON. The customer PDF export
+  (`/reports/{version}/export`) remains the existing, separately governed
+  rendering; a PDF delivery channel is future work.
+- No notification is sent; the customer discovers deliveries in the portal.
+- The named portal-user authority exists only on PostgreSQL, so the
+  end-to-end journey is proven on PostgreSQL 16/18
+  (`tests/test_portal_governed_delivery_postgres.py`); the SQLite lane proves
+  the release binding, route surface, identity refusals, contract and
+  append-only enforcement.
+- Pre-existing: a second authorization for the same version, recipient and
+  channel with a different idempotency key returns 500 (unique violation in
+  `governed_delivery_route`) instead of 409. The invariant holds; the error
+  mapping does not. Not changed by I-3.
+- Pre-existing: on PostgreSQL, re-verifying tampered evidence of owner-seeded
+  synthetic envelopes cannot mark them INVALID under the restrictive RLS
+  policy. The delivery path denies instead of failing; the root cause is
+  outside I-3.
+
+### 17.11 Future extension (not implemented)
+
+The binding chain (authorization -> attempt -> receipt, keyed by artifact
+hash and membership) is transport-neutral. Future work can reuse it for
+recurring governance report delivery, multi-authority packages, executive and
+technical deliverables, reassessments, remediation evidence, partner-managed
+(MSP) delivery and procurement verification packages, each as a new
+registered artifact type and route, under the same release and recipient
+authorities. Receipts are exportable records owned by the customer's tenant.

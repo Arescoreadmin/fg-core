@@ -26998,3 +26998,21 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - I-4, I-5, I-6 and I-7 still exit 1.
   - `check_customer_one_program.py` passes.
 - **Not changed:** runtime code, migrations, contracts, workflows, security requirements and production state. Commercial gate NO_GO.
+
+## feat(portal): FG-C1-PORTAL-GOVERNED-DELIVERY-001 — named portal membership governed delivery, artifact access and explicit receipt
+
+- **Authorization:** `check_customer_one_roadmap.py --work-item FG-C1-PORTAL-GOVERNED-DELIVERY-001` → AUTHORIZED (#968, `2d84c3fe5`, independently accepted). I-4 to I-7 remain BLOCKED.
+- **Root cause:** `/execute` raised `501 TRANSPORT_NOT_IMPLEMENTED` for every recipient other than `operator_direct`, so no governed customer delivery existed.
+- **Change:**
+  - `api/field_assessment.py`: portal_membership transport reusing every existing gate, plus the canonical RELEASED decision (`_customer_disclosure_snapshot(release_only=True)`) and exact artifact binding. No bytes go to the operator.
+  - Three customer routes: list, download, receipt. Each re-checks the named membership and every gate, with one generic denial, uniform 404 and savepoint isolation.
+  - The ACCEPTANCE trust verification is extracted unchanged into `_verify_delivery_authorization_trust`.
+  - `services/field_assessment/customer_disclosure.py`: registry entries and customer DTOs.
+  - Migration 0216 `fa_governed_delivery_receipts` (FORCE RLS, parent-checked restrictive policy, unique per attempt and member, append-only). ORM model.
+  - Portal: allowlist, relayed `x-fg-artifact-sha256`, API client, "Delivered to you" panel.
+  - Contracts and route inventory regenerated. `INV-PORTAL-DELIVERY-001`. PG16/PG18 CI steps run `tests/test_portal_governed_delivery_postgres.py`. `customer_disclosure_authority.md` §17.
+- **Tests:** 41 PostgreSQL (restricted role, forced RLS, real release chain, threaded concurrency, migrations-only path) and 10 SQLite.
+  - 23 mutants: 21 killed. 2 equivalent (redundant enforcement), each with a stronger variant killed.
+  - Synthetic browser journey through the real portal: download hash verified, explicit acknowledgment, cross-tenant and revocation denial.
+- **Pre-existing, not changed:** a second authorization for the same version, recipient and channel returns 500 (unique violation) instead of 409. Tampered-evidence re-verification cannot mark owner-seeded envelopes INVALID under restrictive RLS; the delivery path denies.
+- **Not changed:** `portal_grant` (D-9) and `portal_invitation` stay fail-closed. No report withdrawal (C1-GAP-0031). C1-GAP-0003 is not closed. Customer One NO_GO; production NOT_VERIFIED.
