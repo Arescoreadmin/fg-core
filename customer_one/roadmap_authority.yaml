@@ -14,6 +14,11 @@ authority_file: "docs/plans/customer_one_verified_governance_roadmap_20260910.md
 # FG-C1-PORTAL-GOVERNED-DELIVERY-001 (2026-12-06, effective on founder-approved merge):
 # founder-authorized I-3 (C1-GAP-0003) enters next_sequence. No other proposed directive
 # is authorized.
+# FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 (2026-12-08, founder decision D-4, effective on
+# founder-approved merge): moves from blocked to next_sequence for ENGINEERING and synthetic
+# verification under FG-PRODUCTION-DEPLOYMENT-INCIDENT-001. Every production activation
+# (migrator service, credential change, bootstrap, migration, deployment, data extraction,
+# restore, procurement) still needs its own explicit founder authorization.
 customer_one_program: "customer_one/customer_one_program.yaml"
 customer_one_gap_register: "customer_one/customer_one_gap_register.json"
 phase: "Identity Platform Completion → First Paying Client"
@@ -155,6 +160,60 @@ next_sequence:
       Required after merge. Merging does not close C1-GAP-0003; it moves to
       independent validation and needs independent acceptance evidence.
 
+  - id: "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+    title: "Customer One production acceptance operations (phase C1-01): deployment containment, production schema reconciliation, release authority Stage C, runtime credential separation, availability monitoring and current restore proof"
+    work_class: "FOUNDER_AUTHORIZED"
+    status: NEXT
+    priority: "P0 (security blocker)"
+    program: "FG-CUSTOMER-ONE-001"
+    milestone: "C1-01"
+    founder_decision: "D-4"
+    source_gaps: ["C1-GAP-0013", "C1-GAP-0014", "C1-GAP-0035", "C1-GAP-0036", "C1-GAP-0037", "C1-GAP-0038", "C1-GAP-0039"]
+    baseline: "main 5c5c7a778af660eb52063240fb4afd6858c7e0a1"
+    authorized_by: >
+      Founder (Jason; founder decision D-4, directive FG-PRODUCTION-DEPLOYMENT-INCIDENT-001
+      Phase 7B, 2026-12-08, section 1). Effective only on the founder-approved merge of this
+      entry; preparing it is not authorization.
+    freeze_law_basis: >
+      Criterion (1): closes Customer-One P0 security blockers with evidence. Production
+      incident FG-PRODUCTION-DEPLOYMENT-INCIDENT-001 (2026-12-08) established from deploy
+      logs, Railway metadata and a read-only fg_app catalog probe that the production API has
+      had no healthy deployment since 2026-12-05T18:58Z (every boot refused with
+      ReleaseAuthorityError production_target_requires_governance because Stage C is not
+      active), that Railway auto-deployed main without a health gate, that production held no
+      database backups, that the identity projection worker ran on an owner-level credential,
+      and that no monitor detected the outage (C1-GAP-0013, C1-GAP-0014, C1-GAP-0035..0039).
+      Criterion (3): governed recovery removes the outage and its recurrence risk.
+      Criterion (2) is NOT claimed. This entry is not evidence of operational acceptance or
+      production readiness.
+    scope: >
+      Engineering, documentation and synthetic verification only: canonical incident gap
+      registration; production API smoke repair; Stage C1 artifact provenance (reuse
+      ArtifactIdentityVerifier and GitHub/OCI attestation mechanisms, no proprietary
+      cryptography); Stage C2 replay register and independent recovery anchor (provider
+      contracts, synthetic adapters and adversarial tests against the existing ReplayRegister
+      interface; no provisioning); dedicated migrator and restricted API runtime architecture;
+      restricted identity-projection worker role (fg_identity_worker, no BYPASSRLS, no
+      ownership); production availability monitoring workflows; independent encrypted backup
+      and isolated restore procedures. Bounded implementation PRs after validation, never
+      merged automatically. Does NOT authorize any production activation: production database
+      access with elevated credentials, data extraction or restore, migrations, release
+      authority bootstrap, credential or role changes, deployments, rollbacks, Auth0 changes,
+      cloud procurement or spending, each of which needs its own founder authorization. Does
+      NOT authorize any other proposed C1 directive or I-4.
+    merge_preconditions:
+      - "No automatic merge; founder approval required"
+      - "Customer-one program and roadmap checks pass"
+    acceptance:
+      - "Each implementation PR states which properties are implemented, contained, synthetically verified, production verified and operationally accepted"
+      - "No production acceptance gap closes on synthetic evidence; C1-GAP-0013 and C1-GAP-0014 stay P0 security blockers until independent production evidence exists"
+      - "Stage C governed release of pending migrations is proven on a restored copy before any production ceremony"
+      - "Restore proof at the current schema exists before any production migration"
+    estimated_effort: "UNKNOWN (Stage C C1-C5; incident phase 6 estimates are planning only)"
+    independent_acceptance_requirement: >
+      Required. Merging authorizes engineering; it does not close C1-GAP-0013/0014/0035..0039,
+      which need independent and production acceptance evidence.
+
 blocked:
   - id: "CUSTOMER-ZERO-TRUST-001"
     title: "CUSTOMER-ZERO-TRUST-001 — Bounded operational trust infrastructure"
@@ -223,26 +282,6 @@ blocked:
       preflight is prepared for human review, but live ceremony evidence is
       outstanding and cannot be substituted. No acceptance transition until trust
       is proven live.
-  - id: "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
-    title: "Customer One production acceptance operations (phase C1-01): production gate attestations, deployment containment, production schema reconciliation, release authority Stage C, runtime credential separation and current restore proof"
-    status: "NOT_AUTHORIZED"
-    program: "FG-CUSTOMER-ONE-001"
-    milestone: "C1-01"
-    source_gaps: ["C1-GAP-0013", "C1-GAP-0014"]
-    founder_decision: "D-4"
-    reason: >
-      Separately authorized operational work (directive
-      FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001, section 9). It needs production access,
-      operator attestation and founder authorization, none of which an engineering
-      directive holds. Registered so that C1-GAP-0013 and C1-GAP-0014 carry an
-      explicit, unmet authorization dependency instead of being proposed as
-      engineering-executable work. Registering it weakens, re-scopes or replaces
-      nothing: the four FG_RESULT_TRUTH_GATE production gates, deployment
-      containment, production schema reconciliation, the release authority program
-      (Stage A/B/B.1 merged; Stage C not started), runtime credential separation,
-      SECURITY DEFINER remediation, actor attribution, billing and subscription
-      RLS and a restore drill at the current schema stay mandatory. Both gaps
-      remain open P0 security blockers and keep the commercial gate NO_GO.
   - id: "FG-C1-PRODUCTION-VAULT-TRANSIT-001"
     title: "Customer One production Vault Transit (phase C1-01): hosting decision, cost approval and provisioning of the IDENTITY, APPROVAL and ACCEPTANCE keys"
     status: "NOT_AUTHORIZED"

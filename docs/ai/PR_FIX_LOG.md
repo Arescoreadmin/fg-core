@@ -27063,3 +27063,23 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **Observability:** structured `portal.delivery_ineligible`, `portal.delivery_listing` (latency, page size, total), `portal.delivery_receipt_replayed` and `portal.delivery_receipt_refused_by_database` events on the existing logger, with no report content or manifest.
 - **Docs:** `customer_disclosure_authority.md` §17.4, §17.12; INV-PORTAL-DELIVERY-001 extended; `path_to_invariants.yaml` maps 0217.
 - **Not done:** no production access or deployment, no CI or workflow change, no route or contract change, no dependency change. Customer One stays NO_GO; production stays NOT_VERIFIED.
+
+## chore(roadmap): FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 — founder decision D-4 and incident gap registration (authority only)
+
+- **Why:** production incident FG-PRODUCTION-DEPLOYMENT-INCIDENT-001.
+  - The production API has had no healthy deployment since 2026-12-05T18:58Z. Every boot fails with `ReleaseAuthorityError production_target_requires_governance` because Stage C is not active.
+  - Railway auto-deployed main with no health gate.
+  - There were no production database backups.
+  - The identity projection worker used an owner-level credential.
+  - No monitor detected the outage.
+  - The founder decided D-4 on 2026-12-08. Repository policy makes an authorization effective only on the founder-approved merge of its `next_sequence` entry.
+- **Change:**
+  - `customer_one/roadmap_authority.yaml`: FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 moves from `blocked` to `next_sequence` (FOUNDER_AUTHORIZED, engineering and synthetic verification only; every production activation is separately authorized).
+  - `customer_one/customer_one_program.yaml`: the operational item becomes AUTHORIZED and D-4 is recorded as DECIDED.
+  - `customer_one/customer_one_gap_register.json`: C1-GAP-0013 and C1-GAP-0014 become AUTHORIZED with the incident evidence appended; incident gaps C1-GAP-0035..0039 are registered.
+  - Reconciliation note in the Level-2 roadmap; authority tests pin the new bounded state; ROADMAP row; refreshed offline simulation evidence.
+- **Verification:**
+  - `check_customer_one_roadmap.py --work-item FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001` exits 0.
+  - FG-C1-PRODUCTION-VAULT-TRANSIT-001 and the I-4 directive stay blocked.
+  - `check_customer_one_program.py` passes (39 gaps, commercial gate NO_GO).
+- **Not changed:** runtime code, migrations, contracts, workflows and production state. No gap is accepted. Commercial gate NO_GO.

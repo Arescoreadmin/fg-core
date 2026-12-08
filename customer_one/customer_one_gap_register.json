@@ -823,13 +823,13 @@
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
       "assigned_pr": null,
-      "status": "TRIAGED",
+      "status": "AUTHORIZED",
       "independent_acceptance_status": "NOT_STARTED",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
       "owner": "Founder / operator",
       "scope_disposition": "IN_SCOPE",
-      "founder_decision_ref": null,
+      "founder_decision_ref": "D-4",
       "id": "C1-GAP-0013",
       "audit_stream": "A06",
       "secondary_streams": [
@@ -843,7 +843,8 @@
         "customer_one/roadmap_authority.yaml active_objective FG_RESULT_TRUTH_GATE (operational_acceptance OPEN, required_gates)",
         "docs/plans/customer_one_verified_governance_roadmap_20260910.md section 9 (gate status table)",
         "docs/operators/RUNBOOK_INDEX.md (Backup and Restore last verified T1 2026-07-30)",
-        "migrations/postgres/0214_release_authority.sql (current schema head)"
+        "migrations/postgres/0214_release_authority.sql (current schema head)",
+        "~/Projects/frostgate-audits/FG-PRODUCTION-DEPLOYMENT-INCIDENT-001/20261208T174403Z (private incident archive, phases 1-7A): read-only fg_app catalog probe 2026-12-08: ledger head 0214 (214 rows), 0215-0217 absent with no catalog objects; release-authority bootstrap state unreadable to fg_app"
       ],
       "capability_state": "IMPLEMENTED",
       "priority": "P0",
@@ -880,13 +881,13 @@
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
       "assigned_pr": null,
-      "status": "TRIAGED",
+      "status": "AUTHORIZED",
       "independent_acceptance_status": "NOT_STARTED",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
       "owner": "Founder / operator",
       "scope_disposition": "IN_SCOPE",
-      "founder_decision_ref": null,
+      "founder_decision_ref": "D-4",
       "id": "C1-GAP-0014",
       "audit_stream": "A04",
       "classification": "PRODUCTION_ACCEPTANCE_REQUIRED",
@@ -895,7 +896,8 @@
       "description": "Existing open security programs: Railway auto-deploys main (containment not independently verified); production schema and release-authority state after #954/#955 not verified; Stage C (replay register, signing keys, execution attestor, artifact verifier, migrator service, governed bootstrap) not started; runtime credential separation (#953) not verified in production; SECURITY DEFINER remediation, actor attribution and billing/subscription RLS remain preserved requirements. Re-stated, not re-scoped.",
       "source_evidence": [
         "customer_one/customer_one_program.yaml phases C1-01 blockers and preserved_requirements",
-        "PRs #953 (c28a7a678), #954 (0bacd81f8), #955 (4436b1572) merged"
+        "PRs #953 (c28a7a678), #954 (0bacd81f8), #955 (4436b1572) merged",
+        "~/Projects/frostgate-audits/FG-PRODUCTION-DEPLOYMENT-INCIDENT-001/20261208T174403Z (private incident archive, phases 1-7A): auto-deploy without health gate removed the last healthy deployment 2026-12-05T18:58Z; 7 refused deployments; production triggers and branch bindings removed 2026-12-08 (contained, not operationally proven)"
       ],
       "capability_state": "IMPLEMENTED",
       "priority": "P0",
@@ -926,7 +928,8 @@
       ],
       "production_acceptance_status": "NOT_STARTED",
       "remaining_limitations": [
-        "Not re-audited here; carried from canonical program state"
+        "Not re-audited here; carried from canonical program state",
+        "2026-12-08 incident: containment is CONFIGURED (no triggers, no branch bindings, /health/ready gate) but not operationally proven; API runtime still holds FG_DB_MIGRATION_URL and DATABASE_URL; images have no attested provenance; Stage C not active so the API cannot boot"
       ]
     },
     {
@@ -1957,6 +1960,261 @@
       "production_acceptance_status": "NOT_APPLICABLE",
       "remaining_limitations": [],
       "implementation_evidence": []
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
+      "assigned_pr": null,
+      "status": "AUTHORIZED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Founder / operator",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": "D-4",
+      "id": "C1-GAP-0035",
+      "audit_stream": "A04",
+      "classification": "PRODUCTION_ACCEPTANCE_REQUIRED",
+      "milestone": "C1-01",
+      "title": "Identity projection worker ran in production on an owner-level database credential from a stale, unattested branch image",
+      "description": "Production fg-identity-projection-worker (deployment f7b1c09b, image built from feat/auth-role-001c-worker-deployment 347d44651) used FG_DB_URL with username postgres, the owner of every governed table, and auto-deployed from an unprotected feature branch. Worker runtime files are byte-identical to main (#668); the image base is 245 commits behind with no attested provenance. CONTAINED 2026-12-08: trigger removed and deployment removed (graceful); the credential is still configured.",
+      "source_evidence": [
+        "~/Projects/frostgate-audits/FG-PRODUCTION-DEPLOYMENT-INCIDENT-001/20261208T174403Z (private incident archive, phases 1-7A)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P0",
+      "severity": "CRITICAL",
+      "security_impact": "CRITICAL",
+      "security_blocker": true,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Production environment",
+      "dependencies": [
+        "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+      ],
+      "recommended_disposition": "Repair under D-4 with independent and production acceptance",
+      "estimated_effort": "UNKNOWN",
+      "effort_range_days": "not estimated",
+      "effort_confidence": "LOW",
+      "acceptance_criteria": [
+        "Worker runs as a dedicated fg_identity_worker role: no superuser, no BYPASSRLS, no ownership, worker-only outbox policies, column-restricted UPDATE",
+        "Worker deployed only from main by attested digest",
+        "postgres credential removed from worker configuration"
+      ],
+      "required_tests": [
+        "PostgreSQL 16 and 18 restricted-role, tenant isolation, crash, concurrency and adversarial privilege tests"
+      ],
+      "required_evidence": [
+        "Production role and credential evidence",
+        "Attested worker image digest"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [
+        "Synthetic PG16/18 proof of the role design exists (incident phase 6); not implemented in the repository; production unchanged"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
+      "assigned_pr": null,
+      "status": "AUTHORIZED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Founder / operator",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": "D-4",
+      "id": "C1-GAP-0036",
+      "audit_stream": "A06",
+      "classification": "PRODUCTION_ACCEPTANCE_REQUIRED",
+      "milestone": "C1-01",
+      "title": "Production database had no backups; native restore, independent encrypted backup and schedule capacity unverified",
+      "description": "No Railway volume backup or schedule existed for the production Postgres volume before 2026-12-08. Remediated going forward: manual backup 5983f0b3 (recovery point 2026-12-08T20:32:35.886Z, provider terminal status unavailable) and DAILY/WEEKLY/MONTHLY schedules. Restore unverified (BACKUP_CREATED_RESTORE_NOT_VERIFIED); no independent encrypted backup outside Railway; schedule count versus plan limit unverified (BACKUP_RETENTION_CAPACITY_NOT_VERIFIED). PostgreSQL recovery is not full platform recovery.",
+      "source_evidence": [
+        "~/Projects/frostgate-audits/FG-PRODUCTION-DEPLOYMENT-INCIDENT-001/20261208T174403Z (private incident archive, phases 1-7A)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P0",
+      "severity": "CRITICAL",
+      "security_impact": "HIGH",
+      "security_blocker": true,
+      "customer_impact": "CRITICAL",
+      "commercial_blocker": true,
+      "applicable_scope": "Production environment",
+      "dependencies": [
+        "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+      ],
+      "recommended_disposition": "Repair under D-4 with independent and production acceptance",
+      "estimated_effort": "UNKNOWN",
+      "effort_range_days": "not estimated",
+      "effort_confidence": "LOW",
+      "acceptance_criteria": [
+        "Independent encrypted logical backup at a consistent snapshot exists outside Railway with independently held recovery keys",
+        "Isolated restore drill at the current schema passes with same-snapshot completeness proof and measured RTO",
+        "Native backup retention and capacity verified"
+      ],
+      "required_tests": [
+        "Synthetic backup and restore rehearsal with negative tests (done, incident phase 7A)",
+        "Production restore drill"
+      ],
+      "required_evidence": [
+        "Restore drill evidence",
+        "Backup manifest and integrity verification"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [
+        "Synthetic rehearsal PASS only; production extraction (E1) on HOLD"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
+      "assigned_pr": null,
+      "status": "AUTHORIZED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Founder / operator",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": "D-4",
+      "id": "C1-GAP-0037",
+      "audit_stream": "A06",
+      "classification": "PRODUCTION_ACCEPTANCE_REQUIRED",
+      "milestone": "C1-01",
+      "title": "No effective production availability monitoring; prod-auth-smoke reported green while the API was down",
+      "description": "prod-auth-smoke Mode A probes only console.frostgate.ai and reported success after each of six refused production API deployments (2026-12-05..07); deployment failures are GitHub statuses nobody consumes; Railway health checks run at deploy time only. The outage ran about 70 hours without escalation.",
+      "source_evidence": [
+        "~/Projects/frostgate-audits/FG-PRODUCTION-DEPLOYMENT-INCIDENT-001/20261208T174403Z (private incident archive, phases 1-7A)"
+      ],
+      "capability_state": "DEFINED",
+      "priority": "P1",
+      "severity": "HIGH",
+      "security_impact": "MEDIUM",
+      "security_blocker": false,
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Production environment",
+      "dependencies": [
+        "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+      ],
+      "recommended_disposition": "Repair under D-4 with independent and production acceptance",
+      "estimated_effort": "M",
+      "effort_range_days": "not estimated",
+      "effort_confidence": "LOW",
+      "acceptance_criteria": [
+        "Independent API readiness and liveness probes with consecutive-failure classification and founder escalation",
+        "Deployment-failure, unexpected-trigger, backup-freshness and restore-freshness detection",
+        "Unknown state never reported healthy"
+      ],
+      "required_tests": [
+        "Probe classification unit tests",
+        "Synthetic alert-delivery drill"
+      ],
+      "required_evidence": [
+        "Alert delivery verification record"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [
+        "Smoke repair candidate exists; scheduled monitoring not implemented; GitHub schedules are sampling, not continuous monitoring"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
+      "assigned_pr": null,
+      "status": "AUTHORIZED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Founder / operator",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": "D-4",
+      "id": "C1-GAP-0038",
+      "audit_stream": "A04",
+      "classification": "DEFENSE_IN_DEPTH",
+      "milestone": "C1-01",
+      "title": "FORCE ROW LEVEL SECURITY absent on fa_governed_delivery_attempts and fa_governed_delivery_authorizations in production",
+      "description": "Read-only catalog probe (2026-12-08): both tables have RLS enabled but not forced in production (forced in fresh builds). The runtime role fg_app is neither owner nor BYPASSRLS, so tenant policies still apply to it; owner-credential processes are not constrained. Defense-in-depth gap; no customer data exposure demonstrated.",
+      "source_evidence": [
+        "~/Projects/frostgate-audits/FG-PRODUCTION-DEPLOYMENT-INCIDENT-001/20261208T174403Z (private incident archive, phases 1-7A)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P2",
+      "severity": "MEDIUM",
+      "security_impact": "MEDIUM",
+      "security_blocker": false,
+      "customer_impact": "LOW",
+      "commercial_blocker": false,
+      "applicable_scope": "Production environment",
+      "dependencies": [
+        "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+      ],
+      "recommended_disposition": "Repair under D-4 with independent and production acceptance",
+      "estimated_effort": "S",
+      "effort_range_days": "not estimated",
+      "effort_confidence": "LOW",
+      "acceptance_criteria": [
+        "Production catalog shows ENABLE and FORCE RLS on both tables after a governed migration"
+      ],
+      "required_tests": [
+        "Catalog conformance test"
+      ],
+      "required_evidence": [
+        "Production catalog evidence"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [
+        "Same class as the FG-PRODUCTION-RLS-PROOF-001 FORCE drift"
+      ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
+      "assigned_pr": null,
+      "status": "AUTHORIZED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_evidence": [],
+      "owner": "Founder / operator",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": "D-4",
+      "id": "C1-GAP-0039",
+      "audit_stream": "A06",
+      "classification": "PERFORMANCE",
+      "milestone": "C1-01",
+      "title": "Production governance_reports lacks the engagement_id index present in fresh builds",
+      "description": "Read-only catalog probe (2026-12-08): ix_governance_reports_engagement_id (and two redundant single-column indexes) are absent in production because production was built migrations-first; engagement_id-only lookups have no supporting index. Performance only; no correctness impact. Related benign drift: trust_* columns are text in production versus varchar(n) in the ORM (representation difference, documented class in docs/security/FG_FA_RLS_DRIFT_001.md; not a gap).",
+      "source_evidence": [
+        "~/Projects/frostgate-audits/FG-PRODUCTION-DEPLOYMENT-INCIDENT-001/20261208T174403Z (private incident archive, phases 1-7A)"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P3",
+      "severity": "LOW",
+      "security_impact": "NONE",
+      "security_blocker": false,
+      "customer_impact": "LOW",
+      "commercial_blocker": false,
+      "applicable_scope": "Production environment",
+      "dependencies": [
+        "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+      ],
+      "recommended_disposition": "Repair under D-4 with independent and production acceptance",
+      "estimated_effort": "XS",
+      "effort_range_days": "not estimated",
+      "effort_confidence": "LOW",
+      "acceptance_criteria": [
+        "ORM and migration index definitions aligned; production index present after a governed migration"
+      ],
+      "required_tests": [
+        "Schema conformance test"
+      ],
+      "required_evidence": [
+        "Production catalog evidence"
+      ],
+      "production_acceptance_status": "NOT_STARTED",
+      "remaining_limitations": [
+        "Performance only"
+      ]
     }
   ],
   "retired_gaps": [],
