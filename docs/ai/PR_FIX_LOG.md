@@ -27063,3 +27063,15 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **Observability:** structured `portal.delivery_ineligible`, `portal.delivery_listing` (latency, page size, total), `portal.delivery_receipt_replayed` and `portal.delivery_receipt_refused_by_database` events on the existing logger, with no report content or manifest.
 - **Docs:** `customer_disclosure_authority.md` §17.4, §17.12; INV-PORTAL-DELIVERY-001 extended; `path_to_invariants.yaml` maps 0217.
 - **Not done:** no production access or deployment, no CI or workflow change, no route or contract change, no dependency change. Customer One stays NO_GO; production stays NOT_VERIFIED.
+
+## fix(ops): probe production API readiness in prod-auth-smoke Mode A (FG-PRODUCTION-DEPLOYMENT-INCIDENT-001)
+
+- **Why:** `prod-auth-smoke` Mode A probes only `console.frostgate.ai`. It reported success after each of six refused production API deployments between 2026-12-05 and 2026-12-07, while the API answered 502. Gap C1-GAP-0037; REPAIR class, because the false green is a defect.
+- **Change:**
+  - New `tools/testing/production/prod_api_readiness_probe.py`, standard library only.
+    - It probes `/health/live` and `/health/ready` on `api.frostgate.ai` and classifies HEALTHY, DEGRADED, UNAVAILABLE, NOT_VERIFIED or MAINTENANCE.
+    - It exits 0 only for HEALTHY, or during an unexpired, timezone-aware `FG_PROD_MAINTENANCE_UNTIL` window.
+    - It never echoes response bodies, and it never reports an unknown state as healthy.
+  - New `tests/tools/test_prod_api_readiness_probe.py` (18 tests, no network). It covers the incident shape (502/502 → UNAVAILABLE), console HTML (→ NOT_VERIFIED), and malformed, expired or naive maintenance values that must never suppress a failure.
+  - `.github/workflows/prod-auth-smoke.yml` (**CI workflow change**): one new Mode A step runs the probe before the console smoke, so Mode A fails when the API is not ready.
+- **Not changed:** product code, production configuration, secrets and alert routing. Scheduled monitoring is out of scope; it belongs to FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 after D-4.
