@@ -11,6 +11,12 @@
  * signed authorization, exact artifact identity); this view only shows it.
  * Acknowledgment is an explicit POST, never a side effect of viewing or
  * downloading.
+ *
+ * FG-C1-PORTAL-GOVERNED-DELIVERY-INTEGRITY-001 (I-3.1): "Released" means Core's
+ * canonical eligibility decision held at listing time. Any refused download or
+ * acknowledgment re-reads the list from Core, so a stale "Released" state and
+ * its actions do not survive a refusal; the refusal notice (generic, no trust
+ * detail) is kept per delivery across that refresh.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -33,6 +39,7 @@ function deliveryError(e: unknown): string {
     if (e.status === 403) return 'You do not have access to this delivery.';
     if (e.status === 404) return 'This delivery could not be found.';
     if (e.status === 409) return 'This report is not currently available. Contact your assessor.';
+    if (e.status === 503) return 'This delivery cannot be verified right now. Please try again later.';
   }
   return 'Something went wrong. Please try again.';
 }
@@ -49,24 +56,31 @@ function saveBlob(blob: Blob, filename: string) {
 function DeliveryRow({
   engagementId,
   delivery,
+  notice,
+  refreshing,
   onChange,
+  onDenied,
 }: {
   engagementId: string;
   delivery: PortalDelivery;
+  notice: string | null;
+  refreshing: boolean;
   onChange: () => void;
+  onDenied: (deliveryId: string, message: string) => void;
 }) {
   const [busy, setBusy] = useState<'download' | 'ack' | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
   const available = delivery.availability === 'AVAILABLE';
+  const message = notice;
+  const locked = busy !== null || refreshing;
 
   async function download() {
     setBusy('download');
-    setMessage(null);
     try {
       const blob = await portalApi.downloadDelivery(engagementId, delivery.delivery_id);
       saveBlob(blob, `frostgate-assessment-report-v${delivery.report_version}.json`);
     } catch (e) {
-      setMessage(deliveryError(e));
+      // Refusal: record the generic notice and re-read availability from Core.
+      onDenied(delivery.delivery_id, deliveryError(e));
     } finally {
       setBusy(null);
     }
@@ -74,7 +88,6 @@ function DeliveryRow({
 
   async function acknowledge() {
     setBusy('ack');
-    setMessage(null);
     try {
       await portalApi.acknowledgeDelivery(
         engagementId,
@@ -83,7 +96,8 @@ function DeliveryRow({
       );
       onChange();
     } catch (e) {
-      setMessage(deliveryError(e));
+      // Never shown as acknowledged: the list is re-read from Core.
+      onDenied(delivery.delivery_id, deliveryError(e));
     } finally {
       setBusy(null);
     }
@@ -124,7 +138,7 @@ function DeliveryRow({
             type="button"
             className="px-2 py-1 rounded border border-border text-xs hover:bg-surface-3 disabled:opacity-40"
             onClick={download}
-            disabled={busy !== null}
+            disabled={locked}
             aria-busy={busy === 'download'}
           >
             {busy === 'download' ? 'Downloading…' : 'Download report'}
@@ -140,7 +154,7 @@ function DeliveryRow({
               type="button"
               className="px-2 py-1 rounded border border-border text-xs hover:bg-surface-3 disabled:opacity-40"
               onClick={acknowledge}
-              disabled={busy !== null}
+              disabled={locked}
               aria-busy={busy === 'ack'}
             >
               {busy === 'ack' ? 'Recording…' : 'Acknowledge receipt'}
@@ -169,6 +183,7 @@ export function DeliveredReports({ engagementId }: { engagementId: string }) {
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notices, setNotices] = useState<Record<string, string>>({});
   const seqRef = useRef(0);
 
   const load = useCallback(
@@ -199,8 +214,29 @@ export function DeliveredReports({ engagementId }: { engagementId: string }) {
 
   useEffect(() => {
     setOffset(0);
+    setNotices({});
     load(0);
   }, [load]);
+
+  const refresh = useCallback(() => load(offset), [load, offset]);
+  const onDenied = useCallback(
+    (deliveryId: string, message: string) => {
+      setNotices((prev) => ({ ...prev, [deliveryId]: message }));
+      refresh();
+    },
+    [refresh],
+  );
+  const onChange = useCallback(
+    (deliveryId: string) => {
+      setNotices((prev) => {
+        const next = { ...prev };
+        delete next[deliveryId];
+        return next;
+      });
+      refresh();
+    },
+    [refresh],
+  );
 
   if (!loading && !error && total === 0) return null;
 
@@ -209,20 +245,25 @@ export function DeliveredReports({ engagementId }: { engagementId: string }) {
       <h2 id="delivered-reports-heading" className="text-base font-semibold text-foreground">
         Delivered to you
       </h2>
-      {loading && <div className="h-16 rounded border border-border bg-surface-2 animate-pulse" aria-busy="true" />}
+      {loading && items.length === 0 && (
+        <div className="h-16 rounded border border-border bg-surface-2 animate-pulse" aria-busy="true" />
+      )}
       {error && !loading && (
         <div className="rounded border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200" role="alert">
           {error}
         </div>
       )}
-      {!loading && items.length > 0 && (
-        <ul className="space-y-2">
+      {items.length > 0 && (
+        <ul className="space-y-2" aria-busy={loading}>
           {items.map((d) => (
             <DeliveryRow
               key={d.delivery_id}
               engagementId={engagementId}
               delivery={d}
-              onChange={() => load(offset)}
+              notice={notices[d.delivery_id] ?? null}
+              refreshing={loading}
+              onChange={() => onChange(d.delivery_id)}
+              onDenied={onDenied}
             />
           ))}
         </ul>
