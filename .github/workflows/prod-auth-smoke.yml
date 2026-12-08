@@ -102,6 +102,17 @@ jobs:
       - name: Install dependencies
         run: pip install requests
 
+      # FG-PRODUCTION-DEPLOYMENT-INCIDENT-001: the console check alone stayed green
+      # while the production API was down. Probe the API directly; only HEALTHY (or a
+      # declared, unexpired maintenance window) passes.
+      - name: Production API readiness (must not be masked by console health)
+        env:
+          FG_PROD_API_URL: https://api.frostgate.ai
+          FG_PROD_MAINTENANCE_UNTIL: ${{ vars.FG_PROD_MAINTENANCE_UNTIL || '' }}
+        run: |
+          set -euo pipefail
+          python tools/testing/production/prod_api_readiness_probe.py | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Run Mode A — public production smoke
         id: smoke_run
         env:
