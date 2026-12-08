@@ -4,9 +4,20 @@ import hashlib
 import hmac
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from api.auth_scopes import mint_key
+
+
+@pytest.fixture(autouse=True)
+def _isolated_policy_drift_artifact(monkeypatch, tmp_path) -> None:
+    # Keep the server-derived policy_change_event independent of any inherited
+    # FG_POLICY_DRIFT_ARTIFACT or working-directory drift artifact.
+    monkeypatch.setenv(
+        "FG_POLICY_DRIFT_ARTIFACT",
+        str(tmp_path / "policy-drift-isolated" / "policy-drift.json"),
+    )
 
 
 def _sign(payload: dict[str, object], secret: str) -> str:
@@ -106,3 +117,86 @@ def test_tenant_bound_key_reads_own_runs(build_app, monkeypatch) -> None:
     key = mint_key("control-plane:read", tenant_id="tenant-test")
     resp = client.get("/control/testing/runs", headers={"X-API-Key": key})
     assert resp.status_code == 200
+
+
+def _signed_headers(key: str, payload: dict[str, object], tenant: str) -> dict:
+    return {
+        "X-API-Key": key,
+        "x-fg-internal-token": "internal-test-token",
+        "x-github-run-id": "999",
+        "x-fg-signature": _sign(_canonical(payload, tenant), "ct-secret"),
+    }
+
+
+def test_tenant_cannot_register_runs_under_another_tenant(
+    build_app, monkeypatch
+) -> None:
+    client = _client(build_app, monkeypatch)
+    key_a = mint_key("control-plane:admin", tenant_id="tenant-a")
+    reader_b = mint_key("control-plane:read", tenant_id="tenant-b")
+    payload = _payload()
+
+    spoofed_header = client.post(
+        "/control/testing/runs/register",
+        json=payload,
+        headers={
+            **_signed_headers(key_a, payload, "tenant-b"),
+            "X-Tenant-Id": "tenant-b",
+        },
+    )
+    assert spoofed_header.status_code == 403
+    assert spoofed_header.json()["detail"] == "tenant mismatch"
+
+    body_claim = client.post(
+        "/control/testing/runs/register",
+        json={**payload, "tenant_id": "tenant-b"},
+        headers=_signed_headers(key_a, payload, "tenant-b"),
+    )
+    assert body_claim.status_code == 400
+    assert body_claim.json()["detail"]["unknown"] == ["tenant_id"]
+
+    signed_for_b = client.post(
+        "/control/testing/runs/register",
+        json=payload,
+        headers=_signed_headers(key_a, payload, "tenant-b"),
+    )
+    assert signed_for_b.status_code == 403
+    assert signed_for_b.json()["detail"] == "signature_invalid"
+
+    listed_b = client.get("/control/testing/runs", headers={"X-API-Key": reader_b})
+    assert listed_b.status_code == 200
+    assert listed_b.json()["runs"] == []
+
+
+def test_tenant_cannot_read_other_tenant_run_detail(build_app, monkeypatch) -> None:
+    client = _client(build_app, monkeypatch)
+    key_a = mint_key("control-plane:admin", "control-plane:read", tenant_id="tenant-a")
+    key_b = mint_key("control-plane:read", tenant_id="tenant-b")
+    run_id = _register(client, key_a, "tenant-a")
+
+    own = client.get(f"/control/testing/runs/{run_id}", headers={"X-API-Key": key_a})
+    assert own.status_code == 200
+    other = client.get(f"/control/testing/runs/{run_id}", headers={"X-API-Key": key_b})
+    assert other.status_code == 404
+
+
+def test_spoofed_tenant_header_cannot_read_other_tenant_runs(
+    build_app, monkeypatch
+) -> None:
+    client = _client(build_app, monkeypatch)
+    key_a = mint_key("control-plane:admin", "control-plane:read", tenant_id="tenant-a")
+    key_b = mint_key("control-plane:read", tenant_id="tenant-b")
+    run_id = _register(client, key_a, "tenant-a")
+
+    spoofed = client.get(
+        "/control/testing/runs",
+        headers={"X-API-Key": key_b, "X-Tenant-Id": "tenant-a"},
+    )
+    assert spoofed.status_code == 403
+    assert spoofed.json()["detail"] == "tenant mismatch"
+    spoofed_detail = client.get(
+        f"/control/testing/runs/{run_id}",
+        headers={"X-API-Key": key_b, "X-Tenant-Id": "tenant-a"},
+    )
+    assert spoofed_detail.status_code == 403
+    assert spoofed_detail.json()["detail"] == "tenant mismatch"
