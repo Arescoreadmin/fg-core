@@ -52,3 +52,23 @@ test('coverage view displays canonical collection gaps and does not infer a perc
   assert.match(page, /coverage\.limitations\) \? coverage\.limitations\.length/);
   assert.match(page, /listReports\(engagementId/);
 });
+
+test('I-3.1: delivered reports re-read availability from Core after any refused action', () => {
+  const ui = read('app/reports/DeliveredReports.tsx');
+  // Download and acknowledgment refusals both route through onDenied, which
+  // records the generic notice and refreshes the list from Core.
+  assert.equal((ui.match(/onDenied\(delivery\.delivery_id, deliveryError\(e\)\)/g) || []).length, 2);
+  assert.match(ui, /setNotices\(\(prev\) => \(\{ \.\.\.prev, \[deliveryId\]: message \}\)\);\s*refresh\(\);/);
+  // Actions exist only for AVAILABLE deliveries and are locked during a refresh.
+  assert.match(ui, /const locked = busy !== null \|\| refreshing;/);
+  assert.doesNotMatch(ui, /disabled=\{busy !== null\}/);
+  assert.match(ui, /\{available && \(\s*<button/);
+  // A refused acknowledgment is never shown as acknowledged locally.
+  assert.doesNotMatch(ui, /acknowledged: true/);
+});
+
+test('I-3.1: delivery refusal copy stays generic (no trust detail)', () => {
+  const ui = read('app/reports/DeliveredReports.tsx');
+  assert.match(ui, /e\.status === 503\) return 'This delivery cannot be verified right now/);
+  assert.doesNotMatch(ui, /signature|TRUST_ENFORCEMENT|provenance|e\.code/);
+});

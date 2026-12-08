@@ -60,5 +60,7 @@ migrations/postgres/0215_governance_report_jsonb_integrity.sql:
   - "INV-REPORT-JSONB-001"
 migrations/postgres/0216_governed_delivery_receipts.sql:
   - "INV-PORTAL-DELIVERY-001"
+migrations/postgres/0217_governed_delivery_integrity.sql:
+  - "INV-PORTAL-DELIVERY-001"
 api/db_models_field_assessment.py:
   - "INV-PORTAL-DELIVERY-001"
