@@ -3,11 +3,26 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import re
+from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from api.auth_scopes import mint_key
+
+
+@pytest.fixture(autouse=True)
+def _isolated_policy_drift_artifact(monkeypatch, tmp_path) -> Path:
+    # The register route reads FG_POLICY_DRIFT_ARTIFACT (default: the
+    # working-directory-relative artifacts/testing/policy-drift.json). Point it
+    # at a private, absent path so no inherited variable or local drift
+    # artifact can change the server-derived policy_change_event. Tests that
+    # need an artifact set their own after this fixture.
+    path = tmp_path / "policy-drift-isolated" / "policy-drift.json"
+    monkeypatch.setenv("FG_POLICY_DRIFT_ARTIFACT", str(path))
+    return path
 
 
 def _sign(payload: dict[str, object], secret: str) -> str:
@@ -177,3 +192,141 @@ def test_register_rejects_bad_signature(build_app, monkeypatch) -> None:
         },
     )
     assert r.status_code == 403
+
+
+# --- FG-TEST-POLICY-DRIFT-HERMETICITY-001: policy-drift artifact matrix -------
+
+
+def _write_artifact(path: Path, policy_changed: bool) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"policy_changed": policy_changed}), encoding="utf-8")
+    return path
+
+
+def _register_signed(
+    client: TestClient,
+    key: str,
+    *,
+    payload_flag: bool,
+    signed_flag: bool,
+    signature: str | None = None,
+):
+    payload = _payload()
+    payload["policy_change_event"] = payload_flag
+    canonical = _canonical_for_signing(
+        {**payload, "policy_change_event": signed_flag}, "tenant-a"
+    )
+    return client.post(
+        "/control/testing/runs/register",
+        json=payload,
+        headers={
+            "X-API-Key": key,
+            "x-fg-internal-token": "internal-test-token",
+            "x-github-run-id": "999",
+            "x-fg-signature": signature or _sign(canonical, "ct-secret"),
+        },
+    )
+
+
+def _tenant_a_runs(client: TestClient) -> list[dict[str, object]]:
+    reader = mint_key("control-plane:read", tenant_id="tenant-a")
+    listed = client.get("/control/testing/runs", headers={"X-API-Key": reader})
+    assert listed.status_code == 200
+    return listed.json()["runs"]
+
+
+def test_default_policy_drift_artifact_is_private_and_absent(
+    _isolated_policy_drift_artifact: Path, tmp_path: Path
+) -> None:
+    configured = Path(os.environ["FG_POLICY_DRIFT_ARTIFACT"])
+    assert configured == _isolated_policy_drift_artifact
+    assert configured.is_relative_to(tmp_path)
+    assert not configured.exists()
+
+
+def test_registration_ignores_true_drift_artifact_in_working_directory(
+    build_app, monkeypatch, tmp_path
+) -> None:
+    workdir = tmp_path / "checkout"
+    _write_artifact(workdir / "artifacts" / "testing" / "policy-drift.json", True)
+    monkeypatch.chdir(workdir)
+    client = _client(build_app, monkeypatch)
+    key = mint_key("control-plane:admin", tenant_id="tenant-a")
+
+    r = _register_signed(client, key, payload_flag=False, signed_flag=False)
+
+    assert r.status_code == 200, r.text
+
+
+def test_true_artifact_rejects_request_signed_without_policy_change(
+    build_app, monkeypatch, tmp_path
+) -> None:
+    artifact = _write_artifact(tmp_path / "drift" / "policy-drift.json", True)
+    monkeypatch.setenv("FG_POLICY_DRIFT_ARTIFACT", str(artifact))
+    client = _client(build_app, monkeypatch)
+    key = mint_key("control-plane:admin", tenant_id="tenant-a")
+
+    r = _register_signed(client, key, payload_flag=False, signed_flag=False)
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "signature_invalid"
+    assert _tenant_a_runs(client) == []
+
+
+def test_true_artifact_accepts_request_signed_with_policy_change(
+    build_app, monkeypatch, tmp_path
+) -> None:
+    artifact = _write_artifact(tmp_path / "drift" / "policy-drift.json", True)
+    monkeypatch.setenv("FG_POLICY_DRIFT_ARTIFACT", str(artifact))
+    client = _client(build_app, monkeypatch)
+    key = mint_key("control-plane:admin", tenant_id="tenant-a")
+
+    r = _register_signed(client, key, payload_flag=True, signed_flag=True)
+
+    assert r.status_code == 200, r.text
+    assert [row["run_id"] for row in _tenant_a_runs(client)] == [r.json()["run_id"]]
+
+
+def test_false_artifact_accepts_request_signed_without_policy_change(
+    build_app, monkeypatch, tmp_path
+) -> None:
+    artifact = _write_artifact(tmp_path / "drift" / "policy-drift.json", False)
+    monkeypatch.setenv("FG_POLICY_DRIFT_ARTIFACT", str(artifact))
+    client = _client(build_app, monkeypatch)
+    key = mint_key("control-plane:admin", tenant_id="tenant-a")
+
+    r = _register_signed(client, key, payload_flag=False, signed_flag=False)
+
+    assert r.status_code == 200, r.text
+
+
+def test_false_artifact_refuses_signed_policy_change_claim(
+    build_app, monkeypatch, tmp_path
+) -> None:
+    artifact = _write_artifact(tmp_path / "drift" / "policy-drift.json", False)
+    monkeypatch.setenv("FG_POLICY_DRIFT_ARTIFACT", str(artifact))
+    client = _client(build_app, monkeypatch)
+    key = mint_key("control-plane:admin", tenant_id="tenant-a")
+
+    r = _register_signed(client, key, payload_flag=True, signed_flag=True)
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "policy_change_event_unverified"
+    assert _tenant_a_runs(client) == []
+
+
+def test_failed_signature_persists_no_run(build_app, monkeypatch) -> None:
+    client = _client(build_app, monkeypatch)
+    key = mint_key("control-plane:admin", tenant_id="tenant-a")
+
+    r = _register_signed(
+        client,
+        key,
+        payload_flag=False,
+        signed_flag=False,
+        signature="sha256=" + "0" * 64,
+    )
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "signature_invalid"
+    assert _tenant_a_runs(client) == []

@@ -1,3 +1,13 @@
+## fix(testing): FG-TEST-POLICY-DRIFT-HERMETICITY-001 — isolate policy-drift artifacts in signed testing-run API tests
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED (defect repair). Founder Phase 4 approval, 2026-12-08. Separate from I-3.1; does not resolve A33.
+- **Defect:** `register_run_summary` derives `policy_change_event` from `FG_POLICY_DRIFT_ARTIFACT` (default: working-directory-relative `artifacts/testing/policy-drift.json`) and verifies the HMAC over that server-derived value. `tests/control_plane/test_testing_runs_api.py` and `tests/security/test_testing_runs_rls.py` signed `false` and did not isolate the artifact. After a local `check_policy_drift.py` run on a branch that changes policy files (`policy_changed: true`), `codex_gates.sh` failed both with 403 `signature_invalid` before the tenant assertion ran. CI is not exposed (the drift check runs after `make fg-fast`; `lane_runner.py` uses a sentinel).
+- **Fix (tests only):** an autouse fixture in both modules points `FG_POLICY_DRIFT_ARTIFACT` at an absent path under the test's own `tmp_path`. No production, signature, tenant-authorization, policy-file or gate-script change.
+- **Regression matrix (10 tests added, 16 in the two modules):** private absent default; working-directory true artifact ignored; true artifact + signed false → 403 `signature_invalid` and nothing persisted; true + signed true → 200; false + signed false → 200; false + signed true → 403 `policy_change_event_unverified`; bad signature persists nothing; cross-tenant registration (spoofed header 403, body `tenant_id` 400, signature for another tenant 403); cross-tenant detail 404; spoofed-header list and detail 403.
+- **Contract test (required-tests gate):** editing `tests/control_plane/**` requires a contract-category test update (`ownership_map.yaml`, owner `control_plane`). `tests/security/test_testing_runs_register_contract.py` (6 tests) pins the register request contract the fix relies on: the exact required field set, `policy_change_event` optional, missing fields and server-owned fields (`tenant_id`, `run_id`, `canonical_payload_hash`) rejected with 400.
+- **Evidence:** default, hostile (inherited variable + working-directory true artifact), reversed order and single-test runs all 16/16. Mutation: baseline valid; removing the isolation, trusting the client flag, removing signature verification and removing the tenant detail filter are all KILLED.
+- **Recorded, not fixed:** a non-object JSON drift artifact returns 500 (fail-closed in effect, wrong status); testing-runs persistence is SQLite with application-level tenant filtering only (FG-TESTING-RUNS-PERSISTENCE-AUTHORITY-001, finding only).
+
 ## chore(roadmap): FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 — reconcile the Customer One audit with the roadmap authority
 
 - **Authorization:** `check_customer_one_roadmap.py --work-item FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001` → BLOCKED (fail-closed: unlisted). Prepared under the plan's §8 authority-change process, like #958; effective only on the founder-approved merge. Authority and roadmap only: no runtime, migration or workflow change, and no production access.
@@ -27063,6 +27073,26 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **Observability:** structured `portal.delivery_ineligible`, `portal.delivery_listing` (latency, page size, total), `portal.delivery_receipt_replayed` and `portal.delivery_receipt_refused_by_database` events on the existing logger, with no report content or manifest.
 - **Docs:** `customer_disclosure_authority.md` §17.4, §17.12; INV-PORTAL-DELIVERY-001 extended; `path_to_invariants.yaml` maps 0217.
 - **Not done:** no production access or deployment, no CI or workflow change, no route or contract change, no dependency change. Customer One stays NO_GO; production stays NOT_VERIFIED.
+
+## chore(roadmap): FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 — founder decision D-4 and incident gap registration (authority only)
+
+- **Why:** production incident FG-PRODUCTION-DEPLOYMENT-INCIDENT-001.
+  - The production API has had no healthy deployment since 2026-12-05T18:58Z. Every boot fails with `ReleaseAuthorityError production_target_requires_governance` because Stage C is not active.
+  - Railway auto-deployed main with no health gate.
+  - There were no production database backups.
+  - The identity projection worker used an owner-level credential.
+  - No monitor detected the outage.
+  - The founder decided D-4 on 2026-12-08. Repository policy makes an authorization effective only on the founder-approved merge of its `next_sequence` entry.
+- **Change:**
+  - `customer_one/roadmap_authority.yaml`: FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 moves from `blocked` to `next_sequence` (FOUNDER_AUTHORIZED, engineering and synthetic verification only; every production activation is separately authorized).
+  - `customer_one/customer_one_program.yaml`: the operational item becomes AUTHORIZED and D-4 is recorded as DECIDED.
+  - `customer_one/customer_one_gap_register.json`: C1-GAP-0013 and C1-GAP-0014 become AUTHORIZED with the incident evidence appended; incident gaps C1-GAP-0035..0039 are registered.
+  - Reconciliation note in the Level-2 roadmap; authority tests pin the new bounded state; ROADMAP row; refreshed offline simulation evidence.
+- **Verification:**
+  - `check_customer_one_roadmap.py --work-item FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001` exits 0.
+  - FG-C1-PRODUCTION-VAULT-TRANSIT-001 and the I-4 directive stay blocked.
+  - `check_customer_one_program.py` passes (39 gaps, commercial gate NO_GO).
+- **Not changed:** runtime code, migrations, contracts, workflows and production state. No gap is accepted. Commercial gate NO_GO.
 
 ## fix(ops): probe production API readiness in prod-auth-smoke Mode A (FG-PRODUCTION-DEPLOYMENT-INCIDENT-001)
 
