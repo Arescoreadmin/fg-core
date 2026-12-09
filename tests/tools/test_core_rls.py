@@ -976,3 +976,86 @@ def test_risk_acceptance_added_unconditional_permissive_policy_is_caught(tmp_pat
     )
     failures = check_core_rls.fail_open_policy_failures(_history(tmp_path, extra=extra))
     assert "FAIL_CLOSED_POLICY_SET" in _codes(failures)
+
+
+# ── FG-C1-IDENTITY-WORKER-RESTRICTED-ROLE-001: role-bound policy registry ──
+_WORKER_MIGRATION = check_core_rls.IDENTITY_WORKER_MIGRATION
+
+
+def test_role_bound_registry_passes_on_actual_migrations():
+    assert (
+        check_core_rls.role_bound_policy_failures(check_core_rls.MIGRATIONS_DIR) == []
+    )
+
+
+def test_role_bound_registry_names_exactly_the_0218_worker_policies():
+    assert set(check_core_rls.ROLE_BOUND_POLICIES) == {
+        ("identity_projection_outbox", "identity_projection_outbox_worker_select"),
+        ("identity_projection_outbox", "identity_projection_outbox_worker_update"),
+    }
+    for body in check_core_rls.ROLE_BOUND_POLICIES.values():
+        assert "fg_identity_worker" in body
+        assert "insert" not in body and "delete" not in body and " all " not in body
+
+
+def test_unregistered_role_bound_policy_fails(tmp_path):
+    extra = (
+        "CREATE POLICY tenant_users_backdoor ON tenant_users\n"
+        "    AS PERMISSIVE FOR SELECT USING (current_user = 'fg_app');\n"
+    )
+    failures = check_core_rls.role_bound_policy_failures(
+        _history(tmp_path, extra=extra)
+    )
+    assert _codes(failures) == {"ROLE_BOUND_UNREGISTERED"}
+
+
+@pytest.mark.parametrize("fn", ["session_user", "CURRENT_ROLE"])
+def test_other_session_identity_functions_are_also_role_bound(tmp_path, fn):
+    extra = (
+        f"CREATE POLICY tenant_users_backdoor ON tenant_users\n"
+        f"    FOR SELECT USING ({fn} = 'fg_identity_worker');\n"
+    )
+    failures = check_core_rls.role_bound_policy_failures(
+        _history(tmp_path, extra=extra)
+    )
+    assert _codes(failures) == {"ROLE_BOUND_UNREGISTERED"}
+
+
+def test_widened_worker_policy_fails(tmp_path):
+    extra = (
+        "DROP POLICY IF EXISTS identity_projection_outbox_worker_update"
+        " ON identity_projection_outbox;\n"
+        "CREATE POLICY identity_projection_outbox_worker_update"
+        " ON identity_projection_outbox\n"
+        "    AS PERMISSIVE FOR ALL USING (current_user = 'fg_identity_worker')"
+        " WITH CHECK (current_user = 'fg_identity_worker');\n"
+    )
+    failures = check_core_rls.role_bound_policy_failures(
+        _history(tmp_path, extra=extra)
+    )
+    assert _codes(failures) == {"ROLE_BOUND_ALTERED"}
+
+
+def test_dropped_worker_policy_is_reported_missing(tmp_path):
+    extra = (
+        "DROP POLICY IF EXISTS identity_projection_outbox_worker_select"
+        " ON identity_projection_outbox;\n"
+    )
+    failures = check_core_rls.role_bound_policy_failures(
+        _history(tmp_path, extra=extra)
+    )
+    assert _codes(failures) == {"ROLE_BOUND_MISSING"}
+
+
+def test_history_before_0218_has_no_role_bound_policies(tmp_path):
+    d = _history(tmp_path, without={_WORKER_MIGRATION})
+    assert check_core_rls.role_bound_policy_failures(d) == []
+
+
+def test_worker_policies_are_not_fail_open_patterns():
+    final = check_core_rls.final_policies(check_core_rls.MIGRATIONS_DIR)
+    for key in check_core_rls.ROLE_BOUND_POLICIES:
+        fname, body = final[key]
+        assert fname == _WORKER_MIGRATION
+        for pattern in check_core_rls._FAIL_OPEN_PATTERNS.values():
+            assert not pattern.search(body)

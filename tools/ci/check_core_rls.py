@@ -180,6 +180,57 @@ _FAIL_OPEN_PATTERNS: dict[str, re.Pattern[str]] = {
 # reason; the set is empty after migration 0210 and should stay that way.
 _FAIL_OPEN_ACKNOWLEDGED: dict[tuple[str, str], str] = {}
 
+# FG-C1-IDENTITY-WORKER-RESTRICTED-ROLE-001 (C1-GAP-0035) — role-bound policies.
+# A policy keyed on the session identity (current_user / session_user /
+# current_role) grants a named role access without a tenant context, which the
+# semantic catalog guard cannot see (it evaluates predicates as the superuser).
+# Every such policy must therefore be registered here with its exact
+# (whitespace-normalised, case-insensitive) body. Migration 0218 adds the only
+# two: the identity projection worker drains the outbox for every tenant, and
+# column-level grants (scripts/postgres/provision_identity_worker_role.sql)
+# keep the tenant, subject and role columns immutable.
+_ROLE_IDENTITY_RE = re.compile(
+    r"\b(?:current_user|session_user|current_role)\b", re.IGNORECASE
+)
+IDENTITY_WORKER_MIGRATION = "0218_identity_worker_outbox_access.sql"
+ROLE_BOUND_POLICIES: dict[tuple[str, str], str] = {
+    (
+        "identity_projection_outbox",
+        "identity_projection_outbox_worker_select",
+    ): "as permissive for select using (current_user = 'fg_identity_worker')",
+    (
+        "identity_projection_outbox",
+        "identity_projection_outbox_worker_update",
+    ): (
+        "as permissive for update using (current_user = 'fg_identity_worker')"
+        " with check (current_user = 'fg_identity_worker')"
+    ),
+}
+
+
+def _normalise_policy_body(body: str) -> str:
+    return " ".join(body.split()).lower()
+
+
+def role_bound_policy_failures(migrations_dir: Path) -> list[str]:
+    """Unregistered or altered role-bound policies, and registered ones missing."""
+    final = final_policies(migrations_dir)
+    failures: list[str] = []
+    for (table, policy), (fname, body) in sorted(final.items()):
+        if not _ROLE_IDENTITY_RE.search(body):
+            continue
+        expected = ROLE_BOUND_POLICIES.get((table, policy))
+        if expected is None:
+            failures.append(f"ROLE_BOUND_UNREGISTERED    {table}.{policy} ({fname})")
+        elif _normalise_policy_body(body) != expected:
+            failures.append(f"ROLE_BOUND_ALTERED         {table}.{policy} ({fname})")
+    if (migrations_dir / IDENTITY_WORKER_MIGRATION).exists():
+        for table, policy in sorted(ROLE_BOUND_POLICIES):
+            if (table, policy) not in final:
+                failures.append(f"ROLE_BOUND_MISSING         {table}.{policy}")
+    return failures
+
+
 # Tables repaired by 0210: the final state must be exactly the corrected
 # permissive policy plus the <table>_tenant_fail_closed RESTRICTIVE guard,
 # both with WITH CHECK. tests/test_rls_fail_closed_postgres.py proves the
@@ -558,6 +609,7 @@ def main() -> int:
                 " (uses app.current_tenant_id; must use app.tenant_id)"
             )
     failures.extend(fail_open_policy_failures(MIGRATIONS_DIR))
+    failures.extend(role_bound_policy_failures(MIGRATIONS_DIR))
     first_created = first_created_in(MIGRATIONS_DIR)
     for table in sorted(tables_with_tenant):
         if _is_excluded(table, first_created):

@@ -9666,3 +9666,18 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - A maintenance declaration suppresses failure only if it is unexpired and timezone-aware. Malformed values never suppress a failure. Response bodies are classified but never logged.
 
 **Not changed:** Mode B (authenticated), production configuration, secrets, alert routing, scheduled monitoring, production state (NOT_VERIFIED), commercial gate (NO_GO).
+
+## 2026-12-08 - fix(security): identity projection worker on a restricted database role (FG-C1-IDENTITY-WORKER-RESTRICTED-ROLE-001, C1-GAP-0035)
+
+**Scope:**
+- `.github/workflows/ci.yml`: the PostgreSQL 16 and 18 migration-replay steps also run `tests/test_identity_worker_role_postgres.py`. No other job, trigger, permission or secret change.
+- `tools/ci/check_core_rls.py`: new role-bound policy registry. Any policy keyed on `current_user`, `session_user` or `current_role` must be registered with its exact body. Only the two 0218 worker policies are registered. Altered or missing registered policies fail.
+- Migration 0218 (worker SELECT/UPDATE policies bound to `fg_identity_worker`), operator script `scripts/postgres/provision_identity_worker_role.sql`, worker startup role guard in `admin_gateway/identity/worker_main.py`.
+
+**Security effect:**
+- The worker can run without the database owner credential. Its role holds SELECT on the outbox and UPDATE on five status columns only. It cannot insert, delete, change tenant/subject/role/revision columns, read other tables, run DDL or change roles.
+- The worker refuses to start on PostgreSQL as any other role or as a superuser, BYPASSRLS, CREATEROLE or CREATEDB role.
+- The runtime role's tenant isolation on the outbox is unchanged.
+- The semantic fail-open guard evaluates policies as the superuser and cannot see role-bound grants, so the static registry makes every such grant explicit.
+
+**Not changed:** production roles, credentials and deployments (no production action), the 0184 tenant policy, production state (NOT_VERIFIED), commercial gate (NO_GO).

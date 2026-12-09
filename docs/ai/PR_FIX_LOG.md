@@ -27105,3 +27105,46 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - New `tests/tools/test_prod_api_readiness_probe.py` (18 tests, no network). It covers the incident shape (502/502 → UNAVAILABLE), console HTML (→ NOT_VERIFIED), and malformed, expired or naive maintenance values that must never suppress a failure.
   - `.github/workflows/prod-auth-smoke.yml` (**CI workflow change**): one new Mode A step runs the probe before the console smoke, so Mode A fails when the API is not ready.
 - **Not changed:** product code, production configuration, secrets and alert routing. Scheduled monitoring is out of scope; it belongs to FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 after D-4.
+
+## fix(security): FG-C1-IDENTITY-WORKER-RESTRICTED-ROLE-001 — identity projection worker on a restricted database role (C1-GAP-0035)
+
+- **Why:** incident FG-PRODUCTION-DEPLOYMENT-INCIDENT-001 found the identity projection worker connected as the database owner (`postgres`). It worked only because the owner bypasses RLS:
+  - `identity_projection_outbox` has ENABLE + FORCE RLS and one tenant policy (0184).
+  - The worker drains every tenant and never binds `app.tenant_id`, so a restricted role would see zero rows and silently project nothing.
+- **Change:**
+  - Migration **0218** (`0218_identity_worker_outbox_access.sql`): two PERMISSIVE policies, SELECT and UPDATE, bound to `current_user = 'fg_identity_worker'`.
+    - There is no INSERT or DELETE policy.
+    - It does not reference the role object, so it needs no CREATEROLE and builds the same catalog everywhere.
+    - Declares `schema_compatibility ('0218', '0214')`.
+    - The number was checked as unallocated on main, all local and remote branches, and open PRs.
+  - `scripts/postgres/provision_identity_worker_role.sql` (operator-run, idempotent, `--single-transaction`):
+    - Creates `fg_identity_worker` as NOLOGIN, NOSUPERUSER, NOBYPASSRLS, NOCREATEDB, NOCREATEROLE, NOINHERIT and NOREPLICATION.
+    - Strips any earlier grant, then grants USAGE on public, SELECT on the outbox and UPDATE on five status columns only.
+    - Verifies attributes, ownership, memberships, default privileges and the exact privilege set, and raises on any extra.
+    - Login and password are a separate secret-store step that is never recorded.
+  - `admin_gateway/identity/worker_main.py`:
+    - `assert_restricted_worker_role` refuses PostgreSQL startup (exit 1, no role name logged) unless the role is `fg_identity_worker` with no SUPERUSER, BYPASSRLS, CREATEROLE or CREATEDB. An unverifiable role also fails closed.
+    - Fixes a pre-existing defect. A function-local `datetime` import made `_query_backlog` raise `UnboundLocalError` on PostgreSQL datetimes, so the backlog metric was always unreported in production.
+  - `tools/ci/check_core_rls.py` (**CI tool change**): role-bound policy registry (`ROLE_BOUND_UNREGISTERED`, `ROLE_BOUND_ALTERED`, `ROLE_BOUND_MISSING`). The semantic fail-open guard evaluates predicates as the superuser and cannot see role-bound grants.
+  - `.github/workflows/ci.yml` (**CI workflow change**): the PG16 and PG18 replay steps run `tests/test_identity_worker_role_postgres.py`.
+  - `INV-IDENTITY-WORKER-001` plus path mappings. The worker deployment guide drops the `DATABASE_URL` owner reference and documents the operator procedure. SOC entry.
+- **Tests:**
+  - `tests/test_identity_worker_role_postgres.py` runs the real worker code on the restricted role:
+    - catalog shape;
+    - exact privileges;
+    - provisioning idempotence, stripping of earlier grants and refusal of role memberships;
+    - every-tenant projection;
+    - idempotent and duplicate revisions, and newer revisions;
+    - the failure retry path;
+    - crash after claim, and crash after the external write with no duplicate PATCH;
+    - three concurrent workers each projecting a row exactly once;
+    - backlog and permanent-row queries;
+    - the role guard on real PostgreSQL;
+    - graceful `run_worker` shutdown and a mid-pass interruption;
+    - the runtime role's tenant isolation and that it cannot SET ROLE to the worker;
+    - 24 adversarial refusals (SQLSTATE 42501, nothing changed);
+    - a no-grant-option check;
+    - previous-artifact compatibility.
+  - `tests/test_identity_worker_role_guard.py`: role guard and backlog datetime regression.
+  - `tests/tools/test_core_rls.py`: 8 registry tests.
+- **Not changed:** production roles, credentials, deployments and the worker service (no production action). The 0184 tenant policy. Production NOT_VERIFIED; commercial gate NO_GO.
