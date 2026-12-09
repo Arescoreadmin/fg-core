@@ -58,6 +58,9 @@ MINIMUM_REQUIRED_CONTEXTS = {
 }
 WRITE_SCOPE_ALLOWLIST = {
     ("release-images.yml", "build-and-push", "packages"),
+    # Stage C1 (D-4): build provenance for the exact pushed image digests.
+    ("release-images.yml", "build-and-push", "id-token"),
+    ("release-images.yml", "build-and-push", "attestations"),
     ("frontend-dependency-security.yml", "durable-finding", "issues"),
     ("repo-security-drift.yml", "record-drift", "issues"),
 }
