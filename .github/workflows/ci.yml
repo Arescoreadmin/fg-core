@@ -1041,8 +1041,7 @@ jobs:
       - name: Install minisign
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends minisign
+          DEBIAN_FRONTEND=noninteractive bash tools/ci/ensure_apt_packages.sh minisign
           minisign -V || true
 
       - name: Verify signature

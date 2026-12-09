@@ -27190,6 +27190,35 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - Tests: `tests/test_release_attestation_workflow.py` (16), covering the wrapper policy and negative control, minimal per-job permissions, the pinned action bound to the pushed digests, step order and the verification step. Three mutations (negative control removed, unavailable accepted as a refusal, extra write scope) were each caught.
   - Limits: no real attestation exists yet. The first one is produced by the first release-images run on `main` after merge, which also confirms the certificate field names. Revocation and environment binding stay with the signed release approval and Stage C2.
 
+## fix(ci): verified Ubuntu package sources for runner OS dependencies (FG-CI-RUNNER-APT-RESILIENCE-001)
+
+- **Why:**
+  - Core CI on main (`86e507c74`, run 48393085737 attempt 1) failed in `Migrations Replay (PostgreSQL 18)` on GitHub runner image `ubuntu-26.04` `20261207.23.1`.
+  - Its `apt-get update` fetched only `packages.microsoft.com`; there was no `Hit`/`Ign`/`Err` line for any Ubuntu archive. So `minisign` and `ripgrep` (universe) had no candidate, the job failed in OS setup, and the PG18 JUnit report was never produced.
+  - The same tree passed on image `20261129.15.1`. This was not a migration regression.
+- **Change:**
+  - New `tools/ci/ensure_apt_packages.sh`; the fg-python-setup action, the `ci.yml` evidence job and `testing-module.yml` now call it (see the SOC entry of 2026-12-09).
+  - Healthy images behave as before: one update, one install, no file written.
+- **Tests:** `tests/test_ci_apt_package_resilience.py` (28, offline). Stubs model the runner's index from the source files present. Cases:
+  - healthy sources;
+  - missing archive (the 20261207.23.1 shape);
+  - disabled archive (`Enabled: no`);
+  - missing universe component;
+  - recognised one-line entry;
+  - unsupported release, distribution and architecture;
+  - arm64 ports;
+  - bounded refresh failure;
+  - unsigned repository;
+  - official archive present but package withdrawn;
+  - idempotent rerun, existing file never rewritten, missing keyring;
+  - still unavailable after the repair;
+  - invalid package names;
+  - forbidden authentication-weakening strings in the script and all workflows;
+  - every workflow install goes through the guard.
+  - Eight source mutations were each caught.
+- **Limits:** the synthetic stubs do not prove apt behaviour on the affected image. Remote proof requires a real GitHub runner on `20261207.23.1` (or later) taking the repair path, and the image a job receives cannot be chosen.
+- **Not changed:** PostgreSQL 16/18 steps, test membership, report verification, timeouts, required-check semantics, release and attestation workflows.
+
 ## feat(release): Stage C2.1 DynamoDB conditional-write replay register adapter (FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001, D-4)
 
 - **Why:** release authority needs a restore-independent replay register (`api.release_state.ReplayRegister`); only `UnavailableReplayRegister` and a file-based test double existed. Founder engineering direction (2026-12-09): DynamoDB conditional writes, with a future S3 Object Lock anchor in a separately administered account (C2.2).

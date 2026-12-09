@@ -9705,6 +9705,26 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 
 **Not changed:** deployment triggers (none added), production configuration, secrets, signing keys, the Railway build path, production state (NOT_VERIFIED), commercial gate (NO_GO).
 
+## 2026-12-09 - fix(ci): verified Ubuntu package sources for runner OS dependencies (FG-CI-RUNNER-APT-RESILIENCE-001, REPAIR)
+
+**Scope:**
+- New `tools/ci/ensure_apt_packages.sh`. It is now the only way the CI workflows install Ubuntu packages:
+  - it refuses anything other than Ubuntu `noble`/`resolute` on `amd64`/`arm64`;
+  - it refreshes the index with bounded retries (3 attempts, 120 s each, as before) and requires an installation candidate for every requested package;
+  - only when a package has no candidate and no enabled official archive entry (release plus `main universe`) exists does it add one deb822 file, `fg-ubuntu-archive.sources`, for `archive`/`security` (`ports` on arm64), `Signed-By` the Ubuntu archive keyring already on the image;
+  - it never edits or removes existing source files, never rewrites its own file, and fails closed with source diagnostics otherwise.
+- Callers:
+  - `.github/actions/fg-python-setup` (16 `ci.yml` jobs) uses it for the unchanged package list `sqlite3 curl zip minisign ripgrep`;
+  - so do the `ci.yml` evidence job (`minisign`) and `testing-module.yml` (`ripgrep`).
+- No job, trigger, permission, timeout, test selection or required-check change.
+
+**Security effect:**
+- Package installation no longer depends on whichever sources a runner image ships.
+- Signature verification is never relaxed: no `trusted=yes`, no insecure or unauthenticated options, no imported keys, no downloaded scripts. Tests assert all of this for the script and for every workflow.
+- On an unsupported release or architecture, an unsigned-source situation, or a missing package, the run fails instead of installing from an unverified source.
+
+**Not changed:** the PostgreSQL 16/18 replay steps and the JUnit proof check, release images and attestation, deployment, secrets, production state (NOT_VERIFIED), commercial gate (NO_GO).
+
 ## 2026-12-09 - feat(release): Stage C2.1 DynamoDB conditional-write replay register adapter (FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001, D-4)
 
 **Scope:**
