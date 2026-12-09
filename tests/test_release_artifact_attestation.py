@@ -37,6 +37,9 @@ DIGEST = f"sha256:{HEX}"
 IMAGE = "ghcr.io/arescoreadmin/frostgate-core"
 POLICY = AttestationPolicy(REPO, WORKFLOW, frozenset({REF}))
 
+# Required CI: fg-fast selects -m "smoke or contract or security".
+pytestmark = pytest.mark.security
+
 
 def _result(**cert_over: Any) -> dict[str, Any]:
     cert = {
