@@ -27180,5 +27180,13 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - `INV-RELEASE-ARTIFACT-PROVENANCE-001` plus path mapping.
 - **Tests:** `tests/test_release_artifact_attestation.py` (38, offline). A deterministic stand-in replaces the verifier process. It covers the pinned argv, eight binding mismatches, subject and predicate mismatch, one bad attestation among good ones, malformed and empty output, verifier rejection, unavailable or timed-out verifier, malformed expected identity (refused before running) and malformed policy.
 - **Limits:** synthetically verified only. The release workflow does not attest images yet (next increment, CI change), Railway builds from source rather than the CI image, and the certificate field names follow the sigstore-go verification summary and must be confirmed against a first real attestation. Not wired into any runtime path; `api.schema_migrator` still constructs `UnavailableArtifactVerifier`.
-- **Not changed:** migrations, contracts, workflows, production state. Production NOT_VERIFIED; commercial gate NO_GO.
+- **Not changed:** migrations, contracts, production state. Production NOT_VERIFIED; commercial gate NO_GO.
+- **Increment 2 — release workflow attestation (CI change):**
+  - `release-images.yml` `build-and-push` gains `id-token: write` and `attestations: write` (allowlisted in `tools/ci/check_github_repo_security.py` for that job only).
+  - After the existing push, the job resolves each pushed digest, requires the expected image name, and requires the registry to serve that digest for the pushed tag.
+  - Each digest is attested with `actions/attest-build-provenance` pinned to `4d101475d8b20a2381f78447822ac1eab6504dd8` (v4.2.2).
+  - The job then verifies both images with the new `tools/ci/verify_artifact_attestation.py`. That wrapper fixes the canonical repository, workflow and `main` or `vX.Y.Z` ref policy. A negative control, the same image claimed for another commit, must be refused; it fails on an unavailable verifier.
+  - Triggers and the release gate are unchanged, and nothing is deployed.
+  - Tests: `tests/test_release_attestation_workflow.py` (16), covering the wrapper policy and negative control, minimal per-job permissions, the pinned action bound to the pushed digests, step order and the verification step. Three mutations (negative control removed, unavailable accepted as a refusal, extra write scope) were each caught.
+  - Limits: no real attestation exists yet. The first one is produced by the first release-images run on `main` after merge, which also confirms the certificate field names. Revocation and environment binding stay with the signed release approval and Stage C2.
 

@@ -163,6 +163,10 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Stage C1 (D-4): Sigstore OIDC identity and GitHub attestation storage
+      # for build provenance of the exact pushed digests. Nothing else.
+      id-token: write
+      attestations: write
 
     steps:
       - name: Checkout (full history + tags)
@@ -227,6 +231,102 @@ jobs:
           IMAGE_OWNER='${{ env.IMAGE_OWNER }}' \
           VERSION='${{ steps.version.outputs.VERSION }}' \
           make docker-push
+
+      # Stage C1 artifact provenance (FG-PRODUCTION-RELEASE-AUTHORITY-001C1, D-4).
+      # Attest the exact digests that were pushed, then verify them with the
+      # repository's own release verifier. A pass proves which build produced
+      # each image; it is not a release authorization and deploys nothing.
+      - name: Resolve pushed image digests
+        id: digests
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          meta=artifacts/release/image-digests.txt
+          owner_lc="$(printf '%s' "${IMAGE_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          for kind in core sidecar; do
+            case "$kind" in
+              core) expected="${REGISTRY}/${owner_lc}/frostgate-core" ;;
+              sidecar) expected="${REGISTRY}/${owner_lc}/frostgate-supervisor-sidecar" ;;
+            esac
+            ref="$(sed -n "s/^${kind}_digest=//p" "$meta")"
+            if [[ ! "$ref" =~ ^([a-z0-9./-]+)@(sha256:[0-9a-f]{64})$ ]]; then
+              echo "::error::${kind}: no pushed repository digest recorded"
+              exit 1
+            fi
+            name="${BASH_REMATCH[1]}"
+            digest="${BASH_REMATCH[2]}"
+            if [[ "$name" != "$expected" ]]; then
+              echo "::error::${kind}: recorded image is not ${expected}"
+              exit 1
+            fi
+            # The tag just pushed must resolve to the same digest in the registry.
+            served="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${name}:${VERSION}")"
+            if [[ "$served" != "$digest" ]]; then
+              echo "::error::${kind}: registry serves ${served}, local push recorded ${digest}"
+              exit 1
+            fi
+            echo "${kind}_name=${name}" >> "$GITHUB_OUTPUT"
+            echo "${kind}_digest=${digest}" >> "$GITHUB_OUTPUT"
+            echo "${kind}: ${name}@${digest}"
+          done
+
+      - name: Attest core image build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.digests.outputs.core_name }}
+          subject-digest: ${{ steps.digests.outputs.core_digest }}
+          push-to-registry: false
+          create-storage-record: false
+
+      - name: Attest sidecar image build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.digests.outputs.sidecar_name }}
+          subject-digest: ${{ steps.digests.outputs.sidecar_digest }}
+          push-to-registry: false
+          create-storage-record: false
+
+      - name: Set up Python 3.12 for attestation verification
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            requirements.lock
+            requirements-dev.lock
+            constraints.txt
+            pyproject.toml
+
+      - name: Verify attestations bind the pushed images
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CORE_NAME: ${{ steps.digests.outputs.core_name }}
+          CORE_DIGEST: ${{ steps.digests.outputs.core_digest }}
+          SIDECAR_NAME: ${{ steps.digests.outputs.sidecar_name }}
+          SIDECAR_DIGEST: ${{ steps.digests.outputs.sidecar_digest }}
+        run: |
+          set -euo pipefail
+          python -m venv .venv
+          make venv
+          mkdir -p artifacts/release
+          out=artifacts/release/attestation-verification.jsonl
+          .venv/bin/python tools/ci/verify_artifact_attestation.py \
+            --image "$CORE_NAME" --digest "$CORE_DIGEST" \
+            --commit "$GITHUB_SHA" --ref "$GITHUB_REF" | tee -a "$out"
+          .venv/bin/python tools/ci/verify_artifact_attestation.py \
+            --image "$SIDECAR_NAME" --digest "$SIDECAR_DIGEST" \
+            --commit "$GITHUB_SHA" --ref "$GITHUB_REF" | tee -a "$out"
+          # Negative control: the same image claimed for a different commit
+          # must be refused by the attestation checks.
+          .venv/bin/python tools/ci/verify_artifact_attestation.py \
+            --image "$CORE_NAME" --digest "$CORE_DIGEST" \
+            --commit "0000000000000000000000000000000000000000" --ref "$GITHUB_REF" \
+            --expect-refusal | tee -a "$out"
 
       - name: Upload release artifacts
         if: always()

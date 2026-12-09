@@ -72,3 +72,7 @@ admin_gateway/identity/worker_main.py:
   - "INV-IDENTITY-WORKER-001"
 api/release_artifact_attestation.py:
   - "INV-RELEASE-ARTIFACT-PROVENANCE-001"
+tools/ci/verify_artifact_attestation.py:
+  - "INV-RELEASE-ARTIFACT-PROVENANCE-001"
+.github/workflows/release-images.yml:
+  - "INV-RELEASE-ARTIFACT-PROVENANCE-001"

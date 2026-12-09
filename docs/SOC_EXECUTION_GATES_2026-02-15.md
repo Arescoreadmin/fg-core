@@ -9683,3 +9683,24 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 **Review hardening:** the registry also covers `USER`, `pg_has_role`, `getpgusername`, `current_setting('role')`, non-PUBLIC `TO` targets and `ALTER POLICY`. Provisioning verifies effective privileges, PUBLIC grants included. The guard also refuses REPLICATION, role memberships and excess outbox privilege. Residual (separate repair): PUBLIC EXECUTE on five SECURITY DEFINER functions, pinned by a test.
 
 **Not changed:** production roles, credentials and deployments (no production action), the 0184 tenant policy, production state (NOT_VERIFIED), commercial gate (NO_GO).
+
+## 2026-12-09 - feat(release): Stage C1 release image build provenance (FG-PRODUCTION-RELEASE-AUTHORITY-001C1, D-4)
+
+**Scope:**
+- `.github/workflows/release-images.yml`, job `build-and-push` only:
+  - adds two permissions, `id-token: write` and `attestations: write`;
+  - after the existing push, resolves each image's pushed digest, requires the expected image name, and requires the registry to serve that digest for the pushed tag;
+  - attests both digests with `actions/attest-build-provenance` pinned to a full commit SHA (no registry push, no storage record);
+  - verifies both images with the repository verifier, plus a negative control.
+  - Triggers, the release gate job, the build and push steps and the top-level `contents: read` are unchanged.
+- `tools/ci/check_github_repo_security.py`: the two new write scopes are allowlisted for `release-images.yml:build-and-push` only.
+- New `tools/ci/verify_artifact_attestation.py`, a thin wrapper around `GitHubAttestationArtifactVerifier`:
+  - the trust policy is fixed to the canonical repository, the release-images workflow, and `main` or a `vX.Y.Z` tag;
+  - its negative control passes only on an attestation refusal, never on an unavailable verifier.
+
+**Security effect:**
+- Every image the workflow publishes now carries Sigstore-signed SLSA build provenance bound to its digest, repository, workflow, ref and commit.
+- The run fails unless the same verifier that release authority uses accepts both images and refuses the same image claimed for a different commit.
+- A pass proves which build produced an image. It is not a release authorization. A signed release approval and deploy-by-digest (Stage C3/C5) are still required.
+
+**Not changed:** deployment triggers (none added), production configuration, secrets, signing keys, the Railway build path, production state (NOT_VERIFIED), commercial gate (NO_GO).
