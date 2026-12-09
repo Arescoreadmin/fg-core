@@ -9654,3 +9654,15 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - Receipts are explicit, append-only and bound to the exact artifact. They are never acceptance of findings.
 
 **Not changed:** `portal_grant` and `portal_invitation` transports (fail-closed), report withdrawal (C1-GAP-0031), production state (NOT_VERIFIED), commercial gate (NO_GO).
+
+## 2026-12-08 - fix(ops): production API readiness in prod-auth-smoke Mode A (FG-PRODUCTION-DEPLOYMENT-INCIDENT-001, C1-GAP-0037)
+
+**Scope:**
+- `.github/workflows/prod-auth-smoke.yml`: one new Mode A step runs `tools/testing/production/prod_api_readiness_probe.py` before the console smoke. The step needs no secrets. Its inputs are a fixed `FG_PROD_API_URL` and the repository variable `FG_PROD_MAINTENANCE_UNTIL`. No trigger, permission or other job changes.
+- New `tools/testing/production/prod_api_readiness_probe.py` (standard library only) and `tests/tools/test_prod_api_readiness_probe.py` (18 tests, no network).
+
+**Security effect:**
+- Mode A can no longer report production healthy while the API is down. It passes only when `/health/live` and `/health/ready` both answer as healthy. Unknown, unexpected or console-shaped answers fail.
+- A maintenance declaration suppresses failure only if it is unexpired and timezone-aware. Malformed values never suppress a failure. Response bodies are classified but never logged.
+
+**Not changed:** Mode B (authenticated), production configuration, secrets, alert routing, scheduled monitoring, production state (NOT_VERIFIED), commercial gate (NO_GO).

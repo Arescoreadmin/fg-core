@@ -27093,3 +27093,15 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - FG-C1-PRODUCTION-VAULT-TRANSIT-001 and the I-4 directive stay blocked.
   - `check_customer_one_program.py` passes (39 gaps, commercial gate NO_GO).
 - **Not changed:** runtime code, migrations, contracts, workflows and production state. No gap is accepted. Commercial gate NO_GO.
+
+## fix(ops): probe production API readiness in prod-auth-smoke Mode A (FG-PRODUCTION-DEPLOYMENT-INCIDENT-001)
+
+- **Why:** `prod-auth-smoke` Mode A probes only `console.frostgate.ai`. It reported success after each of six refused production API deployments between 2026-12-05 and 2026-12-07, while the API answered 502. Gap C1-GAP-0037; REPAIR class, because the false green is a defect.
+- **Change:**
+  - New `tools/testing/production/prod_api_readiness_probe.py`, standard library only.
+    - It probes `/health/live` and `/health/ready` on `api.frostgate.ai` and classifies HEALTHY, DEGRADED, UNAVAILABLE, NOT_VERIFIED or MAINTENANCE.
+    - It exits 0 only for HEALTHY, or during an unexpired, timezone-aware `FG_PROD_MAINTENANCE_UNTIL` window.
+    - It never echoes response bodies, and it never reports an unknown state as healthy.
+  - New `tests/tools/test_prod_api_readiness_probe.py` (18 tests, no network). It covers the incident shape (502/502 → UNAVAILABLE), console HTML (→ NOT_VERIFIED), and malformed, expired or naive maintenance values that must never suppress a failure.
+  - `.github/workflows/prod-auth-smoke.yml` (**CI workflow change**): one new Mode A step runs the probe before the console smoke, so Mode A fails when the API is not ready.
+- **Not changed:** product code, production configuration, secrets and alert routing. Scheduled monitoring is out of scope; it belongs to FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 after D-4.
