@@ -15,8 +15,9 @@ Scope boundaries kept separate on purpose:
 * the independent recovery anchor and the cross-system recovery protocol:
   not covered here, and nothing here proves cross-system atomicity.
 
-Only the synthetic ``FileReplayRegister`` is registered today. Passing this
-suite is not production evidence.
+Registered: the synthetic ``FileReplayRegister`` and the Stage C2.1 DynamoDB
+adapter driven by a synthetic client. Passing this suite is not production
+evidence and says nothing about the real DynamoDB service.
 """
 
 from __future__ import annotations
@@ -29,7 +30,9 @@ from typing import Any
 import pytest
 
 from api.release_protocol import ReleaseAuthorityError
+from api.release_register_dynamodb import DynamoDBRegisterConfig, DynamoDBReplayRegister
 from api.release_state import ReplayRegister
+from tests.dynamodb_register_fake import FakeDynamoDB
 from tests.release_authority_support import FileReplayRegister
 
 pytestmark = pytest.mark.security
@@ -39,6 +42,13 @@ Factory = Callable[[Path], ReplayRegister]
 # Every provider adapter under consideration is added here.
 PROVIDERS: dict[str, Factory] = {
     "synthetic-file": lambda tmp: FileReplayRegister(tmp / "register.json"),
+    # The DynamoDB adapter over a synthetic client: proves the adapter's
+    # state machine, not the real service (see test_release_register_dynamodb).
+    "dynamodb-synthetic-client": lambda tmp: DynamoDBReplayRegister(
+        FakeDynamoDB(),
+        DynamoDBRegisterConfig(table_name="fg-release-register", region="us-east-1"),
+        sleep=lambda _s: None,
+    ),
 }
 
 DB = "db-a"
