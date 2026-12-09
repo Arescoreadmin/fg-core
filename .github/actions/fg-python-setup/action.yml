@@ -25,32 +25,16 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: Install OS deps (retrying)
+    - name: Install OS deps (verified package sources)
       if: ${{ inputs.install-os-deps == 'true' }}
       shell: bash
       run: |
         set -euo pipefail
         export DEBIAN_FRONTEND=noninteractive
-
-        retry() {
-          local n=0
-          local max=3
-          local delay=5
-          until "$@"; do
-            n=$((n+1))
-            if [ "$n" -ge "$max" ]; then
-              echo "❌ command failed after ${n} attempts: $*"
-              return 1
-            fi
-            echo "⚠️ command failed: $* (retry ${n}/${max} in ${delay}s)"
-            sleep "$delay"
-            delay=$((delay*2))
-          done
-        }
-
-        retry timeout 120 sudo apt-get update
-        retry timeout 120 sudo apt-get install -y --no-install-recommends \
-          sqlite3 curl zip minisign ripgrep
+        # FG-CI-RUNNER-APT-RESILIENCE-001: bounded retries, Ubuntu release and
+        # architecture checks, signed official archive only when the image
+        # ships none; fails closed otherwise.
+        bash tools/ci/ensure_apt_packages.sh sqlite3 curl zip minisign ripgrep
 
     - name: Set up Python (cached)
       uses: actions/setup-python@v5

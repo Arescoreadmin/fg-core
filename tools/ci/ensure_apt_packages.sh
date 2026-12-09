@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+# FG-CI-RUNNER-APT-RESILIENCE-001: install Ubuntu packages on GitHub-hosted
+# runners without trusting whatever package sources the image happens to ship.
+#
+# Usage: ensure_apt_packages.sh <package>...
+#
+# 1. Refuses anything other than a supported Ubuntu release and architecture.
+# 2. Refreshes the package index (bounded retries) and checks that every
+#    requested package has an installation candidate.
+# 3. Only when a package has no candidate AND no enabled official Ubuntu
+#    archive entry for this release provides the needed components, adds one
+#    deb822 source for the official archive, signed by the Ubuntu archive
+#    keyring that is already installed. Existing source files are never
+#    edited or removed.
+# 4. Installs the packages (bounded retries), or fails closed with diagnostics.
+#
+# Never disables signature checking: no trusted=yes, no allow-insecure, no
+# unauthenticated packages, no imported keys, no downloaded install scripts.
+#
+# Path and command overrides (FG_APT_*) exist only for synthetic tests.
+set -euo pipefail
+
+OS_RELEASE="${FG_APT_OS_RELEASE:-/etc/os-release}"
+SOURCES_DIR="${FG_APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
+SOURCES_LIST="${FG_APT_SOURCES_LIST:-/etc/apt/sources.list}"
+KEYRING="${FG_APT_KEYRING:-/usr/share/keyrings/ubuntu-archive-keyring.gpg}"
+APT_GET="${FG_APT_GET:-sudo apt-get}"
+APT_CACHE="${FG_APT_CACHE:-apt-cache}"
+DPKG="${FG_APT_DPKG:-dpkg}"
+WRITE="${FG_APT_WRITE:-sudo tee}"
+RETRY_MAX="${FG_APT_RETRY_MAX:-3}"
+RETRY_DELAY="${FG_APT_RETRY_DELAY:-5}"
+TIMEOUT="${FG_APT_TIMEOUT:-120}"
+
+# Supported runner releases. Add a codename only after verifying it.
+SUPPORTED_CODENAMES="noble resolute"
+COMPONENTS="main universe"
+FG_SOURCE_NAME="fg-ubuntu-archive.sources"
+
+die() {
+  echo "❌ ensure_apt_packages: $*" >&2
+  exit 1
+}
+
+[ "$#" -ge 1 ] || die "no packages requested"
+for p in "$@"; do
+  [[ "$p" =~ ^[a-z0-9][a-z0-9.+-]*$ ]] || die "invalid package name: $p"
+done
+
+retry() {
+  local n=0 delay="$RETRY_DELAY"
+  until timeout "$TIMEOUT" "$@"; do
+    n=$((n + 1))
+    if [ "$n" -ge "$RETRY_MAX" ]; then
+      echo "❌ command failed after ${n} attempts: $*" >&2
+      return 1
+    fi
+    echo "⚠️ command failed: $* (retry ${n}/${RETRY_MAX} in ${delay}s)" >&2
+    sleep "$delay"
+    delay=$((delay * 2))
+  done
+}
+
+# --- release and architecture -------------------------------------------
+[ -r "$OS_RELEASE" ] || die "cannot read $OS_RELEASE"
+os_id="$(. "$OS_RELEASE" && echo "${ID:-}")"
+codename="$(. "$OS_RELEASE" && echo "${VERSION_CODENAME:-}")"
+[ "$os_id" = "ubuntu" ] || die "unsupported distribution '${os_id}' (Ubuntu only)"
+case " $SUPPORTED_CODENAMES " in
+  *" $codename "*) ;;
+  *) die "unsupported Ubuntu release '${codename}' (supported: ${SUPPORTED_CODENAMES})" ;;
+esac
+
+arch="$($DPKG --print-architecture)"
+case "$arch" in
+  amd64)
+    archive_uri="http://archive.ubuntu.com/ubuntu"
+    security_uri="http://security.ubuntu.com/ubuntu"
+    # Archives recognised as already-configured official sources (the Azure
+    # mirror is what GitHub-hosted images ship by default).
+    known_uris="${archive_uri} http://azure.archive.ubuntu.com/ubuntu https://archive.ubuntu.com/ubuntu"
+    ;;
+  arm64)
+    archive_uri="http://ports.ubuntu.com/ubuntu-ports"
+    security_uri="http://ports.ubuntu.com/ubuntu-ports"
+    known_uris="${archive_uri} https://ports.ubuntu.com/ubuntu-ports"
+    ;;
+  *) die "unsupported architecture '${arch}' (amd64, arm64)" ;;
+esac
+echo "ensure_apt_packages: ubuntu ${codename} ${arch}; packages: $*"
+
+# --- helpers -------------------------------------------------------------
+missing_packages() {
+  local p cand
+  for p in "$@"; do
+    cand="$($APT_CACHE policy "$p" 2>/dev/null | awk '/Candidate:/ {print $2; exit}')"
+    if [ -z "$cand" ] || [ "$cand" = "(none)" ]; then
+      echo "$p"
+    fi
+  done
+}
+
+source_files() {
+  [ -f "$SOURCES_LIST" ] && echo "$SOURCES_LIST"
+  if [ -d "$SOURCES_DIR" ]; then
+    find "$SOURCES_DIR" -maxdepth 1 -type f \( -name '*.list' -o -name '*.sources' \) | sort
+  fi
+}
+
+diagnose() {
+  echo "---- apt source diagnostics (release ${codename}, arch ${arch}) ----" >&2
+  local f
+  while read -r f; do
+    [ -n "$f" ] || continue
+    echo "## $f" >&2
+    grep -vE '^\s*(#|$)' "$f" >&2 || echo "(no active entries)" >&2
+  done < <(source_files)
+  echo "---- end diagnostics ----" >&2
+}
+
+# True when an enabled entry for an official archive URI, this release and all
+# required components already exists (one-line or deb822 format).
+has_official_archive() {
+  local f
+  while read -r f; do
+    [ -n "$f" ] || continue
+    case "$f" in
+      *.sources)
+        # Evaluate each deb822 stanza separately.
+        if awk -v uris="$known_uris" -v suite="$codename" -v comps="$COMPONENTS" '
+          function check() {
+            if (enabled && has_uri && has_suite) {
+              n = split(comps, need, " ")
+              ok = 1
+              for (i = 1; i <= n; i++) if (!(need[i] in have)) ok = 0
+              if (ok) found = 1
+            }
+          }
+          function reset() { enabled = 1; has_uri = 0; has_suite = 0; delete have }
+          BEGIN { reset(); found = 0; nu = split(uris, ok_uri, " "); for (i = 1; i <= nu; i++) known[ok_uri[i]] = 1 }
+          /^[ \t]*$/ { check(); reset(); next }
+          /^[ \t]*#/ { next }
+          {
+            key = tolower($1); sub(/:$/, "", key)
+            if (key == "enabled" && tolower($2) == "no") enabled = 0
+            if (key == "types") { t = 0; for (i = 2; i <= NF; i++) if ($i == "deb") t = 1; if (!t) enabled = 0 }
+            if (key == "uris") for (i = 2; i <= NF; i++) { u = $i; sub(/\/$/, "", u); if (u in known) has_uri = 1 }
+            if (key == "suites") for (i = 2; i <= NF; i++) if ($i == suite) has_suite = 1
+            if (key == "components") for (i = 2; i <= NF; i++) have[$i] = 1
+          }
+          END { check(); exit(found ? 0 : 1) }
+        ' "$f"; then
+          return 0
+        fi
+        ;;
+      *)
+        if awk -v uris="$known_uris" -v suite="$codename" -v comps="$COMPONENTS" '
+          BEGIN { nu = split(uris, ok_uri, " "); for (i = 1; i <= nu; i++) known[ok_uri[i]] = 1 }
+          /^[ \t]*deb[ \t]/ {
+            line = $0; sub(/\[[^]]*\]/, "", line); n = split(line, w, /[ \t]+/)
+            u = w[2]; sub(/\/$/, "", u)
+            if (!(u in known) || w[3] != suite) next
+            delete have; for (i = 4; i <= n; i++) have[w[i]] = 1
+            m = split(comps, need, " "); ok = 1
+            for (i = 1; i <= m; i++) if (!(need[i] in have)) ok = 0
+            if (ok) found = 1
+          }
+          END { exit(found ? 0 : 1) }
+        ' "$f"; then
+          return 0
+        fi
+        ;;
+    esac
+  done < <(source_files)
+  return 1
+}
+
+install_packages() {
+  retry $APT_GET install -y --no-install-recommends "$@"
+}
+
+# --- main ----------------------------------------------------------------
+retry $APT_GET update || { diagnose; die "package index refresh failed"; }
+
+mapfile -t missing < <(missing_packages "$@")
+if [ "${#missing[@]}" -eq 0 ]; then
+  install_packages "$@"
+  exit 0
+fi
+echo "⚠️ no installation candidate for: ${missing[*]}" >&2
+diagnose
+
+if has_official_archive; then
+  die "official archive for ${codename} (${COMPONENTS}) is configured and refreshed, yet ${missing[*]} has no candidate; not adding sources"
+fi
+
+fg_source="${SOURCES_DIR}/${FG_SOURCE_NAME}"
+if [ -e "$fg_source" ]; then
+  die "${fg_source} already present and ${missing[*]} still unavailable; refusing to rewrite"
+fi
+[ -r "$KEYRING" ] || die "Ubuntu archive keyring ${KEYRING} missing; refusing to add an unsigned source"
+
+echo "ℹ️ no enabled official Ubuntu archive entry for ${codename} (${COMPONENTS}); adding ${fg_source}" >&2
+cat <<EOF | $WRITE "$fg_source" >/dev/null
+# Added by tools/ci/ensure_apt_packages.sh (FG-CI-RUNNER-APT-RESILIENCE-001):
+# the runner image had no enabled official archive entry for ${codename}.
+Types: deb
+URIs: ${archive_uri}
+Suites: ${codename} ${codename}-updates ${codename}-backports
+Components: ${COMPONENTS}
+Signed-By: ${KEYRING}
+
+Types: deb
+URIs: ${security_uri}
+Suites: ${codename}-security
+Components: ${COMPONENTS}
+Signed-By: ${KEYRING}
+EOF
+
+retry $APT_GET update || { diagnose; die "package index refresh failed after adding ${fg_source}"; }
+mapfile -t still < <(missing_packages "$@")
+if [ "${#still[@]}" -ne 0 ]; then
+  diagnose
+  die "still no installation candidate for: ${still[*]}"
+fi
+install_packages "$@"
