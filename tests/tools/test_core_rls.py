@@ -1059,3 +1059,89 @@ def test_worker_policies_are_not_fail_open_patterns():
         assert fname == _WORKER_MIGRATION
         for pattern in check_core_rls._FAIL_OPEN_PATTERNS.values():
             assert not pattern.search(body)
+
+
+# Phase 7D review: further role-keyed forms and ALTER POLICY must fail closed.
+@pytest.mark.parametrize(
+    "predicate",
+    [
+        "user = 'fg_identity_worker'",
+        "pg_has_role('fg_app', 'MEMBER')",
+        "getpgusername() = 'fg_identity_worker'",
+        "current_setting('role') = 'fg_identity_worker'",
+        "current_setting('session_authorization') = 'fg_identity_worker'",
+    ],
+)
+def test_every_session_identity_form_is_role_bound(tmp_path, predicate):
+    extra = (
+        "CREATE POLICY tenant_users_backdoor ON tenant_users\n"
+        f"    AS PERMISSIVE FOR SELECT USING ({predicate});\n"
+    )
+    failures = check_core_rls.role_bound_policy_failures(
+        _history(tmp_path, extra=extra)
+    )
+    assert _codes(failures) == {"ROLE_BOUND_UNREGISTERED"}
+
+
+def test_policy_targeted_at_a_named_role_is_role_bound(tmp_path):
+    extra = (
+        "CREATE POLICY tenant_users_worker ON tenant_users\n"
+        "    AS PERMISSIVE FOR SELECT TO fg_identity_worker"
+        " USING (tenant_id IS NOT NULL);\n"
+    )
+    failures = check_core_rls.role_bound_policy_failures(
+        _history(tmp_path, extra=extra)
+    )
+    assert _codes(failures) == {"ROLE_BOUND_UNREGISTERED"}
+
+
+def test_to_public_policies_are_not_role_bound():
+    assert not check_core_rls._is_role_bound(
+        "AS PERMISSIVE FOR ALL TO PUBLIC USING (tenant_id = "
+        "current_setting('app.tenant_id', true))"
+    )
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "identity_projection_outbox_worker_select ON identity_projection_outbox"
+        " USING (current_user IS NOT NULL)",
+        "identity_projection_outbox_worker_update ON identity_projection_outbox"
+        " TO fg_app",
+        "identity_projection_outbox_worker_select ON identity_projection_outbox"
+        " RENAME TO retired",
+        "identity_projection_outbox_tenant_isolation ON identity_projection_outbox"
+        " RENAME TO identity_projection_outbox_worker_select",
+    ],
+)
+def test_alter_policy_on_registered_worker_policy_fails(tmp_path, clause):
+    failures = check_core_rls.role_bound_policy_failures(
+        _history(tmp_path, extra=f"ALTER POLICY {clause};\n")
+    )
+    assert "ROLE_BOUND_ALTERED" in _codes(failures)
+
+
+def test_alter_policy_adding_role_predicate_fails(tmp_path):
+    extra = (
+        "ALTER POLICY tenant_users_tenant_isolation ON tenant_users\n"
+        "    USING (current_user = 'fg_app');\n"
+    )
+    failures = check_core_rls.role_bound_policy_failures(
+        _history(tmp_path, extra=extra)
+    )
+    assert _codes(failures) == {"ROLE_BOUND_UNREGISTERED"}
+
+
+def test_registered_worker_policy_replaced_without_role_predicate_fails(tmp_path):
+    extra = (
+        "DROP POLICY IF EXISTS identity_projection_outbox_worker_select"
+        " ON identity_projection_outbox;\n"
+        "CREATE POLICY identity_projection_outbox_worker_select"
+        " ON identity_projection_outbox\n"
+        "    AS PERMISSIVE FOR SELECT USING (tenant_id IS NOT NULL);\n"
+    )
+    failures = check_core_rls.role_bound_policy_failures(
+        _history(tmp_path, extra=extra)
+    )
+    assert _codes(failures) == {"ROLE_BOUND_ALTERED"}

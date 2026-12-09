@@ -215,11 +215,14 @@ class WorkerRoleRefused(RuntimeError):
 def assert_restricted_worker_role(session_factory: object) -> None:
     """Refuse to run on PostgreSQL unless connected as the restricted role.
 
-    The incident (FG-PRODUCTION-DEPLOYMENT-INCIDENT-001) found the worker on
-    the database owner credential. Fail closed if the session role is not
+    Owner-level authority bypasses row-level security, so the worker must never
+    run with it. Fail closed if the session role is not
     ``WORKER_DB_ROLE`` or holds any elevated attribute. A restricted role with
     another name would also be wrong: the 0218 policies would match nothing and
-    the worker would silently project nothing. SQLite (tests, local) is exempt.
+    the worker would silently project nothing. The role must also hold no role
+    membership (no inherited or SET ROLE-assumable authority) and no table-level
+    write authority on the outbox (effective privilege, PUBLIC grants
+    included). SQLite (tests, local) is exempt.
     """
     from sqlalchemy import text
 
@@ -230,13 +233,16 @@ def assert_restricted_worker_role(session_factory: object) -> None:
         row = db.execute(
             text(
                 "SELECT current_user, r.rolsuper, r.rolbypassrls,"
-                " r.rolcreaterole, r.rolcreatedb"
+                " r.rolcreaterole, r.rolcreatedb, r.rolreplication,"
+                " EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid),"
+                " has_table_privilege(current_user, 'identity_projection_outbox',"
+                " 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')"
                 " FROM pg_roles r WHERE r.rolname = current_user"
             )
         ).one()
     finally:
         db.close()
-    name, is_super, bypass, createrole, createdb = row
+    name, is_super, bypass, createrole, createdb, replication, member, excess = row
     elevated = [
         attr
         for attr, held in (
@@ -244,6 +250,7 @@ def assert_restricted_worker_role(session_factory: object) -> None:
             ("BYPASSRLS", bypass),
             ("CREATEROLE", createrole),
             ("CREATEDB", createdb),
+            ("REPLICATION", replication),
         )
         if held
     ]
@@ -251,6 +258,10 @@ def assert_restricted_worker_role(session_factory: object) -> None:
         raise WorkerRoleRefused(f"elevated_role_attributes:{','.join(elevated)}")
     if name != WORKER_DB_ROLE:
         raise WorkerRoleRefused("unexpected_role")
+    if member:
+        raise WorkerRoleRefused("role_membership")
+    if excess:
+        raise WorkerRoleRefused("excess_outbox_privilege")
 
 
 # ------------------------------------------------------------------

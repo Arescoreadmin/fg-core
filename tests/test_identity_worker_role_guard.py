@@ -2,8 +2,7 @@
 
 The identity projection worker must refuse to start on PostgreSQL unless it is
 connected as the restricted ``fg_identity_worker`` role with no elevated
-attribute (incident FG-PRODUCTION-DEPLOYMENT-INCIDENT-001: it ran on the owner
-credential). Unit level, no database; the real PostgreSQL behaviour is proven
+attribute (C1-GAP-0035: never owner-level authority). Unit level, no database; the real PostgreSQL behaviour is proven
 in tests/test_identity_worker_role_postgres.py.
 """
 
@@ -42,12 +41,15 @@ class _Session:
         self.closed = True
 
 
+_CLEAN = (False,) * 7  # 5 attributes, no membership, no excess privilege
+
+
 def _factory(session: _Session):
     return lambda: session
 
 
 def test_restricted_worker_role_is_accepted() -> None:
-    s = _Session("postgresql", (WORKER_DB_ROLE, False, False, False, False))
+    s = _Session("postgresql", (WORKER_DB_ROLE, *_CLEAN))
     assert_restricted_worker_role(_factory(s))
     assert s.closed
 
@@ -63,7 +65,7 @@ def test_restricted_worker_role_is_accepted() -> None:
     ],
 )
 def test_elevated_attributes_are_refused(attrs, expected) -> None:
-    s = _Session("postgresql", (WORKER_DB_ROLE, *attrs))
+    s = _Session("postgresql", (WORKER_DB_ROLE, *attrs, False, False, False))
     with pytest.raises(
         WorkerRoleRefused, match=f"elevated_role_attributes:{expected}$"
     ):
@@ -72,8 +74,8 @@ def test_elevated_attributes_are_refused(attrs, expected) -> None:
 
 
 def test_owner_credential_is_refused() -> None:
-    # The incident shape: the worker on the database owner (superuser).
-    s = _Session("postgresql", ("postgres", True, True, True, True))
+    # An owner-level (superuser) credential.
+    s = _Session("postgresql", ("postgres", True, True, True, True, False, False, True))
     with pytest.raises(WorkerRoleRefused, match="elevated_role_attributes"):
         assert_restricted_worker_role(_factory(s))
 
@@ -82,7 +84,7 @@ def test_owner_credential_is_refused() -> None:
 def test_restricted_role_with_another_name_is_refused(name) -> None:
     # A restricted role that is not the worker role would match no 0218 policy
     # and silently project nothing.
-    s = _Session("postgresql", (name, False, False, False, False))
+    s = _Session("postgresql", (name, *_CLEAN))
     with pytest.raises(WorkerRoleRefused, match="^unexpected_role$"):
         assert_restricted_worker_role(_factory(s))
 
@@ -129,7 +131,10 @@ def _run_worker_with(session: _Session | Exception, caplog) -> int | str | None:
 
 def test_run_worker_exits_nonzero_on_owner_credential(caplog) -> None:
     code = _run_worker_with(
-        _Session("postgresql", ("postgres", True, True, True, True)), caplog
+        _Session(
+            "postgresql", ("postgres", True, True, True, True, False, False, True)
+        ),
+        caplog,
     )
     assert code == 1
     (line,) = [
@@ -148,9 +153,7 @@ def test_run_worker_exits_nonzero_when_role_is_unverifiable(caplog) -> None:
 
 
 def test_run_worker_starts_on_the_restricted_role(caplog) -> None:
-    code = _run_worker_with(
-        _Session("postgresql", (WORKER_DB_ROLE, False, False, False, False)), caplog
-    )
+    code = _run_worker_with(_Session("postgresql", (WORKER_DB_ROLE, *_CLEAN)), caplog)
     assert code is None
     assert "worker_main.stopped" in caplog.text
 
@@ -175,3 +178,28 @@ def test_backlog_query_handles_datetime_timestamps() -> None:
     count, oldest = worker_main._query_backlog(_Db())
     assert count == 4
     assert oldest is not None and 89 <= oldest < 120
+
+
+# Phase 7D review: replication, role membership and effective outbox write
+# authority are refused too (indirect authority cannot hide behind the name).
+@pytest.mark.parametrize(
+    "tail,match",
+    [
+        ((True, False, False), "^elevated_role_attributes:REPLICATION$"),
+        ((False, True, False), "^role_membership$"),
+        ((False, False, True), "^excess_outbox_privilege$"),
+    ],
+)
+def test_indirect_or_excess_authority_is_refused(tail, match) -> None:
+    s = _Session("postgresql", (WORKER_DB_ROLE, False, False, False, False, *tail))
+    with pytest.raises(WorkerRoleRefused, match=match):
+        assert_restricted_worker_role(_factory(s))
+    assert s.closed
+
+
+def test_another_role_name_is_refused_before_membership_detail() -> None:
+    s = _Session(
+        "postgresql", ("fg_app", False, False, False, False, False, True, True)
+    )
+    with pytest.raises(WorkerRoleRefused, match="^unexpected_role$"):
+        assert_restricted_worker_role(_factory(s))

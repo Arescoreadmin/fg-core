@@ -9675,9 +9675,11 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - Migration 0218 (worker SELECT/UPDATE policies bound to `fg_identity_worker`), operator script `scripts/postgres/provision_identity_worker_role.sql`, worker startup role guard in `admin_gateway/identity/worker_main.py`.
 
 **Security effect:**
-- The worker can run without the database owner credential. Its role holds SELECT on the outbox and UPDATE on five status columns only. It cannot insert, delete, change tenant/subject/role/revision columns, read other tables, run DDL or change roles.
+- The worker can run without owner-level authority. Its role holds SELECT on the outbox and UPDATE on five status columns only. It cannot insert, delete, change tenant/subject/role/revision columns, read other tables, run DDL or change roles.
 - The worker refuses to start on PostgreSQL as any other role or as a superuser, BYPASSRLS, CREATEROLE or CREATEDB role.
 - The runtime role's tenant isolation on the outbox is unchanged.
 - The semantic fail-open guard evaluates policies as the superuser and cannot see role-bound grants, so the static registry makes every such grant explicit.
+
+**Review hardening:** the registry also covers `USER`, `pg_has_role`, `getpgusername`, `current_setting('role')`, non-PUBLIC `TO` targets and `ALTER POLICY`. Provisioning verifies effective privileges, PUBLIC grants included. The guard also refuses REPLICATION, role memberships and excess outbox privilege. Residual (separate repair): PUBLIC EXECUTE on five SECURITY DEFINER functions, pinned by a test.
 
 **Not changed:** production roles, credentials and deployments (no production action), the 0184 tenant policy, production state (NOT_VERIFIED), commercial gate (NO_GO).

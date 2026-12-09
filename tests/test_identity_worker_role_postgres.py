@@ -1,8 +1,7 @@
 """FG-C1-IDENTITY-WORKER-RESTRICTED-ROLE-001 (C1-GAP-0035) — the identity
 projection worker on a restricted PostgreSQL role.
 
-Incident FG-PRODUCTION-DEPLOYMENT-INCIDENT-001 found the worker connected as
-the database owner. This proof runs the worker's real code (run_projection_pass,
+The worker must never run with owner-level authority (C1-GAP-0035). This proof runs the worker's real code (run_projection_pass,
 run_worker, the backlog and permanent-row queries) on the dedicated
 ``fg_identity_worker`` role provisioned by
 scripts/postgres/provision_identity_worker_role.sql after migration 0218, and
@@ -24,6 +23,7 @@ rows are synthetic.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 import uuid
@@ -331,6 +331,124 @@ def test_provisioning_refuses_a_role_membership(pg: SimpleNamespace) -> None:
         with pg.su.begin() as conn:
             conn.exec_driver_sql(f"REVOKE {WORKER_DB_ROLE} FROM {pg.role}")
     _run_script(pg.su, PROVISION_SQL)
+
+
+_TEST_DB = make_url(os.environ.get("FG_DB_URL", "postgresql://x/x")).database
+
+
+def _grant_db_create(action: str) -> str:
+    direction = "TO" if action == "GRANT" else "FROM"
+    return f'{action} CREATE ON DATABASE "{_TEST_DB}" {direction} PUBLIC'
+
+
+# Phase 7D review: effective authority, not only grants naming the worker.
+_PUBLIC_AUTHORITY = {
+    "other_table": (
+        "GRANT SELECT ON tenant_users TO PUBLIC",
+        "REVOKE SELECT ON tenant_users FROM PUBLIC",
+        "effective authority on 1 relation",
+    ),
+    "outbox_tenant_column": (
+        f"GRANT UPDATE (tenant_id) ON {OUTBOX} TO PUBLIC",
+        f"REVOKE UPDATE (tenant_id) ON {OUTBOX} FROM PUBLIC",
+        "unapproved outbox column",
+    ),
+    "outbox_insert": (
+        f"GRANT INSERT ON {OUTBOX} TO PUBLIC",
+        f"REVOKE INSERT ON {OUTBOX} FROM PUBLIC",
+        "effective authority on 1 relation",
+    ),
+    "sequences": (
+        "GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO PUBLIC",
+        "REVOKE USAGE ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC",
+        "sequence",
+    ),
+    "schema_create": (
+        "GRANT CREATE ON SCHEMA public TO PUBLIC",
+        "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
+        "can create objects",
+    ),
+    "database_create": (
+        _grant_db_create("GRANT"),
+        _grant_db_create("REVOKE"),
+        "can create objects",
+    ),
+    "inherited_membership": (
+        f"GRANT pg_read_all_data TO {WORKER_DB_ROLE}",
+        f"REVOKE pg_read_all_data FROM {WORKER_DB_ROLE}",
+        "role membership",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_PUBLIC_AUTHORITY))
+def test_provisioning_refuses_effective_authority(
+    pg: SimpleNamespace, name: str
+) -> None:
+    grant, revoke, match = _PUBLIC_AUTHORITY[name]
+    with pg.su.begin() as conn:
+        conn.exec_driver_sql(grant)
+    try:
+        with pytest.raises(psycopg.errors.RaiseException, match=match):
+            _run_script(pg.su, PROVISION_SQL)
+    finally:
+        with pg.su.begin() as conn:
+            conn.exec_driver_sql(revoke)
+    _run_script(pg.su, PROVISION_SQL)
+
+
+@pytest.mark.parametrize(
+    "grant,revoke,reason",
+    [
+        (
+            f"GRANT pg_read_all_data TO {WORKER_DB_ROLE}",
+            f"REVOKE pg_read_all_data FROM {WORKER_DB_ROLE}",
+            "role_membership",
+        ),
+        (
+            f"GRANT DELETE ON {OUTBOX} TO PUBLIC",
+            f"REVOKE DELETE ON {OUTBOX} FROM PUBLIC",
+            "excess_outbox_privilege",
+        ),
+    ],
+)
+def test_role_guard_refuses_indirect_authority_on_postgres(
+    pg: SimpleNamespace, grant: str, revoke: str, reason: str
+) -> None:
+    with pg.su.begin() as conn:
+        conn.exec_driver_sql(grant)
+    try:
+        with pytest.raises(WorkerRoleRefused, match=f"^{reason}$"):
+            assert_restricted_worker_role(pg.worker_sessions)
+    finally:
+        with pg.su.begin() as conn:
+            conn.exec_driver_sql(revoke)
+    assert_restricted_worker_role(pg.worker_sessions)
+
+
+# Registered residual (separate repair, not part of this change): PUBLIC holds
+# the default EXECUTE on these SECURITY DEFINER functions, so every login role,
+# the worker included, can call them. Pinned so the set cannot grow silently.
+_PUBLIC_SECURITY_DEFINER_RESIDUAL = {
+    "credential_fingerprint_lookup",
+    "get_invitation_by_token_hash",
+    "lookup_portal_session_by_fingerprint",
+    "resolve_principal_tenant",
+    "revoke_portal_session_by_fingerprint",
+}
+
+
+def test_security_definer_functions_reachable_by_the_worker_are_pinned(
+    pg: SimpleNamespace,
+) -> None:
+    rows = pg.owner_sql(
+        "SELECT p.proname FROM pg_proc p"
+        " JOIN pg_namespace n ON n.oid = p.pronamespace"
+        " WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')"
+        " AND has_function_privilege(:r, p.oid, 'EXECUTE')",
+        r=WORKER_DB_ROLE,
+    )
+    assert {r[0] for r in rows} == _PUBLIC_SECURITY_DEFINER_RESIDUAL
 
 
 def test_previous_artifact_accepts_the_0218_schema(

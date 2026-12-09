@@ -1,9 +1,9 @@
 -- Migration 0218: FG-C1-IDENTITY-WORKER-RESTRICTED-ROLE-001 (C1-GAP-0035) —
 -- worker-only access to identity_projection_outbox for a restricted role.
 --
--- Incident FG-PRODUCTION-DEPLOYMENT-INCIDENT-001 found the identity projection
--- worker connected as the database owner (`postgres`). It worked only because
--- the owner bypasses row-level security: identity_projection_outbox has
+-- The identity projection worker had no least-privilege database role: it
+-- could only work with owner-level authority, which bypasses row-level
+-- security. identity_projection_outbox has
 -- ENABLE + FORCE RLS and a single tenant policy (0184), and the worker never
 -- binds app.tenant_id because it drains the outbox for every tenant. A
 -- restricted role would therefore see zero rows and silently project nothing.

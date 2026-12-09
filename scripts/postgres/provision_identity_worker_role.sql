@@ -26,7 +26,14 @@
 --     next_attempt_at, last_error_code, processed_at) only;
 --   * rows visible/updatable only through the 0218 worker policies;
 --   * nothing else: no other table, sequence or function grant, no INSERT or
---     DELETE, no ownership, no role membership, no default privileges.
+--     DELETE, no ownership, no role membership, no default privileges, and no
+--     such authority reachable through PUBLIC grants (effective privileges are
+--     verified, not only grants that name the worker).
+--
+-- Known residual (registered separately, not changed here): PUBLIC holds the
+-- default EXECUTE on the repository's SECURITY DEFINER functions, so every
+-- login role, this one included, can call them. A role-level REVOKE cannot
+-- remove a PUBLIC grant; the repair is a REVOKE ... FROM PUBLIC migration.
 --
 -- The final DO block verifies that state and raises if any extra authority
 -- exists (e.g. from an earlier manual grant); with --single-transaction the
@@ -104,6 +111,63 @@ BEGIN
                                              'processed_at'))));
     IF n > 0 THEN
         RAISE EXCEPTION 'fg_identity_worker has % unexpected column privilege(s)', n;
+    END IF;
+
+    -- Effective authority, PUBLIC grants included (the checks above only see
+    -- grants naming the worker): any relation other than the outbox, any
+    -- write on the outbox beyond the five status columns, any sequence, any
+    -- CREATE on a schema or the database, any direct function grant.
+    SELECT count(*) INTO n
+      FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace
+     WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+       AND s.nspname NOT IN ('pg_catalog', 'information_schema')
+       AND s.nspname NOT LIKE 'pg\_toast%'
+       AND (has_table_privilege(r.oid, c.oid,
+                'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+            OR (NOT (s.nspname = 'public'
+                     AND c.relname = 'identity_projection_outbox')
+                AND has_any_column_privilege(r.oid, c.oid,
+                        'SELECT, INSERT, UPDATE, REFERENCES')));
+    IF n > 0 THEN
+        RAISE EXCEPTION 'fg_identity_worker has effective authority on % relation(s)', n;
+    END IF;
+
+    SELECT count(*) INTO n FROM pg_attribute a
+     WHERE a.attrelid = 'public.identity_projection_outbox'::regclass
+       AND a.attnum > 0 AND NOT a.attisdropped
+       AND (has_column_privilege(r.oid, a.attrelid, a.attnum, 'INSERT, REFERENCES')
+            OR (has_column_privilege(r.oid, a.attrelid, a.attnum, 'UPDATE')
+                AND a.attname NOT IN ('status', 'attempt_count', 'next_attempt_at',
+                                      'last_error_code', 'processed_at')));
+    IF n > 0 THEN
+        RAISE EXCEPTION 'fg_identity_worker can write % unapproved outbox column(s)', n;
+    END IF;
+
+    SELECT count(*) INTO n
+      FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace
+     WHERE c.relkind = 'S'
+       AND s.nspname NOT IN ('pg_catalog', 'information_schema')
+       AND s.nspname NOT LIKE 'pg\_toast%'
+       -- CASE: the planner may evaluate the call before the relkind filter.
+       AND CASE WHEN c.relkind = 'S'
+                THEN has_sequence_privilege(r.oid, c.oid, 'USAGE, SELECT, UPDATE')
+           END;
+    IF n > 0 THEN
+        RAISE EXCEPTION 'fg_identity_worker has effective authority on % sequence(s)', n;
+    END IF;
+
+    SELECT count(*) INTO n FROM pg_namespace s
+     WHERE s.nspname NOT IN ('pg_catalog', 'information_schema')
+       AND s.nspname NOT LIKE 'pg\_%'
+       AND has_schema_privilege(r.oid, s.oid, 'CREATE');
+    IF n > 0 OR has_database_privilege(r.oid, current_database(), 'CREATE') THEN
+        RAISE EXCEPTION 'fg_identity_worker can create objects (schema or database)';
+    END IF;
+
+    SELECT count(*) INTO n FROM pg_proc p
+     WHERE EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = r.oid);
+    IF n > 0 THEN
+        RAISE EXCEPTION 'fg_identity_worker has % direct function grant(s)', n;
     END IF;
 
     SELECT count(*) INTO n FROM pg_policies

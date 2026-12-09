@@ -188,10 +188,21 @@ _FAIL_OPEN_ACKNOWLEDGED: dict[tuple[str, str], str] = {}
 # (whitespace-normalised, case-insensitive) body. Migration 0218 adds the only
 # two: the identity projection worker drains the outbox for every tenant, and
 # column-level grants (scripts/postgres/provision_identity_worker_role.sql)
-# keep the tenant, subject and role columns immutable.
+# keep the tenant, subject and role columns immutable. "Role-bound" covers
+# every identity form (USER is CURRENT_USER; pg_has_role / getpgusername /
+# current_setting('role') key on the session too) and any TO <role> target
+# other than PUBLIC. Registered policies may not be touched by ALTER POLICY.
 _ROLE_IDENTITY_RE = re.compile(
-    r"\b(?:current_user|session_user|current_role)\b", re.IGNORECASE
+    r"\b(?:current_user|session_user|current_role|user|getpgusername|pg_has_role)\b"
+    r"|current_setting\s*\(\s*'(?:role|session_authorization)'",
+    re.IGNORECASE,
 )
+_POLICY_ROLE_TARGET_RE = re.compile(r"\bTO\s+(?!PUBLIC\b)\"?\w+", re.IGNORECASE)
+_POLICY_ALTER_RE = re.compile(
+    r"ALTER\s+POLICY\s+(\w+)\s+ON\s+(?:public\.)?(\w+)\b(.*?);",
+    re.IGNORECASE | re.DOTALL,
+)
+_POLICY_RENAME_RE = re.compile(r"\bRENAME\s+TO\s+(\w+)", re.IGNORECASE)
 IDENTITY_WORKER_MIGRATION = "0218_identity_worker_outbox_access.sql"
 ROLE_BOUND_POLICIES: dict[tuple[str, str], str] = {
     (
@@ -212,18 +223,40 @@ def _normalise_policy_body(body: str) -> str:
     return " ".join(body.split()).lower()
 
 
+def _is_role_bound(body: str) -> bool:
+    clause = re.split(r"\b(?:USING|WITH\s+CHECK)\b", body, maxsplit=1, flags=re.I)[0]
+    return bool(_ROLE_IDENTITY_RE.search(body) or _POLICY_ROLE_TARGET_RE.search(clause))
+
+
 def role_bound_policy_failures(migrations_dir: Path) -> list[str]:
     """Unregistered or altered role-bound policies, and registered ones missing."""
     final = final_policies(migrations_dir)
     failures: list[str] = []
     for (table, policy), (fname, body) in sorted(final.items()):
-        if not _ROLE_IDENTITY_RE.search(body):
-            continue
         expected = ROLE_BOUND_POLICIES.get((table, policy))
         if expected is None:
-            failures.append(f"ROLE_BOUND_UNREGISTERED    {table}.{policy} ({fname})")
+            if _is_role_bound(body):
+                failures.append(
+                    f"ROLE_BOUND_UNREGISTERED    {table}.{policy} ({fname})"
+                )
         elif _normalise_policy_body(body) != expected:
             failures.append(f"ROLE_BOUND_ALTERED         {table}.{policy} ({fname})")
+    for p in sorted(migrations_dir.glob("*.sql")):
+        sql = _SQL_LINE_COMMENT_RE.sub("", p.read_text(encoding="utf-8"))
+        for m in _POLICY_ALTER_RE.finditer(sql):
+            table, policy, body = m.group(2).lower(), m.group(1).lower(), m.group(3)
+            rename = _POLICY_RENAME_RE.search(body)
+            renamed_to = (table, rename.group(1).lower()) if rename else None
+            if (table, policy) in ROLE_BOUND_POLICIES or (
+                renamed_to in ROLE_BOUND_POLICIES
+            ):
+                failures.append(
+                    f"ROLE_BOUND_ALTERED         {table}.{policy} ({p.name})"
+                )
+            elif not rename and _is_role_bound(body):
+                failures.append(
+                    f"ROLE_BOUND_UNREGISTERED    {table}.{policy} ({p.name})"
+                )
     if (migrations_dir / IDENTITY_WORKER_MIGRATION).exists():
         for table, policy in sorted(ROLE_BOUND_POLICIES):
             if (table, policy) not in final:

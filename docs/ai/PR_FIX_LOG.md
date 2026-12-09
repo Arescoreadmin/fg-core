@@ -27108,7 +27108,7 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 
 ## fix(security): FG-C1-IDENTITY-WORKER-RESTRICTED-ROLE-001 — identity projection worker on a restricted database role (C1-GAP-0035)
 
-- **Why:** incident FG-PRODUCTION-DEPLOYMENT-INCIDENT-001 found the identity projection worker connected as the database owner (`postgres`). It worked only because the owner bypasses RLS:
+- **Why:** the identity projection worker had no least-privilege database role. It could only work with owner-level authority, which bypasses RLS:
   - `identity_projection_outbox` has ENABLE + FORCE RLS and one tenant policy (0184).
   - The worker drains every tenant and never binds `app.tenant_id`, so a restricted role would see zero rows and silently project nothing.
 - **Change:**
@@ -27124,10 +27124,10 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
     - Login and password are a separate secret-store step that is never recorded.
   - `admin_gateway/identity/worker_main.py`:
     - `assert_restricted_worker_role` refuses PostgreSQL startup (exit 1, no role name logged) unless the role is `fg_identity_worker` with no SUPERUSER, BYPASSRLS, CREATEROLE or CREATEDB. An unverifiable role also fails closed.
-    - Fixes a pre-existing defect. A function-local `datetime` import made `_query_backlog` raise `UnboundLocalError` on PostgreSQL datetimes, so the backlog metric was always unreported in production.
+    - Fixes a pre-existing defect. A function-local `datetime` import made `_query_backlog` raise `UnboundLocalError` on PostgreSQL datetimes, so the backlog metric was never reported on PostgreSQL.
   - `tools/ci/check_core_rls.py` (**CI tool change**): role-bound policy registry (`ROLE_BOUND_UNREGISTERED`, `ROLE_BOUND_ALTERED`, `ROLE_BOUND_MISSING`). The semantic fail-open guard evaluates predicates as the superuser and cannot see role-bound grants.
   - `.github/workflows/ci.yml` (**CI workflow change**): the PG16 and PG18 replay steps run `tests/test_identity_worker_role_postgres.py`.
-  - `INV-IDENTITY-WORKER-001` plus path mappings. The worker deployment guide drops the `DATABASE_URL` owner reference and documents the operator procedure. SOC entry.
+  - `INV-IDENTITY-WORKER-001` plus path mappings. The worker deployment guide forbids owner or migrator credentials and documents the operator procedure. SOC entry.
 - **Tests:**
   - `tests/test_identity_worker_role_postgres.py` runs the real worker code on the restricted role:
     - catalog shape;
@@ -27147,4 +27147,9 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
     - previous-artifact compatibility.
   - `tests/test_identity_worker_role_guard.py`: role guard and backlog datetime regression.
   - `tests/tools/test_core_rls.py`: 8 registry tests.
+- **Review hardening (before publication):**
+  - The registry also treats `USER`, `pg_has_role`, `getpgusername`, `current_setting('role' | 'session_authorization')` and any `TO <role>` target other than PUBLIC as role-bound. It fails any `ALTER POLICY` on, or renamed onto, a registered policy, and any registered policy recreated with a different body (role-keyed or not). 13 added tests fail on the earlier registry.
+  - The provisioning script verifies effective privileges (`has_*_privilege`, PUBLIC grants included) over every relation, outbox column, sequence, schema and the database, and rejects any direct function grant.
+  - The startup guard also refuses REPLICATION, any role membership (`role_membership`) and any table-level write privilege on the outbox (`excess_outbox_privilege`).
+  - Residual, registered and not changed here: PUBLIC holds the default EXECUTE on five SECURITY DEFINER functions, so every login role, the worker included, can call them. A role-level REVOKE cannot remove a PUBLIC grant; the repair is a separate `REVOKE ... FROM PUBLIC` migration. A PostgreSQL test pins the exact set.
 - **Not changed:** production roles, credentials, deployments and the worker service (no production action). The 0184 tenant policy. Production NOT_VERIFIED; commercial gate NO_GO.

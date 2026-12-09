@@ -108,7 +108,7 @@ Values are never committed to source control.
 | `AUTH0_MGMT_CLIENT_ID` | Client ID of the **FrostGate Identity Projection Worker** M2M app | YES |
 | `AUTH0_MGMT_CLIENT_SECRET` | Client secret of the M2M app | YES — SECRET |
 | `AUTH0_MGMT_AUDIENCE` | Management API audience (`https://<domain>/api/v2/`) | YES |
-| `AG_IDENTITY_DB_URL` | PostgreSQL connection string **for the `fg_identity_worker` role only** (see "Database role" below). Never the Railway `DATABASE_URL` reference: that is the database owner credential | YES |
+| `AG_IDENTITY_DB_URL` | PostgreSQL connection string **for the `fg_identity_worker` role only** (see "Database role" below). Never a database owner or migrator credential | YES |
 | `PROJECTION_WORKER_POLL_SECONDS` | Poll interval in seconds (default: `30`) | NO |
 
 **Note on `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_AUDIENCE`, `AUTH0_CALLBACK_URL`,
@@ -121,9 +121,9 @@ service.  The worker only uses the `AUTH0_MGMT_*` fields at runtime.
 
 ### Database role (required; FG-C1-IDENTITY-WORKER-RESTRICTED-ROLE-001)
 
-Incident FG-PRODUCTION-DEPLOYMENT-INCIDENT-001 found this worker connected as the
-database owner (`postgres`), which bypasses row-level security and holds every
-privilege. The worker must run on the dedicated restricted role `fg_identity_worker`:
+Owner-level authority bypasses row-level security and holds every privilege, so
+the worker must never use it. It runs on the dedicated restricted role
+`fg_identity_worker`:
 
 - NOSUPERUSER, NOBYPASSRLS, NOCREATEDB, NOCREATEROLE, NOINHERIT, NOREPLICATION;
   owns nothing; member of no role.
@@ -148,8 +148,7 @@ nothing here is automated):
    `ALTER ROLE fg_identity_worker LOGIN PASSWORD '<secret>'`. Never record it in Git,
    logs or evidence.
 4. Set `AG_IDENTITY_DB_URL` for the worker service to a connection string for
-   `fg_identity_worker` (TLS required), and remove any owner credential or
-   `DATABASE_URL` reference from the service.
+   `fg_identity_worker` (TLS required), and remove any owner or migrator credential from the service.
 5. Deploy, then confirm `worker_main.ready` and no `worker_main.db_role_refused`.
 
 ### Restart policy
@@ -203,7 +202,7 @@ The worker has no HTTP health endpoint.  Railway monitors process liveness:
 5. Override Start Command to `python -m identity.worker_main`.
 6. Set all required environment variables (see table above).
 7. Provision the restricted role (see "Database role") and set `AG_IDENTITY_DB_URL` to
-   its connection string. Do not reference the database owner `DATABASE_URL`.
+   its connection string. Never use a database owner or migrator credential.
 8. Deploy.  Confirm `worker_main.ready` appears in logs within 30 seconds.
 9. Confirm `worker_main.pass_complete rows_claimed=0` appears every 30 seconds
    (or your configured poll interval) when no outbox rows are pending.
