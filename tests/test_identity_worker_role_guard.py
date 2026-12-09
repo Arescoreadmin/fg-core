@@ -22,6 +22,9 @@ from admin_gateway.identity.worker_main import (
     assert_restricted_worker_role,
 )
 
+# Required CI: fg-fast selects -m "smoke or contract or security".
+pytestmark = pytest.mark.security
+
 
 class _Session:
     def __init__(self, dialect: str, row: tuple | None = None) -> None:
