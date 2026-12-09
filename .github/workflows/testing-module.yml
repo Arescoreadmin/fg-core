@@ -464,8 +464,7 @@ jobs:
       - name: Install OS dependencies
         run: |
           set -euo pipefail
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends ripgrep
+          DEBIAN_FRONTEND=noninteractive bash tools/ci/ensure_apt_packages.sh ripgrep
           rg --version
 
       - name: Setup Terraform
