@@ -27190,3 +27190,20 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - Tests: `tests/test_release_attestation_workflow.py` (16), covering the wrapper policy and negative control, minimal per-job permissions, the pinned action bound to the pushed digests, step order and the verification step. Three mutations (negative control removed, unavailable accepted as a refusal, extra write scope) were each caught.
   - Limits: no real attestation exists yet. The first one is produced by the first release-images run on `main` after merge, which also confirms the certificate field names. Revocation and environment binding stay with the signed release approval and Stage C2.
 
+## feat(release): Stage C2.1 DynamoDB conditional-write replay register adapter (FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001, D-4)
+
+- **Why:** release authority needs a restore-independent replay register (`api.release_state.ReplayRegister`); only `UnavailableReplayRegister` and a file-based test double existed. Founder engineering direction (2026-12-09): DynamoDB conditional writes, with a future S3 Object Lock anchor in a separately administered account (C2.2).
+- **Change:**
+  - `b7fa0be48`: provider-independent conformance suite (23 clauses). `FileReplayRegister` now refuses unknown recovery actions.
+  - `api/release_register_dynamodb.py`: `DynamoDBReplayRegister`. One table (`pk`/`sk`): a per-database HEAD with a `version`, numbered security documents plus a digest marker per document, global release and revocation items, and one `LOG#` audit item per mutation.
+  - Every mutation is a single conditional transaction, decided from a strongly consistent read and re-decided after a conditional cancellation. Ambiguous and late-landing writes are reconciled via the call's own `LOG#` item.
+  - Bounded retries, timeouts and deadline; fail closed. Validated configuration. `boto3` is imported in `connect()` only.
+  - `INV-RELEASE-REPLAY-REGISTER-ADAPTER-001` plus path mapping.
+- **Tests:**
+  - the conformance suite runs both providers (46);
+  - `tests/test_release_register_dynamodb.py` has 58 tests: write discipline, version and audit, three concurrency races, lost-response / internal-error / late-landing / lost-before-apply reconciliation, ambiguous revoke, throttling bound, transport, access denied, wrong table, read unavailability, deadline, malformed HEAD, missing or extra security documents, pagination, identifier / outcome / configuration validation, no SDK import, no wiring;
+  - 12 source mutations: 11 caught, 1 equivalent (ambiguous treated as conflict reconciles identically because the audit check precedes every re-decision).
+- **boto3:** not added. Nothing imports it at module load, nothing wires the adapter, and the tests use a synthetic client. Adding it now would couple the API image to the AWS SDK with no caller. It is added, with version review, `pip-audit` and constraints, in the change that wires the adapter or runs the authorized real-service test.
+- **Limits:** synthetic client only; not DynamoDB. Production provider acceptance NOT_VERIFIED until an authorized real-service test. Table restore or administrator rewrite needs the C2.2 anchor. The audit copy outside the register (CloudTrail or stream) is provider configuration.
+- **Not changed:** migrations, contracts, workflows, migrator wiring, dependencies. Production NOT_VERIFIED; Customer One NO_GO.
+

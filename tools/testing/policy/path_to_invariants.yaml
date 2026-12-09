@@ -20,6 +20,9 @@ api/schema_migrator.py:
 api/release_protocol.py:
   - "INV-RELEASE-TRUST-CONTINUITY-001"
   - "INV-RELEASE-AUTHORITY-001"
+api/release_register_dynamodb.py:
+  - "INV-RELEASE-REPLAY-REGISTER-ADAPTER-001"
+  - "INV-RELEASE-TRUST-CONTINUITY-001"
 api/release_state.py:
   - "INV-RELEASE-TRUST-CONTINUITY-001"
   - "INV-RELEASE-AUTHORITY-001"

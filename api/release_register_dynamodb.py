@@ -529,7 +529,12 @@ class DynamoDBReplayRegister:
             }
             if start is not None:
                 kwargs["ExclusiveStartKey"] = start
-            page = self._read(deadline, lambda kw=kwargs: self._c.query(**kw))
+            query_kwargs = dict(kwargs)
+
+            def _query() -> dict[str, Any]:
+                return self._c.query(**query_kwargs)
+
+            page = self._read(deadline, _query)
             for item in page.get("Items") or []:
                 sk = _get_s(item, "sk") or ""
                 if not re.fullmatch(r"SEC#[0-9]{12}", sk):
