@@ -27106,6 +27106,20 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - `.github/workflows/prod-auth-smoke.yml` (**CI workflow change**): one new Mode A step runs the probe before the console smoke, so Mode A fails when the API is not ready.
 - **Not changed:** product code, production configuration, secrets and alert routing. Scheduled monitoring is out of scope; it belongs to FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 after D-4.
 
+## fix(ops): bound and record the prod readiness probe maintenance window (FG-PRODUCTION-DEPLOYMENT-INCIDENT-001)
+
+- **Why:** the post-merge acceptance review of #977 found two confirmed defects in `FG_PROD_MAINTENANCE_UNTIL` handling:
+  - No upper bound: a far-future value such as `2099-01-01T00:00:00Z` would suppress API outage failures indefinitely.
+  - Not auditable from the run: the probe output did not record the declared window, and a suppressed failure left the step green with no annotation.
+- **Change:**
+  - `tools/testing/production/prod_api_readiness_probe.py`:
+    - `MAX_MAINTENANCE_HOURS = 24`. A declaration more than 24 hours ahead is rejected (`exceeds_max_window`).
+    - New `maintenance_window` returns the rejection reason (`malformed`, `naive_timestamp`, `expired`, `exceeds_max_window`).
+    - The output JSON gains a `maintenance` object: declared value (truncated to 64 characters), active, rejected reason, bound, and whether a failure was suppressed.
+    - A `::warning::` annotation is printed when maintenance suppresses a failure or a declaration is rejected.
+    - The docstring states that MAINTENANCE is never HEALTHY and is not evidence of release readiness or Customer One acceptance.
+  - `tests/tools/test_prod_api_readiness_probe.py`: 8 new tests (26 total) for the bound, the recorded window, the annotations, and GET-only requests.
+- **Not changed:** the workflow, product code, production configuration and secrets.
 ## fix(security): FG-C1-IDENTITY-WORKER-RESTRICTED-ROLE-001 — identity projection worker on a restricted database role (C1-GAP-0035)
 
 - **Why:** the identity projection worker had no least-privilege database role. It could only work with owner-level authority, which bypasses RLS:
