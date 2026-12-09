@@ -511,6 +511,9 @@ class FileReplayRegister:
         receipt_digest: str | None,
     ) -> None:
         self._maybe_fail("recover")
+        if action not in ("mark_failed", "accept_restored_state"):
+            # Never rely on the caller having validated the action.
+            raise rp.ReleaseAuthorityError("authorization_invalid")
         with self._state() as s:
             d = self._db(s, database_id)
             if action == "mark_failed":
