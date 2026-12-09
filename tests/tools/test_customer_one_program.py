@@ -120,9 +120,19 @@ def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
         "INDEPENDENT_VALIDATION_PENDING",
         "DISCOVERED",
     }
-    # FG-C1-PORTAL-GOVERNED-DELIVERY-001: the founder authorized I-3, so its
-    # gap C1-GAP-0003 is the only AUTHORIZED gap.
-    assert by_status.get("AUTHORIZED", set()) == {"C1-GAP-0003"}
+    # FG-C1-PORTAL-GOVERNED-DELIVERY-001: the founder authorized I-3 (C1-GAP-0003).
+    # FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 (D-4, 2026-12-08): the production
+    # operations gaps C1-GAP-0013/0014 and the incident gaps C1-GAP-0035..0039.
+    assert by_status.get("AUTHORIZED", set()) == {
+        "C1-GAP-0003",
+        "C1-GAP-0013",
+        "C1-GAP-0014",
+        "C1-GAP-0035",
+        "C1-GAP-0036",
+        "C1-GAP-0037",
+        "C1-GAP-0038",
+        "C1-GAP-0039",
+    }
     # FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001: #965 merged (b0d39bea8) and
     # its independent technical campaign ran without a closeout record, so
     # C1-GAP-0028/0029 are INDEPENDENT_VALIDATION_PENDING (never ACCEPTED);
@@ -180,6 +190,12 @@ def test_audit_baseline_is_preserved_by_reconciliation() -> None:
         "C1-GAP-0032",
         "C1-GAP-0033",
         "C1-GAP-0034",
+        # FG-PRODUCTION-DEPLOYMENT-INCIDENT-001 (D-4)
+        "C1-GAP-0035",
+        "C1-GAP-0036",
+        "C1-GAP-0037",
+        "C1-GAP-0038",
+        "C1-GAP-0039",
     }
     found_by_961 = {
         "C1-GAP-0028": ("P1", "FG-C1-PG-RUNTIME-INTEGRITY-001"),
@@ -250,6 +266,7 @@ def test_merged_next_items_are_reconciled_without_claiming_acceptance() -> None:
         "CUSTOMER-ZERO-RUN3-HUMAN-COST-REVIEW-001",
         "L14",
         "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
+        "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
     ]
     completed = {e["id"]: e for e in authority["completed"]}
     for item, prs, sha in (
@@ -346,30 +363,79 @@ def test_portal_governed_delivery_authorization_is_bounded() -> None:
 
 
 def test_production_blockers_are_preserved() -> None:
+    """D-4 (2026-12-08) authorizes engineering for the production operations item;
+    its gaps stay P0 security blockers, C1-01 stays BLOCKED and Vault Transit stays
+    blocked."""
     program, register, authority = _load()
     gaps = {g["id"]: g for g in register["gaps"]}
-    for gid, op in (
-        ("C1-GAP-0013", "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"),
-        ("C1-GAP-0014", "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"),
-        ("C1-GAP-0015", "FG-C1-PRODUCTION-VAULT-TRANSIT-001"),
+    for gid, op, status in (
+        ("C1-GAP-0013", "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001", "AUTHORIZED"),
+        ("C1-GAP-0014", "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001", "AUTHORIZED"),
+        ("C1-GAP-0015", "FG-C1-PRODUCTION-VAULT-TRANSIT-001", "TRIAGED"),
     ):
         g = gaps[gid]
-        assert g["priority"] == "P0" and g["status"] == "TRIAGED"
+        assert g["priority"] == "P0" and g["status"] == status
         assert g["dependencies"] == [op]
+        assert g["production_acceptance_status"] == "NOT_STARTED"
     assert gaps["C1-GAP-0013"]["security_blocker"] is True
     assert gaps["C1-GAP-0014"]["security_blocker"] is True
     blocked = {e["id"] for e in authority["blocked"]}
     assert {
-        "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
         "FG-C1-PRODUCTION-VAULT-TRANSIT-001",
         "CUSTOMER-ZERO-TRUST-003",
         "CUSTOMER-ZERO-ACCEPT-001",
     } <= blocked
+    assert "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001" not in blocked
     objective = authority["active_objective"]
     assert objective["immediate_prerequisite"] == "CUSTOMER-ZERO-ACCEPT-001"
     assert len(objective["required_gates"]) == 4
     phases = {p["id"]: p for p in program["phases"]}
     assert phases["C1-01"]["state"] == "BLOCKED"
+
+
+def test_production_operations_authorization_is_bounded() -> None:
+    """FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 (D-4): engineering and synthetic
+    verification only; every production activation needs its own founder
+    authorization; incident gaps are registered, none accepted."""
+    program, register, authority = _load()
+    entry = next(
+        e
+        for e in authority["next_sequence"]
+        if e["id"] == "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+    )
+    assert entry["work_class"] == "FOUNDER_AUTHORIZED" and entry["status"] == "NEXT"
+    assert entry["founder_decision"] == "D-4" and entry["milestone"] == "C1-01"
+    assert "Effective only on" in entry["authorized_by"]
+    assert "Criterion (2) is NOT claimed" in entry["freeze_law_basis"]
+    scope = " ".join(entry["scope"].split())
+    for required in (
+        "Engineering, documentation and synthetic verification only",
+        "Does NOT authorize any production activation",
+        "never merged automatically",
+        "Does NOT authorize any other proposed C1 directive or I-4",
+    ):
+        assert required in scope, required
+    incident = {f"C1-GAP-{n:04d}" for n in range(35, 40)}
+    assert set(entry["source_gaps"]) == {"C1-GAP-0013", "C1-GAP-0014"} | incident
+    gaps = {g["id"]: g for g in register["gaps"]}
+    for gid in incident:
+        g = gaps[gid]
+        assert g["assigned_directive"] == "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+        assert g["founder_decision_ref"] == "D-4"
+        assert g["independent_acceptance_status"] == "NOT_STARTED"
+        assert g["production_acceptance_status"] == "NOT_STARTED"
+    assert gaps["C1-GAP-0035"]["priority"] == "P0"
+    assert gaps["C1-GAP-0036"]["priority"] == "P0"
+    assert gaps["C1-GAP-0038"]["classification"] == "DEFENSE_IN_DEPTH"
+    assert gaps["C1-GAP-0039"]["classification"] == "PERFORMANCE"
+    ops = {o["id"]: o for o in program["implementation_roadmap"]["operational_items"]}
+    assert ops["FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"]["status"] == "AUTHORIZED"
+    assert ops["FG-C1-PRODUCTION-VAULT-TRANSIT-001"]["status"] == "NOT_AUTHORIZED"
+    roadmap = {
+        d["ref"]: d for d in program["implementation_roadmap"]["proposed_directives"]
+    }
+    assert roadmap["I-4"]["status"] == "PROPOSED"
+    assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
 
 
 def test_existing_authority_items_are_preserved() -> None:

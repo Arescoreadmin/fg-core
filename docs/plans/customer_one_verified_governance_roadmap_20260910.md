@@ -434,3 +434,24 @@ The commercial gate stays NO_GO.
 - Merge is not acceptance: C1-GAP-0003 needs independent acceptance after the implementation merges.
 
 The commercial gate stays NO_GO. Production stays NOT_VERIFIED.
+
+**Reconciled 2026-12-08 (HEAD 5c5c7a778 — FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 authorization, founder decision D-4).** Effective only on the founder-approved merge. Authority-only change: no runtime, migration, contract or workflow change.
+
+- Production incident FG-PRODUCTION-DEPLOYMENT-INCIDENT-001: the production API has had no healthy deployment since 2026-12-05T18:58Z. Every boot is refused by the release-authority guard because Stage C is not active. Railway auto-deployed main without a health gate. Production held no database backups. The identity projection worker ran on an owner-level credential. No monitor detected the outage.
+- The founder decided D-4 on 2026-12-08. FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 moves from `blocked` to `next_sequence` under Freeze Law criterion (1), with criterion (3) supporting. Criterion (2) is not claimed.
+- Scope is engineering, documentation and synthetic verification only:
+  - incident registration and the production API smoke repair;
+  - Stage C1 artifact provenance;
+  - Stage C2 replay register and independent anchor;
+  - dedicated migrator and restricted runtime architecture;
+  - restricted worker identity and availability monitoring;
+  - independent backup and restore procedures.
+- Every production activation still needs its own founder authorization: elevated credentials, data extraction or restore, migrations, bootstrap, credential or role changes, deployments, rollbacks, Auth0 changes and procurement.
+- Gaps:
+  - C1-GAP-0013 and C1-GAP-0014 become AUTHORIZED and stay P0 security blockers.
+  - New AUTHORIZED gaps: C1-GAP-0035 (worker owner credential and stale unattested image; contained), C1-GAP-0036 (backups, restore proof, independent backup and schedule capacity), C1-GAP-0037 (availability monitoring and the smoke false green), C1-GAP-0038 (FORCE RLS on two delivery tables, defense in depth) and C1-GAP-0039 (engagement_id index, performance).
+  - The trust_* text/varchar drift is a benign representation difference, recorded only.
+- Distinctions are preserved: implemented, contained, synthetically verified, production verified and operationally accepted. No gap closes on synthetic evidence or because a service was stopped.
+- No other proposed directive is authorized. I-4 stays NOT AUTHORIZED.
+
+The commercial gate stays NO_GO. Production stays NOT_VERIFIED.
