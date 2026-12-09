@@ -53,6 +53,11 @@ log = logging.getLogger("admin-gateway.identity.worker_main")
 _MAX_PERMANENT_ATTEMPTS = 10  # after this many attempts, log CRITICAL and skip
 _DEFAULT_POLL_SECONDS = 30
 _VERSION = "AUTH-ROLE-001C-WORKER-DEPLOYMENT"
+# FG-C1-IDENTITY-WORKER-RESTRICTED-ROLE-001 (C1-GAP-0035): the only database
+# role the worker may run as on PostgreSQL. Migration 0218 binds the worker's
+# outbox policies to this name; scripts/postgres/provision_identity_worker_role.sql
+# provisions it.
+WORKER_DB_ROLE = "fg_identity_worker"
 
 
 # ------------------------------------------------------------------
@@ -179,8 +184,9 @@ def _query_backlog(db: object) -> tuple[int | None, float | None]:
             # Parse ISO timestamp or datetime object
             raw = row[1]
             if isinstance(raw, str):
-                from datetime import datetime
-
+                # No function-local datetime import: it made ``datetime`` a
+                # local name, so the PostgreSQL (datetime) branch below raised
+                # UnboundLocalError and the backlog was never reported.
                 try:
                     created = datetime.fromisoformat(raw.replace("Z", "+00:00"))
                     if created.tzinfo is None:
@@ -195,6 +201,67 @@ def _query_backlog(db: object) -> tuple[int | None, float | None]:
     except Exception as exc:
         log.debug("worker_main.backlog_query_failed error=%s", type(exc).__name__)
         return None, None
+
+
+# ------------------------------------------------------------------
+# Database role guard (FG-C1-IDENTITY-WORKER-RESTRICTED-ROLE-001)
+# ------------------------------------------------------------------
+
+
+class WorkerRoleRefused(RuntimeError):
+    """The worker's database credential is not the restricted worker role."""
+
+
+def assert_restricted_worker_role(session_factory: object) -> None:
+    """Refuse to run on PostgreSQL unless connected as the restricted role.
+
+    Owner-level authority bypasses row-level security, so the worker must never
+    run with it. Fail closed if the session role is not
+    ``WORKER_DB_ROLE`` or holds any elevated attribute. A restricted role with
+    another name would also be wrong: the 0218 policies would match nothing and
+    the worker would silently project nothing. The role must also hold no role
+    membership (no inherited or SET ROLE-assumable authority) and no table-level
+    write authority on the outbox (effective privilege, PUBLIC grants
+    included). SQLite (tests, local) is exempt.
+    """
+    from sqlalchemy import text
+
+    db = session_factory()  # type: ignore[operator]
+    try:
+        if db.get_bind().dialect.name != "postgresql":
+            return
+        row = db.execute(
+            text(
+                "SELECT current_user, r.rolsuper, r.rolbypassrls,"
+                " r.rolcreaterole, r.rolcreatedb, r.rolreplication,"
+                " EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid),"
+                " has_table_privilege(current_user, 'identity_projection_outbox',"
+                " 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')"
+                " FROM pg_roles r WHERE r.rolname = current_user"
+            )
+        ).one()
+    finally:
+        db.close()
+    name, is_super, bypass, createrole, createdb, replication, member, excess = row
+    elevated = [
+        attr
+        for attr, held in (
+            ("SUPERUSER", is_super),
+            ("BYPASSRLS", bypass),
+            ("CREATEROLE", createrole),
+            ("CREATEDB", createdb),
+            ("REPLICATION", replication),
+        )
+        if held
+    ]
+    if elevated:
+        raise WorkerRoleRefused(f"elevated_role_attributes:{','.join(elevated)}")
+    if name != WORKER_DB_ROLE:
+        raise WorkerRoleRefused("unexpected_role")
+    if member:
+        raise WorkerRoleRefused("role_membership")
+    if excess:
+        raise WorkerRoleRefused("excess_outbox_privilege")
 
 
 # ------------------------------------------------------------------
@@ -294,6 +361,17 @@ def run_worker(*, _stop_event: threading.Event | None = None) -> None:
 
     auth0_client = Auth0ManagementClient(config=auth0_config)
     session_factory = get_identity_sessionmaker()
+    try:
+        assert_restricted_worker_role(session_factory)
+    except WorkerRoleRefused as exc:
+        # The reason never includes the role name or the connection string.
+        log.critical("worker_main.db_role_refused reason=%s", exc)
+        sys.exit(1)
+    except Exception as exc:
+        # Unverifiable role (e.g. database unreachable): fail closed; the
+        # platform restart policy retries the start.
+        log.critical("worker_main.db_role_check_failed error=%s", type(exc).__name__)
+        sys.exit(1)
 
     _ps = config["poll_seconds"]
     poll_seconds = _ps if isinstance(_ps, int) else int(str(_ps))
