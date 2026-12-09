@@ -27105,3 +27105,18 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - New `tests/tools/test_prod_api_readiness_probe.py` (18 tests, no network). It covers the incident shape (502/502 → UNAVAILABLE), console HTML (→ NOT_VERIFIED), and malformed, expired or naive maintenance values that must never suppress a failure.
   - `.github/workflows/prod-auth-smoke.yml` (**CI workflow change**): one new Mode A step runs the probe before the console smoke, so Mode A fails when the API is not ready.
 - **Not changed:** product code, production configuration, secrets and alert routing. Scheduled monitoring is out of scope; it belongs to FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 after D-4.
+
+## feat(release): Stage C1 artifact provenance verifier (FG-PRODUCTION-RELEASE-AUTHORITY-001C1)
+
+- **Why:** release authority Stage C needs an independently established artifact identity. Today only `UnavailableArtifactVerifier` (always refuses) and a synthetic test verifier exist, so no governed release can bind the running image to its source. Authorized under FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 (D-4).
+- **Change:**
+  - New `api/release_artifact_attestation.py`:
+    - `AttestationPolicy` fixes the repository, signer workflow, allowed refs, GitHub OIDC issuer and SLSA provenance v1 predicate; malformed policies are refused.
+    - `GitHubAttestationArtifactVerifier` implements `ArtifactIdentityVerifier`. It runs `gh attestation verify oci://<image>@<digest>` with `--repo`, `--signer-workflow`, `--cert-oidc-issuer`, `--source-digest`, `--predicate-type`, `--deny-self-hosted-runners` and `--format json`, with a timeout and no shell.
+    - It then re-checks every returned attestation: subject digest, repository URI, source commit, allowed ref, signer workflow at that ref, issuer, predicate type and GitHub-hosted runner.
+    - Refusal codes: `artifact_verifier_unavailable`, `artifact_attestation_invalid`, `artifact_attestation_mismatch`, `artifact_reference_invalid`. No verifier output is echoed. A refusal clears any earlier result record.
+  - `INV-RELEASE-ARTIFACT-PROVENANCE-001` plus path mapping.
+- **Tests:** `tests/test_release_artifact_attestation.py` (38, offline). A deterministic stand-in replaces the verifier process. It covers the pinned argv, eight binding mismatches, subject and predicate mismatch, one bad attestation among good ones, malformed and empty output, verifier rejection, unavailable or timed-out verifier, malformed expected identity (refused before running) and malformed policy.
+- **Limits:** synthetically verified only. The release workflow does not attest images yet (next increment, CI change), Railway builds from source rather than the CI image, and the certificate field names follow the sigstore-go verification summary and must be confirmed against a first real attestation. Not wired into any runtime path; `api.schema_migrator` still constructs `UnavailableArtifactVerifier`.
+- **Not changed:** migrations, contracts, workflows, production state. Production NOT_VERIFIED; commercial gate NO_GO.
+

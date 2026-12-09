@@ -64,3 +64,5 @@ migrations/postgres/0217_governed_delivery_integrity.sql:
   - "INV-PORTAL-DELIVERY-001"
 api/db_models_field_assessment.py:
   - "INV-PORTAL-DELIVERY-001"
+api/release_artifact_attestation.py:
+  - "INV-RELEASE-ARTIFACT-PROVENANCE-001"
