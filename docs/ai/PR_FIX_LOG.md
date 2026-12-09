@@ -27106,6 +27106,68 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - `.github/workflows/prod-auth-smoke.yml` (**CI workflow change**): one new Mode A step runs the probe before the console smoke, so Mode A fails when the API is not ready.
 - **Not changed:** product code, production configuration, secrets and alert routing. Scheduled monitoring is out of scope; it belongs to FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 after D-4.
 
+## fix(ops): bound and record the prod readiness probe maintenance window (FG-PRODUCTION-DEPLOYMENT-INCIDENT-001)
+
+- **Why:** the post-merge acceptance review of #977 found two confirmed defects in `FG_PROD_MAINTENANCE_UNTIL` handling:
+  - No upper bound: a far-future value such as `2099-01-01T00:00:00Z` would suppress API outage failures indefinitely.
+  - Not auditable from the run: the probe output did not record the declared window, and a suppressed failure left the step green with no annotation.
+- **Change:**
+  - `tools/testing/production/prod_api_readiness_probe.py`:
+    - `MAX_MAINTENANCE_HOURS = 24`. A declaration more than 24 hours ahead is rejected (`exceeds_max_window`).
+    - New `maintenance_window` returns the rejection reason (`malformed`, `naive_timestamp`, `expired`, `exceeds_max_window`).
+    - The output JSON gains a `maintenance` object: declared value (truncated to 64 characters), active, rejected reason, bound, and whether a failure was suppressed.
+    - A `::warning::` annotation is printed when maintenance suppresses a failure or a declaration is rejected.
+    - The docstring states that MAINTENANCE is never HEALTHY and is not evidence of release readiness or Customer One acceptance.
+  - `tests/tools/test_prod_api_readiness_probe.py`: 8 new tests (26 total) for the bound, the recorded window, the annotations, and GET-only requests.
+- **Not changed:** the workflow, product code, production configuration and secrets.
+## fix(security): FG-C1-IDENTITY-WORKER-RESTRICTED-ROLE-001 — identity projection worker on a restricted database role (C1-GAP-0035)
+
+- **Why:** the identity projection worker had no least-privilege database role. It could only work with owner-level authority, which bypasses RLS:
+  - `identity_projection_outbox` has ENABLE + FORCE RLS and one tenant policy (0184).
+  - The worker drains every tenant and never binds `app.tenant_id`, so a restricted role would see zero rows and silently project nothing.
+- **Change:**
+  - Migration **0218** (`0218_identity_worker_outbox_access.sql`): two PERMISSIVE policies, SELECT and UPDATE, bound to `current_user = 'fg_identity_worker'`.
+    - There is no INSERT or DELETE policy.
+    - It does not reference the role object, so it needs no CREATEROLE and builds the same catalog everywhere.
+    - Declares `schema_compatibility ('0218', '0214')`.
+    - The number was checked as unallocated on main, all local and remote branches, and open PRs.
+  - `scripts/postgres/provision_identity_worker_role.sql` (operator-run, idempotent, `--single-transaction`):
+    - Creates `fg_identity_worker` as NOLOGIN, NOSUPERUSER, NOBYPASSRLS, NOCREATEDB, NOCREATEROLE, NOINHERIT and NOREPLICATION.
+    - Strips any earlier grant, then grants USAGE on public, SELECT on the outbox and UPDATE on five status columns only.
+    - Verifies attributes, ownership, memberships, default privileges and the exact privilege set, and raises on any extra.
+    - Login and password are a separate secret-store step that is never recorded.
+  - `admin_gateway/identity/worker_main.py`:
+    - `assert_restricted_worker_role` refuses PostgreSQL startup (exit 1, no role name logged) unless the role is `fg_identity_worker` with no SUPERUSER, BYPASSRLS, CREATEROLE or CREATEDB. An unverifiable role also fails closed.
+    - Fixes a pre-existing defect. A function-local `datetime` import made `_query_backlog` raise `UnboundLocalError` on PostgreSQL datetimes, so the backlog metric was never reported on PostgreSQL.
+  - `tools/ci/check_core_rls.py` (**CI tool change**): role-bound policy registry (`ROLE_BOUND_UNREGISTERED`, `ROLE_BOUND_ALTERED`, `ROLE_BOUND_MISSING`). The semantic fail-open guard evaluates predicates as the superuser and cannot see role-bound grants.
+  - `.github/workflows/ci.yml` (**CI workflow change**): the PG16 and PG18 replay steps run `tests/test_identity_worker_role_postgres.py`.
+  - `INV-IDENTITY-WORKER-001` plus path mappings. The worker deployment guide forbids owner or migrator credentials and documents the operator procedure. SOC entry.
+- **Tests:**
+  - `tests/test_identity_worker_role_postgres.py` runs the real worker code on the restricted role:
+    - catalog shape;
+    - exact privileges;
+    - provisioning idempotence, stripping of earlier grants and refusal of role memberships;
+    - every-tenant projection;
+    - idempotent and duplicate revisions, and newer revisions;
+    - the failure retry path;
+    - crash after claim, and crash after the external write with no duplicate PATCH;
+    - three concurrent workers each projecting a row exactly once;
+    - backlog and permanent-row queries;
+    - the role guard on real PostgreSQL;
+    - graceful `run_worker` shutdown and a mid-pass interruption;
+    - the runtime role's tenant isolation and that it cannot SET ROLE to the worker;
+    - 24 adversarial refusals (SQLSTATE 42501, nothing changed);
+    - a no-grant-option check;
+    - previous-artifact compatibility.
+  - `tests/test_identity_worker_role_guard.py`: role guard and backlog datetime regression.
+  - `tests/tools/test_core_rls.py`: 8 registry tests.
+- **Review hardening (before publication):**
+  - The registry also treats `USER`, `pg_has_role`, `getpgusername`, `current_setting('role' | 'session_authorization')` and any `TO <role>` target other than PUBLIC as role-bound. It fails any `ALTER POLICY` on, or renamed onto, a registered policy, and any registered policy recreated with a different body (role-keyed or not). 13 added tests fail on the earlier registry.
+  - The provisioning script verifies effective privileges (`has_*_privilege`, PUBLIC grants included) over every relation, outbox column, sequence, schema and the database, and rejects any direct function grant.
+  - The startup guard also refuses REPLICATION, any role membership (`role_membership`) and any table-level write privilege on the outbox (`excess_outbox_privilege`).
+  - `tests/test_identity_worker_role_guard.py` is marked `security`, so the required fg-fast lane runs its 20 tests (previously only fg-full selected them).
+  - Residual, registered and not changed here: PUBLIC holds the default EXECUTE on five SECURITY DEFINER functions, so every login role, the worker included, can call them. A role-level REVOKE cannot remove a PUBLIC grant; the repair is a separate `REVOKE ... FROM PUBLIC` migration. A PostgreSQL test pins the exact set.
+- **Not changed:** production roles, credentials, deployments and the worker service (no production action). The 0184 tenant policy. Production NOT_VERIFIED; commercial gate NO_GO.
 ## feat(release): Stage C1 artifact provenance verifier (FG-PRODUCTION-RELEASE-AUTHORITY-001C1)
 
 - **Why:** release authority Stage C needs an independently established artifact identity. Today only `UnavailableArtifactVerifier` (always refuses) and a synthetic test verifier exist, so no governed release can bind the running image to its source. Authorized under FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 (D-4).

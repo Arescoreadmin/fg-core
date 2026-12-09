@@ -64,5 +64,11 @@ migrations/postgres/0217_governed_delivery_integrity.sql:
   - "INV-PORTAL-DELIVERY-001"
 api/db_models_field_assessment.py:
   - "INV-PORTAL-DELIVERY-001"
+migrations/postgres/0218_identity_worker_outbox_access.sql:
+  - "INV-IDENTITY-WORKER-001"
+scripts/postgres/provision_identity_worker_role.sql:
+  - "INV-IDENTITY-WORKER-001"
+admin_gateway/identity/worker_main.py:
+  - "INV-IDENTITY-WORKER-001"
 api/release_artifact_attestation.py:
   - "INV-RELEASE-ARTIFACT-PROVENANCE-001"

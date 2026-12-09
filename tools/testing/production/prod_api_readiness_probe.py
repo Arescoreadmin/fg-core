@@ -10,8 +10,14 @@ Classification (stdout JSON; exit code 0 only for HEALTHY or declared MAINTENANC
   DEGRADED      process answers /health/live 200 but /health/ready is not ready
   UNAVAILABLE   no HTTP answer, or 5xx from the edge on both endpoints
   NOT_VERIFIED  any other answer (unexpected status/body, TLS failure, malformed JSON)
-  MAINTENANCE   FG_PROD_MAINTENANCE_UNTIL is an ISO-8601 UTC time in the future; the
-                probe still runs and records the observed state, but does not fail.
+  MAINTENANCE   FG_PROD_MAINTENANCE_UNTIL is a timezone-aware ISO-8601 time in the
+                future and at most MAX_MAINTENANCE_HOURS ahead; the probe still runs,
+                records the observed state and the declared window, and emits a
+                GitHub warning annotation, but does not fail. A malformed, naive,
+                expired or over-long declaration is rejected and never suppresses.
+
+MAINTENANCE is never HEALTHY. It only keeps this smoke step from failing during a
+declared window; it is not evidence of release readiness or Customer One acceptance.
 
 Standard library only (no third-party HTTP client) so it runs before any install step.
 """
@@ -25,11 +31,12 @@ import ssl
 import sys
 import urllib.error
 import urllib.request
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Callable
 
 DEFAULT_BASE_URL = "https://api.frostgate.ai"
 TIMEOUT_SECONDS = 10.0
+MAX_MAINTENANCE_HOURS = 24
 
 Fetcher = Callable[[str, float], tuple[int | None, bytes, str | None]]
 
@@ -75,16 +82,25 @@ def classify(
     return "NOT_VERIFIED"
 
 
-def maintenance_active(raw: str | None, now: datetime) -> bool:
+def maintenance_window(raw: str | None, now: datetime) -> tuple[bool, str | None]:
+    """Return (active, rejection_reason). Any doubt fails closed (not active)."""
     if not raw or not raw.strip():
-        return False
+        return False, None
     try:
         until = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
     except ValueError:
-        return False  # malformed declaration never suppresses a failure
+        return False, "malformed"
     if until.tzinfo is None:
-        return False
-    return until > now
+        return False, "naive_timestamp"
+    if until <= now:
+        return False, "expired"
+    if until - now > timedelta(hours=MAX_MAINTENANCE_HOURS):
+        return False, "exceeds_max_window"
+    return True, None
+
+
+def maintenance_active(raw: str | None, now: datetime) -> bool:
+    return maintenance_window(raw, now)[0]
 
 
 def run(
@@ -94,7 +110,7 @@ def run(
     live = fetch(base + "/health/live", TIMEOUT_SECONDS)
     ready = fetch(base + "/health/ready", TIMEOUT_SECONDS)
     state = classify(live, ready)
-    maintenance = maintenance_active(maintenance_until, now)
+    maintenance, rejected = maintenance_window(maintenance_until, now)
     result = {
         "probe": "prod-api-readiness/1",
         "checked_at": now.isoformat(),
@@ -112,6 +128,13 @@ def run(
             "http_status": ready[0],
             "error": ready[2],
             "status_field": _status_field(ready[1]),
+        },
+        "maintenance": {
+            "declared_until": (maintenance_until or "").strip()[:64] or None,
+            "active": maintenance,
+            "rejected_reason": rejected,
+            "max_hours": MAX_MAINTENANCE_HOURS,
+            "suppressed_failure": maintenance and state != "HEALTHY",
         },
     }
     ok = state == "HEALTHY" or maintenance
@@ -131,6 +154,18 @@ def main(argv: list[str] | None = None) -> int:
         datetime.now(UTC),
     )
     print(json.dumps(result, sort_keys=True))
+    maint = result["maintenance"]
+    if maint["suppressed_failure"]:
+        print(
+            f"::warning::Production API {result['observed_state']} during declared "
+            f"maintenance until {maint['declared_until']}; failure suppressed, "
+            "not healthy"
+        )
+    elif maint["rejected_reason"]:
+        print(
+            "::warning::FG_PROD_MAINTENANCE_UNTIL rejected "
+            f"({maint['rejected_reason']}); maintenance not applied"
+        )
     return code
 
 
