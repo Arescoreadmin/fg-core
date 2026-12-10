@@ -9846,3 +9846,6 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 
 **Not changed:** migrations, contracts, dependencies, deployment, production state (NOT_VERIFIED), commercial gate (NO_GO).
 
+**Addendum:**
+- Anchor release ids now accept the executor's uuid5 trust-update id (v4-only made governed trust rotation unanchorable).
+- Pre-existing trust-update execution-attestation failure registered separately (reproduces on main).

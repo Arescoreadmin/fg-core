@@ -604,3 +604,107 @@ def test_slow_anchor_read_is_bounded_by_the_deadline(agov: AGov) -> None:
     assert "anchor_deadline_exceeded" in ev["detail"]
     assert elapsed < 10.0
     assert agov.state() == before
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Mutation-driven coverage (C2.3B campaign survivors B10, B12, B13)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_trust_update_is_anchored_and_its_receipt_bound_to_the_policy_chain(
+    agov: AGov,
+) -> None:
+    from tests.test_release_trust_continuity_postgres import (
+        signed_update,
+        successor,
+    )
+
+    update = signed_update(agov, successor(agov, 2, agov.policy))
+    # no execution attestor: a trust-update execution attestation fails on
+    # main as well (pre-existing Stage B.1 defect, registered separately)
+    code, ev = run(
+        ["--trust-update", "--authorization", agov.file("u.json", update)],
+        agov.env(),
+        agov.auth(attestor=None),
+    )
+    assert (code, ev.get("trust_policy_version")) == (0, 2), ev.get("code")
+    assert [r["kind"] for r in ev["anchor_records"]] == [
+        ra.ADVANCE_SECURITY,
+        ra.RESERVE,
+        ra.FINALIZE,
+    ]
+    _consistent(agov)
+    # a privileged database actor rewrites the trust-update receipt to name a
+    # policy outside the root-verified chain (digest chain recomputed)
+    row = agov.cl.sql(
+        agov.db,
+        "SELECT sequence, receipt::text FROM fg_release_authority.receipts"
+        " ORDER BY sequence DESC LIMIT 1",
+    )[0]
+    receipt = json.loads(row[1])
+    assert receipt["kind"] == "trust_update"
+    receipt["authorization_digest"] = "sha256:" + "7" * 64
+    agov.cl.sql(
+        agov.db, "ALTER TABLE fg_release_authority.receipts DISABLE TRIGGER USER"
+    )
+    agov.cl.sql(
+        agov.db,
+        "UPDATE fg_release_authority.receipts SET receipt = CAST(:r AS jsonb),"
+        " receipt_digest = :d WHERE sequence = :s",
+        r=json.dumps(receipt),
+        d=rp.receipt_digest(receipt),
+        s=row[0],
+    )
+    agov.cl.sql(
+        agov.db, "ALTER TABLE fg_release_authority.receipts ENABLE TRIGGER USER"
+    )
+    a = agov.assess()
+    assert a.decision == ra.EVIDENCE_INVALID, a.findings
+    assert "ledger_evidence_invalid" in a.reasons
+
+
+def _bump_epoch_after_first_read(g: AGov) -> list[int]:
+    """After the gate has read the register, an external actor moves the
+    register head (a new recovery epoch) — something the migrator's own
+    admission checks do not inspect."""
+    calls: list[int] = []
+    orig = g.anchor.read
+
+    def read(scope: ra.AnchorScope, *, max_records: int) -> ra.ReadResult:
+        res = orig(scope, max_records=max_records)
+        calls.append(1)
+        if len(calls) == 1:
+            state = g.register.snapshot()
+            state["databases"][g.database_id]["epoch"] += 1
+            g.register.overwrite(state)
+        return res
+
+    g.anchor.read = read  # type: ignore[method-assign]
+    return calls
+
+
+def test_register_moved_after_assessment_is_refused_under_the_lock(agov: AGov) -> None:
+    _bump_epoch_after_first_read(agov)
+    with agov.migrations(NEXT):
+        appr, att, _ = agov.release()
+        before_rows = agov.cl.sql(
+            agov.db, "SELECT count(*) FROM fg_release_authority.receipts"
+        )[0][0]
+        code, ev = agov.apply(appr, att)
+    assert (code, ev["code"]) == (6, "recovery_continuity_changed"), ev
+    assert (
+        agov.cl.sql(agov.db, "SELECT count(*) FROM fg_release_authority.receipts")[0][0]
+        == before_rows
+    )
+    assert agov.register.head(agov.database_id).pending_release_id is None
+
+
+def test_register_moved_before_a_mutation_is_refused(agov: AGov) -> None:
+    _bump_epoch_after_first_read(agov)
+    sec_before = agov.register.security_state(agov.database_id).epoch
+    rev = agov.trust.revocation(
+        kind="release", subject=str(uuid.uuid4()), database_id=agov.database_id
+    )
+    code, ev = agov.revoke(rev)
+    assert (code, ev["code"]) == (6, "recovery_continuity_changed"), ev
+    assert agov.register.security_state(agov.database_id).epoch == sec_before

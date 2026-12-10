@@ -32,7 +32,15 @@ authority. Every new decision uses the existing contracts.
    now: sequence ≤ the register's, epoch + 1, and a different (sequence,
    receipt) pair. Every other shape is still refused (unit tests; PostgreSQL
    `test_restore_then_signed_accept_restored_with_equal_sequence`).
-2. **`ReconciliationInputs.ledger` (additive, default `None`).** `None` keeps
+2. **Anchor release ids.** C2.2 accepted only RFC 4122 version 4 ids (the
+   approval grammar). The canonical executor gives a governed trust update
+   the deterministic id `uuid5(NAMESPACE_URL, "fg-trust-update:" + digest)`,
+   so every trust update failed at its reserve anchor record
+   (`anchor_evidence_malformed`) and governed trust rotation was
+   unanchorable. The anchor now accepts version 4 and version 5 ids only.
+   PostgreSQL test:
+   `test_trust_update_is_anchored_and_its_receipt_bound_to_the_policy_chain`.
+3. **`ReconciliationInputs.ledger` (additive, default `None`).** `None` keeps
    the C2.2 behaviour for non-production callers. A production assessment
    without verified ledger evidence is `UNKNOWN`
    (`anchor_authenticity_unverified`) and never authenticated.
@@ -147,6 +155,11 @@ issuance is not retro-invalidated as history.
   recovery signer, older recovery history would fail closed as
   `EVIDENCE_INVALID`. A bounded correction would extend the canonical
   historical verification to recovery approvals; not changed here.
+- **Pre-existing, not changed here:** a governed trust update run with an
+  execution attestor fails `execution_attestation_failed` /
+  `authorization_invalid`. This reproduces on main `17af865f7`. Registered
+  for a separate bounded repair; the trust update itself and its anchoring
+  are unaffected.
 - **Anchor records remain unsigned.** Their authenticity now derives from
   binding to signed ledger evidence, not from a signature on the record.
 
@@ -300,3 +313,22 @@ deadline, not cost, binds first.
 
 Provider acceptance is not production authorization. Production activation
 needs C3–C5 and its own founder authorization.
+
+## 13. Mutation and equivalent mutants
+
+24 critical-decision mutants were run, on the unit suites plus the integrated
+PostgreSQL suite. Six survived the first run:
+- **Real coverage gaps, now covered by new tests:** B10 (trust-update
+  receipt not bound to the policy chain), B12 (no register re-check under
+  the lock), B13 (mutation start not checked) and B20 (concurrent read
+  returns the highest-index failure).
+- **B15, equivalent:** the recover gate accepting an unbound authorization.
+  Every authorization-binding mismatch `assess` can report (action, target,
+  observed sequences, recovered release) is refused earlier by the migrator's
+  own recovery checks, so the gate's binding is defence in depth that no
+  reachable state distinguishes.
+- **B22, equivalent:** catch-up accepting ambiguity. After the
+  finalize/mark-failed disambiguation, no two contract kinds share a head
+  shape, so `len(kinds) != 1` and `not kinds` cannot differ.
+
+The final-tree campaign is recorded in the evidence archive.

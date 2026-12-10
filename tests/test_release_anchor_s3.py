@@ -936,16 +936,19 @@ def test_concurrent_read_is_exhaustive_ordered_and_bounded() -> None:
 
 def test_concurrent_read_failure_is_deterministic_lowest_index() -> None:
     fake, a = _filled(12, read_concurrency=6)
-    bad = {a.key(SCOPE, 5), a.key(SCOPE, 9)}
+    low, high = a.key(SCOPE, 5), a.key(SCOPE, 9)
     versions = {v["vid"]: k for k, vs in fake.objects.items() for v in vs}
 
     def corrupt(res: dict[str, Any]) -> dict[str, Any]:
-        if versions[res["VersionId"]] in bad:
+        key = versions[res["VersionId"]]
+        if key == low:  # lower index: checksum mismatch
             return {**res, "ChecksumSHA256": "AAAA"}
+        if key == high:  # higher index: a DIFFERENT failure
+            return {k: v for k, v in res.items() if k != "ObjectLockMode"}
         return res
 
     fake.get_hook = corrupt
-    for _ in range(5):
+    for _ in range(5):  # the lowest-index failure decides, every time
         assert a.read(SCOPE, max_records=100) == ra.ReadResult(
             ra.AMBIGUOUS, (), "anchor_checksum_mismatch"
         )

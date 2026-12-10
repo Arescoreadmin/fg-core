@@ -27302,3 +27302,8 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **Local environment note:** the PostgreSQL release-authority suites expect a cluster whose superuser is `fg_user` (as in CI). Against a cluster without that role, `test_runtime_role_cannot_touch_release_authority_or_the_ledger` fails on unmodified main too (22023 instead of 42501). Pre-existing; local campaigns mirror CI.
 - **Not changed:** migrations, contracts, dependencies, deployment. Production NOT_VERIFIED; commercial gate NO_GO; I-4 NOT AUTHORIZED.
 
+- **Addendum (C2.3B mutation and validation):**
+  - Second contract defect: the anchor accepted only v4 release ids, so the executor's uuid5 trust-update id made every governed trust update unanchorable. The anchor now accepts v4 and v5.
+  - Four surviving mutants were real coverage gaps and are now killed by new tests. Two (B15, B22) are documented equivalent mutants.
+  - Pre-existing, registered separately: trust update with an execution attestor fails `execution_attestation_failed` on main `17af865f7`.
+  - Local campaign note: `test_migrations_postgres_replay_safe` needs a fresh cluster per campaign, as in CI.
