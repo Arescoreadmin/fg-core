@@ -9808,3 +9808,7 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 
 **Not changed:** migrations, contracts, workflows, runtime wiring, production state (NOT_VERIFIED), commercial gate (NO_GO).
 
+**Acceptance review addendum (2026-12-10):**
+- The S3 anchor read deadline now bounds total read time; it previously bounded only retries. Fail closed.
+- Anchor authenticity: records are unsigned and authorized origin rests on IAM. Historical authorization and recovery digests must be resolved against signed ledger documents before the anchor is relied on (C2.3B mandatory, verdict B).
+- Terraform validation is still outstanding.

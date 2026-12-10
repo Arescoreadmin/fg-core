@@ -871,3 +871,27 @@ def test_repeating_pagination_markers_fail_closed() -> None:
 
     fake.list_hook = repeat
     assert a.read(SCOPE, max_records=10).reason == "anchor_response_invalid"
+
+
+def test_read_deadline_bounds_total_latency_not_only_retries() -> None:
+    """A healthy but slow provider: every call succeeds, the clock advances
+    per call. The read stops at the deadline (fail closed) instead of taking
+    history length x latency."""
+    fake = FakeS3()
+    t = [0.0]
+
+    def clock() -> float:
+        return t[0]
+
+    def slow(res: dict[str, Any]) -> dict[str, Any]:
+        t[0] += 1.0  # one second per GetObject
+        return res
+
+    a = adapter(fake, clock=clock, operation_deadline_s=5.0)
+    for i in range(1, 21):
+        assert a.append(SCOPE, i, str(i).encode()).status == ra.RECORDED
+    fake.get_hook = slow
+    fake.calls.clear()
+    res = a.read(SCOPE, max_records=100)
+    assert res == ra.ReadResult(ra.UNAVAILABLE, (), "anchor_deadline_exceeded")
+    assert fake.calls.count("get_object") <= 6

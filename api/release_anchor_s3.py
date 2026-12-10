@@ -385,6 +385,11 @@ class S3RecoveryAnchor:
             return ReadResult(EMPTY)
         out: list[bytes] = []
         for _seq, key, version_id in listing[: max_records + 1]:
+            # The deadline bounds the whole read, not only retries: a slow but
+            # healthy provider must not hold the caller (and its schema lock)
+            # for history length x latency. Exceeding it fails closed.
+            if self._clock() > deadline:
+                return ReadResult(UNAVAILABLE, (), "anchor_deadline_exceeded")
             got = self._get_version(key, version_id, deadline)
             if isinstance(got, ReadResult):
                 return got
@@ -506,7 +511,7 @@ class S3RecoveryAnchor:
                 return ReadResult(AMBIGUOUS, (), "anchor_response_invalid")
             key_marker, version_marker = nk, nv if isinstance(nv, str) else None
             if self._clock() > deadline:
-                return ReadResult(UNAVAILABLE, (), "anchor_unavailable")
+                return ReadResult(UNAVAILABLE, (), "anchor_deadline_exceeded")
         # Stable: S3 lists keys in ascending order; versions of one key keep
         # the listed order. Any duplicate sequence is surfaced to the chain
         # verifier (anchor_sequence_gap / malformed), never collapsed.

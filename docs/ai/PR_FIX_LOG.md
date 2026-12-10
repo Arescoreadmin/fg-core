@@ -27278,3 +27278,9 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **Dependency security:** default-branch Dependabot alerts #196–#200 (2 moderate glob, 3 low minimatch) are npm, transitive and development-only per `dependency_alert_inventory.py`. They are unrelated to the SDK closure and registered as DEP-REMEDIATE-006 (proposed). Nothing dismissed, no gate changed. pip-audit is clean before and after.
 - **Not changed:** migrations, contracts, workflows, migrator wiring. Production NOT_VERIFIED; commercial gate NO_GO; I-4 NOT AUTHORIZED.
 
+- **Acceptance review addendum (2026-12-10):**
+  - The anchor read deadline now bounds the whole read, not only retries; `anchor_deadline_exceeded` fails closed. Test plus mutant M25.
+  - Anchor authenticity verdict **B**: records are unsigned, and historical authorization and recovery digests are not yet resolved against signed ledger documents. That binding is a mandatory C2.3B requirement, specified in design doc §10.5 item 7.
+  - Cost model now uses the official price-list offer files.
+  - Request scaling measured. The sequential-read latency ceiling is recorded as an operational blocker before production reliance.
+  - Offline `terraform validate` from the reviewed provider cache was refused by session policy and is required before C2.3C.
