@@ -9774,3 +9774,41 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - C1-GAP-0013 and C1-GAP-0014 remain open.
 
 **Not changed:** migrations, contracts, workflows, dependencies, runtime wiring, production state (NOT_VERIFIED), commercial gate (NO_GO).
+
+
+## 2026-12-10 - feat(release-authority): Stage C2.3A AWS provider adapters (FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3; FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001, D-4 Stage C2.3 amendment)
+
+**Scope:**
+- New `api/release_anchor_s3.py`: an S3 Object Lock adapter for the unchanged C2.2 `RecoveryAnchor` contract. It is a component of the shared release-governance authority, not standalone, with no tenant boundary.
+  - Create-if-absent `PutObject` (`If-None-Match: *`) with explicit retention, a SHA-256 checksum and the expected bucket owner.
+  - Reads list every object version: a delete marker fails closed, and a second version of a record reaches the chain verifier as invalid evidence.
+  - Every version must carry live retention and a matching checksum.
+  - Injected clients and emulator endpoints are always synthetic; only `connect()` with verified bucket versioning and default retention may claim verified retention.
+- `api/release_register_dynamodb.py` (C2.1): **defect fix**. `retries={"max_attempts": 1}` allowed one silent SDK retry (botocore resolves it to 2 total attempts); it is now `total_max_attempts: 1`. Writes already carried an idempotency token, so integrity was not affected; the attempt and time bounds were.
+- **Dependency change:** `boto3`, `botocore` and `s3transfer` pinned exactly in `requirements.txt`. The SDK is imported only by the adapters' `connect()` and never by the API application (tested). pip-audit is clean.
+- **Infrastructure specification (not applied):** `infra/release_authority_c23/`. No backend; account pins; least-privilege writer roles assumable only by the migrator principal; Object Lock bucket policy; notification-only budgets.
+- Tests:
+  - the anchor conformance suite now also runs the S3 adapter;
+  - the register conformance suite gains a service-model-validated provider;
+  - adapter, real-SDK (botocore Stubber, synthetic credentials, network refused) and Terraform static-safety tests.
+- New invariant `INV-RELEASE-PROVIDER-ADAPTERS-001` with path mappings.
+- Design, documented provider behaviour, trust assumptions, dependency and Dependabot disposition, cost model and the C2.3C plan: `docs/security/FG_PRODUCTION_RELEASE_AUTHORITY_001C2_3A.md`.
+
+**Security effect:**
+- The anchor's real-provider adapter cannot be mistaken for verified retention unless the service reports it.
+- Object Lock's documented gaps (delete markers, new versions, governance bypass) are detected or denied rather than assumed away.
+- The SDK cannot retry outside the adapters' reconciliation.
+
+**Limits:**
+- Synthetic client and request-shape validation only. Real S3 and DynamoDB semantics, permissions, retention, administrative separation, latency and cost are NOT verified.
+- `terraform init`/`validate` were not run.
+- Not wired into the migrator (C2.3B).
+- Default-branch Dependabot alerts (5, npm, development-only) are unrelated to this change and registered as DEP-REMEDIATE-006 (proposed).
+- C1-GAP-0013 and C1-GAP-0014 remain open.
+
+**Not changed:** migrations, contracts, workflows, runtime wiring, production state (NOT_VERIFIED), commercial gate (NO_GO).
+
+**Acceptance review addendum (2026-12-10):**
+- The S3 anchor read deadline now bounds total read time; it previously bounded only retries. Fail closed.
+- Anchor authenticity: records are unsigned and authorized origin rests on IAM. Historical authorization and recovery digests must be resolved against signed ledger documents before the anchor is relied on (C2.3B mandatory, verdict B).
+- Terraform validation is still outstanding.

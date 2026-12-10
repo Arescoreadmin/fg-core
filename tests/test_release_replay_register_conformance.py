@@ -32,6 +32,7 @@ import pytest
 from api.release_protocol import ReleaseAuthorityError
 from api.release_register_dynamodb import DynamoDBRegisterConfig, DynamoDBReplayRegister
 from api.release_state import ReplayRegister
+from tests.aws_model_validation import ModelValidatingClient
 from tests.dynamodb_register_fake import FakeDynamoDB
 from tests.release_authority_support import FileReplayRegister
 
@@ -46,6 +47,12 @@ PROVIDERS: dict[str, Factory] = {
     # state machine, not the real service (see test_release_register_dynamodb).
     "dynamodb-synthetic-client": lambda tmp: DynamoDBReplayRegister(
         FakeDynamoDB(),
+        DynamoDBRegisterConfig(table_name="fg-release-register", region="us-east-1"),
+        sleep=lambda _s: None,
+    ),  # C2.3A: the same adapter with every request validated against the
+    # pinned botocore DynamoDB service model (tests/aws_model_validation.py).
+    "dynamodb-model-validated-client": lambda tmp: DynamoDBReplayRegister(
+        ModelValidatingClient(FakeDynamoDB(), "dynamodb"),
         DynamoDBRegisterConfig(table_name="fg-release-register", region="us-east-1"),
         sleep=lambda _s: None,
     ),

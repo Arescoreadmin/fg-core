@@ -3,7 +3,8 @@ anchoring write protocol (FG-PRODUCTION-RELEASE-AUTHORITY-001C2.2).
 
 Every anchor provider adapter must pass this suite unchanged before it can
 be considered (C2.3 registers its real-service adapter here). Registered
-now: the synthetic in-memory anchor only. Passing it is synthetic evidence
+now: the synthetic in-memory anchor and (C2.3A) the S3 adapter over a
+synthetic client. Passing it is synthetic evidence
 about the contract, never evidence about an object store's retention,
 durability or access control.
 """
@@ -25,11 +26,16 @@ from tests.release_anchor_support import (
     SyntheticRecoveryAnchor,
     d,
 )
+from tests.s3_anchor_fake import S3HarnessAnchor
 
 pytestmark = pytest.mark.security
 
 PROVIDERS: dict[str, Callable[[], SyntheticRecoveryAnchor]] = {
     "synthetic-memory": SyntheticRecoveryAnchor,
+    # C2.3A: the S3 Object Lock adapter over a synthetic, model-validated
+    # client (tests/s3_anchor_fake.py). Same fault-injection surface; proves
+    # the adapter against the contract, not the real service.
+    "aws-s3-synthetic-client": S3HarnessAnchor,  # type: ignore[dict-item]
 }
 
 SCOPE = ra.AnchorScope("test-env", "schema-migrator", DB_ID, REGISTER_ID)

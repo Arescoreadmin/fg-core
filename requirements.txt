@@ -18,3 +18,12 @@ opentelemetry-api>=1.45.1
 opentelemetry-sdk>=1.45.1
 opentelemetry-exporter-otlp-proto-http>=1.45.1
 prometheus-client==0.26.0
+# FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3A: AWS SDK for the release-authority
+# provider adapters (api/release_register_dynamodb.py, api/release_anchor_s3.py).
+# Imported lazily by their connect() only; the API never imports it. Exact
+# pins: the SDK family moves in lockstep and the image installs without
+# constraints.txt. Reviewed 2026-12-10: pip-audit clean (with jmespath 1.1.0,
+# python-dateutil 2.9.0.post0, six 1.17.0, urllib3 floor in constraints).
+boto3==1.44.22
+botocore==1.44.22
+s3transfer==0.19.3
