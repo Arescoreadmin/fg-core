@@ -149,10 +149,15 @@ def test_compliance_mode_needs_separate_approval_and_governance_is_default() -> 
 
 def test_writer_roles_trust_only_the_migrator_principal() -> None:
     tf = _tf()
-    for name in ("register_trust", "anchor_trust"):
+    for name, session in (
+        ("register_trust", "fg-release-register-writer"),
+        ("anchor_trust", "fg-release-anchor-writer"),
+    ):
         doc = _block(tf, f'data "aws_iam_policy_document" "{name}"')
         assert "identifiers = [var.migrator_principal_arn]" in doc
         assert '"*"' not in doc
+        # C2.3B: each role only under its own purpose-specific session name
+        assert "sts:RoleSessionName" in doc and f'"{session}"' in doc
 
 
 def test_budgets_notify_and_do_not_claim_a_cap() -> None:

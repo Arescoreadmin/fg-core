@@ -61,11 +61,72 @@ from api.release_protocol import ReleaseAuthorityError
 ENV_PROVIDERS = "FG_RELEASE_PROVIDERS"
 ENV_REGISTER_ID = "FG_RELEASE_REGISTER_ID"
 ENV_EXECUTION_MODE = "FG_DB_EXECUTION_MODE"
+ENV_REGISTER_ROLE = "FG_RELEASE_REGISTER_ROLE_ARN"
+ENV_ANCHOR_ROLE = "FG_RELEASE_ANCHOR_ROLE_ARN"
+REGISTER_SESSION = "fg-release-register-writer"
+ANCHOR_SESSION = "fg-release-anchor-writer"
+WRITER_SESSION_SECONDS = 900
 MODE_UNAVAILABLE = "unavailable"
 MODE_AWS = "aws"
 PROVIDER_MODES = (MODE_UNAVAILABLE, MODE_AWS)
 LEDGER_VERIFIER = "release_protocol.verify_receipt_chain+verify_policy_chain"
 _REGISTER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,127}$")
+_ROLE_ARN_RE = re.compile(
+    r"^arn:aws[a-z-]*:iam::(?P<account>[0-9]{12}):role/[A-Za-z0-9+=,.@_/-]{1,512}$"
+)
+
+
+def _assume_role_session(role_arn: str, session_name: str, region: str) -> Any:
+    """A boto3 session holding ONLY the temporary credentials of one
+    separately assumed writer role (SDK imported here only)."""
+    import boto3  # type: ignore[import-untyped,import-not-found,unused-ignore]
+    from botocore.config import Config  # type: ignore[import-untyped,import-not-found,unused-ignore]
+
+    sts = boto3.client(
+        "sts",
+        region_name=region,
+        config=Config(
+            connect_timeout=2.0,
+            read_timeout=3.0,
+            retries={"total_max_attempts": 1, "mode": "standard"},
+        ),
+    )
+    creds = sts.assume_role(
+        RoleArn=role_arn,
+        RoleSessionName=session_name,
+        DurationSeconds=WRITER_SESSION_SECONDS,
+    )["Credentials"]
+    return boto3.session.Session(
+        aws_access_key_id=creds["AccessKeyId"],
+        aws_secret_access_key=creds["SecretAccessKey"],
+        aws_session_token=creds["SessionToken"],
+        region_name=region,
+    )
+
+
+def writer_separation_refusal(
+    env: Mapping[str, str], *, production: bool, anchor_owner: str
+) -> tuple[str | None, tuple[str, str] | None]:
+    """Software-enforceable writer separation. Production requires distinct
+    register-writer and anchor-writer roles in DIFFERENT accounts, the anchor
+    writer in the anchor bucket's account. Elsewhere the roles are optional
+    but all-or-nothing. Returns (refusal code, (register role, anchor role))."""
+    reg = (env.get(ENV_REGISTER_ROLE) or "").strip()
+    anc = (env.get(ENV_ANCHOR_ROLE) or "").strip()
+    if not reg and not anc:
+        return ("writer_roles_required", None) if production else (None, None)
+    if not reg or not anc:
+        return "writer_roles_incomplete", None
+    mr, ma = _ROLE_ARN_RE.match(reg), _ROLE_ARN_RE.match(anc)
+    if mr is None or ma is None:
+        return "writer_role_misconfigured", None
+    if reg == anc:
+        return "writer_roles_not_distinct", None
+    if mr.group("account") == ma.group("account"):
+        return "writer_accounts_not_distinct", None
+    if ma.group("account") != anchor_owner:
+        return "anchor_writer_account_mismatch", None
+    return None, (reg, anc)
 
 
 # ---------------------------------------------------------------------------
@@ -125,9 +186,23 @@ def construct_providers(env: Mapping[str, str]) -> Providers:
     if production and (rcfg.endpoint_url is not None or acfg.endpoint_url is not None):
         # endpoint overrides (emulators) are integration-only
         return _unavailable("provider_endpoint_override_prohibited", mode, production)
+    refusal, roles = writer_separation_refusal(
+        env, production=production, anchor_owner=acfg.expected_bucket_owner
+    )
+    if refusal:
+        return _unavailable(refusal, mode, production)
+    rsession = asession = None
+    if roles is not None:
+        try:
+            rsession = _assume_role_session(roles[0], REGISTER_SESSION, rcfg.region)
+            asession = _assume_role_session(roles[1], ANCHOR_SESSION, acfg.region)
+        except Exception:  # noqa: BLE001 - no writer credentials, no provider
+            return _unavailable("writer_role_assumption_failed", mode, production)
+        if rsession is asession:
+            return _unavailable("writer_sessions_not_distinct", mode, production)
     try:
-        register = ddb.connect(rcfg)
-        anchor = s3a.connect(acfg)
+        register = ddb.connect(rcfg, session=rsession)
+        anchor = s3a.connect(acfg, session=asession)
     except ReleaseAuthorityError as exc:
         return _unavailable(exc.code, mode, production)
     except Exception:  # noqa: BLE001 - construction failure is unavailability
@@ -144,6 +219,8 @@ def construct_providers(env: Mapping[str, str]) -> Providers:
             "anchor_provider": ident.provider,
             "anchor_synthetic": ident.synthetic,
             "anchor_retention_verified": ident.retention_verified,
+            # booleans only: role ARNs and account ids are not evidence output
+            "writer_roles_separated": roles is not None,
         },
     )
 

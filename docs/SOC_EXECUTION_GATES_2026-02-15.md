@@ -9849,3 +9849,11 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 **Addendum:**
 - Anchor release ids now accept the executor's uuid5 trust-update id (v4-only made governed trust rotation unanchorable).
 - Pre-existing trust-update execution-attestation failure registered separately (reproduces on main).
+
+**Remediation addendum:**
+- The execution attestation of governed trust updates works again (executed-release-id grammar).
+- Recovery approvals are historically verified under the policy they were admitted under.
+- Writer roles must be distinct and separately assumed in production.
+- Read-only verifier role proven.
+- Execution-attestation retention and migrator image isolation need authority amendments (design §14.3).
+- Terraform validation needs the founder-side procedure (design §14.4).

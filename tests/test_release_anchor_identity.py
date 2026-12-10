@@ -130,6 +130,7 @@ def test_digest_is_domain_separated_from_release_protocol_digests() -> None:
 def test_patterns_match_release_protocol_grammar() -> None:
     assert ra.DIGEST_RE.pattern == rp._DIGEST.pattern
     assert ra.IDENT_RE.pattern == rp._IDENT.pattern
+    assert ra.UUID_RE is rp.EXECUTED_RELEASE_ID  # one definition
 
 
 def test_release_ids_are_those_the_canonical_executor_produces() -> None:
@@ -145,6 +146,7 @@ def test_release_ids_are_those_the_canonical_executor_produces() -> None:
         _uuid.uuid5(_uuid.NAMESPACE_URL, "fg-trust-update:" + "sha256:" + "a" * 64)
     )
     assert ra.UUID_RE.match(tu) and not rp._UUID.match(tu)
+    assert rp.EXECUTED_RELEASE_ID.match(tu)
     for bad in (
         str(_uuid.uuid1()),
         str(_uuid.uuid3(_uuid.NAMESPACE_URL, "x")),

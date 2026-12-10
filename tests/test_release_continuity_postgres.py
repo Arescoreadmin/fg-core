@@ -710,3 +710,134 @@ def test_register_moved_before_a_mutation_is_refused(agov: AGov) -> None:
     code, ev = agov.revoke(rev)
     assert (code, ev["code"]) == (6, "recovery_continuity_changed"), ev
     assert agov.register.security_state(agov.database_id).epoch == sec_before
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# C2.3B remediation: trust-update attestation, historical recovery semantics,
+# independent read-only verification
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _rotate(g: AGov, *, drop: str, add: tuple[str, str]) -> tuple[int, dict[str, Any]]:
+    from tests.release_authority_support import Key
+    from tests.test_release_trust_continuity_postgres import signed_update
+
+    T = g.trust
+    payload = T.policy_payload(
+        policy_version=2, previous=rp.digest(rp.TRUST_POLICY, g.policy["payload"])
+    )
+    payload["signers"] = [s for s in payload["signers"] if s["key_id"] != drop] + [
+        T.signer(Key(add[0]), add[1])
+    ]
+    return run(
+        [
+            "--trust-update",
+            "--authorization",
+            g.file("u.json", signed_update(g, payload)),
+        ],
+        g.env(),
+        g.auth(),  # WITH the execution attestor
+    )
+
+
+def test_trust_update_with_the_execution_attestor_is_attested_and_anchored(
+    agov: AGov,
+) -> None:
+    """The executor's v5 trust-update release id is a valid executed release
+    id: the attestation verifies (it failed with authorization_invalid)."""
+    code, ev = _rotate(agov, drop="approver-1", add=("approver-2", "release_approve"))
+    assert (code, ev.get("trust_policy_version")) == (0, 2), ev.get("code")
+    assert ev["execution_authentication"] == "attested"
+    assert ev["execution_attestation"]["payload"]["release_id"] == ev["release_id"]
+    assert ev["release_id"][14] == "5"  # the deterministic v5 id
+    assert [r["kind"] for r in ev["anchor_records"]][-1] == ra.FINALIZE
+    _consistent(agov)
+
+
+def test_recovery_history_stays_authentic_after_rotation_removes_the_recoverer(
+    agov: AGov,
+) -> None:
+    snap, before_applied = snapshot(agov), list(agov.applied)
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    agov.restore(snap, before_applied)
+    rh = agov.register.head(agov.database_id)
+    rec = agov.trust.recovery(
+        recovers=str(uuid.uuid4()),
+        recovers_digest="sha256:" + "8" * 64,
+        action="accept_restored_state",
+        status=_status(agov),
+        database_sequence=1,
+        register_sequence=rh.sequence,
+    )
+    code, ev = agov.recover(rec)
+    assert code == 0, ev
+    _consistent(agov)
+    # authorized rotation: recoverer-1 leaves the policy
+    code, ev = _rotate(
+        agov, drop="recoverer-1", add=("recoverer-2", "recovery_approve")
+    )
+    assert code == 0, ev
+    # the historical recovery is still authentic under the policy it was
+    # admitted under (verifying it under the LATEST policy failed closed)
+    a = _consistent(agov)
+    assert a.decision == ra.CONSISTENT
+    # ...but historical authenticity is not present authority: a NEW recovery
+    # signed by the removed key is refused under the current policy
+    new = agov.trust.recovery(
+        recovers=str(uuid.uuid4()),
+        recovers_digest="sha256:" + "9" * 64,
+        action="accept_restored_state",
+        status=_status(agov),
+        database_sequence=agov.register.head(agov.database_id).sequence,
+        register_sequence=agov.register.head(agov.database_id).sequence,
+    )
+    code, ev = agov.recover(new)
+    assert code == 6 and ev["code"] in (
+        "signer_untrusted",
+        "signer_purpose_mismatch",
+    ), ev
+
+
+def test_independent_read_only_verifier_role_verifies_but_cannot_write(
+    agov: AGov,
+) -> None:
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    verifier, pw = agov.cl.create_role()
+    tables = ("releases", "receipts", "trust_policies", "revocations")
+    agov.cl.sql(agov.db, f"GRANT USAGE ON SCHEMA fg_release_authority TO {verifier}")
+    for t in tables:
+        agov.cl.sql(agov.db, f"GRANT SELECT ON fg_release_authority.{t} TO {verifier}")
+    roots = frozenset({agov.trust.root.fingerprint})
+    eng = create_engine(
+        agov.cl.rt(agov.db, verifier, pw), poolclass=NullPool, future=True
+    )
+    try:
+        with eng.connect() as c:
+            led = rc.verified_ledger(
+                c, pinned_root_fingerprints=roots, environment=agov.trust.environment
+            )
+            assert isinstance(led, ra.VerifiedLedger) and len(led.receipts) == 2
+            c.rollback()
+        for sql in (
+            "UPDATE fg_release_authority.receipts SET receipt_digest = receipt_digest",
+            "DELETE FROM fg_release_authority.releases",
+            "INSERT INTO fg_release_authority.revocations (revocation_id) VALUES (gen_random_uuid())",
+        ):
+            with eng.connect() as c:
+                with pytest.raises(Exception) as exc:
+                    c.exec_driver_sql(sql)
+                assert getattr(exc.value.orig, "sqlstate", None) == "42501", sql  # type: ignore[attr-defined]
+    finally:
+        eng.dispose()
+    # the restricted RUNTIME role cannot even read the evidence
+    rt = create_engine(agov.cl.rt(agov.db), poolclass=NullPool, future=True)
+    try:
+        with rt.connect() as c, pytest.raises(Exception) as exc:
+            rc.verified_ledger(
+                c, pinned_root_fingerprints=roots, environment=agov.trust.environment
+            )
+        assert getattr(exc.value.orig, "sqlstate", None) == "42501"  # type: ignore[attr-defined]
+    finally:
+        rt.dispose()

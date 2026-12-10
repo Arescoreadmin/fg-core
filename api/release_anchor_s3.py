@@ -650,7 +650,7 @@ def with_client(
     )
 
 
-def connect(config: S3AnchorConfig) -> S3RecoveryAnchor:
+def connect(config: S3AnchorConfig, *, session: Any = None) -> S3RecoveryAnchor:
     """Build the adapter with a boto3 client. The SDK is imported here only;
     its absence fails closed rather than selecting any other anchor. An
     emulator (loopback) endpoint is synthetic. Retention is verified against
@@ -661,7 +661,9 @@ def connect(config: S3AnchorConfig) -> S3RecoveryAnchor:
         from botocore.config import Config  # type: ignore[import-untyped,import-not-found,unused-ignore]
     except ImportError:
         raise ReleaseAuthorityError("anchor_unavailable", "aws_sdk_missing") from None
-    client = boto3.client(
+    # C2.3B: a dedicated per-provider session (separately assumed writer
+    # role) when given; never the other provider's credentials
+    client = (session or boto3).client(
         "s3",
         region_name=config.region,
         endpoint_url=config.endpoint_url,

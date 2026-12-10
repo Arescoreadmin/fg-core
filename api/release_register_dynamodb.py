@@ -175,7 +175,9 @@ def _validate_endpoint(url: str) -> None:
     raise ReleaseAuthorityError(MISCONFIGURED, "endpoint_url")
 
 
-def connect(config: DynamoDBRegisterConfig) -> DynamoDBReplayRegister:
+def connect(
+    config: DynamoDBRegisterConfig, *, session: Any = None
+) -> DynamoDBReplayRegister:
     """Build the adapter with a boto3 client. The SDK is imported here only;
     its absence fails closed rather than selecting any other register."""
     try:
@@ -183,7 +185,9 @@ def connect(config: DynamoDBRegisterConfig) -> DynamoDBReplayRegister:
         from botocore.config import Config  # type: ignore[import-untyped,import-not-found,unused-ignore]
     except ImportError:
         raise ReleaseAuthorityError(UNAVAILABLE, "aws_sdk_missing") from None
-    client = boto3.client(
+    # C2.3B: a dedicated per-provider session (separately assumed writer
+    # role) when given; never the other provider's credentials
+    client = (session or boto3).client(
         "dynamodb",
         region_name=config.region,
         endpoint_url=config.endpoint_url,

@@ -149,17 +149,11 @@ issuance is not retro-invalidated as history.
   cannot be re-verified from the database. A bounded corrective authority
   (persisting attestations) belongs to C3. Until then the assessment lists
   `execution_attestations_not_retained_in_ledger`.
-- **Recovery approvals** are verified by the canonical verifier under the
-  latest policy, not the policy at issuance (the existing
-  `verify_receipt_chain` semantics). After a rotation that removes a
-  recovery signer, older recovery history would fail closed as
-  `EVIDENCE_INVALID`. A bounded correction would extend the canonical
-  historical verification to recovery approvals; not changed here.
-- **Pre-existing, not changed here:** a governed trust update run with an
-  execution attestor fails `execution_attestation_failed` /
-  `authorization_invalid`. This reproduces on main `17af865f7`. Registered
-  for a separate bounded repair; the trust update itself and its anchoring
-  are unaffected.
+- **Recovery approvals:** corrected in the remediation pass (section 14).
+  They are now verified under the policy their v2 receipt binds.
+- **Corrected in the remediation pass (section 14):** a governed trust update
+  run with an execution attestor failed `execution_attestation_failed` /
+  `authorization_invalid` (reproduced on main `17af865f7`).
 - **Anchor records remain unsigned.** Their authenticity now derives from
   binding to signed ledger evidence, not from a signature on the record.
 
@@ -332,3 +326,69 @@ PostgreSQL suite. Six survived the first run:
   shape, so `len(kinds) != 1` and `not kinds` cannot differ.
 
 The final-tree campaign is recorded in the evidence archive.
+
+## 14. Remediation pass (founder HOLD, 2026-12-10)
+
+### 14.1 Deficiency register
+
+| # | Location | Before | After | Class | Disposition |
+|---|---|---|---|---|---|
+| D1 | `release_protocol` execution-attestation payload `release_id` | v4-only grammar. Every trust-update attestation failed `authorization_invalid` (the executor's id is uuid5). | `EXECUTED_RELEASE_ID` (v4 or v5) for executed releases only; approvals stay v4. The anchor reuses the same single definition. | inherited, lifecycle-blocking | **fixed**; PG `test_trust_update_with_the_execution_attestor_is_attested_and_anchored`; mutant R02 |
+| D2 | `verify_receipt_chain` recovery approvals | Verified under the LATEST policy. An authorized rotation removing a recovery signer made authentic history `EVIDENCE_INVALID`. | Verified under the policy the v2 receipt binds (the policy it was admitted under), with revocations effective at issuance. Present authority unchanged. | inherited, lifecycle-blocking | **fixed**; PG `test_recovery_history_stays_authentic_after_rotation_removes_the_recoverer` (with present-authority refusal control); mutant R01 |
+| D3 | `construct_providers` | One migrator credential context for both writers. | Production requires distinct register-writer and anchor-writer roles in distinct accounts (anchor writer in the bucket owner's account). Each is assumed separately (STS, 15 min, purpose-specific session name), and the two providers never share a session. The Terraform trust policies require the matching `sts:RoleSessionName`. | new | **fixed in software and spec**; unit tests, real-SDK STS Stubber test; mutants R03–R08. Actual separation: C2.3C. |
+| D4 | anchor concurrent reads | Worker lifecycle after a deadline was unstated. | Pool joined before return; no fetch starts after the deadline; no thread outlives the read. | new | **verified**; `test_no_verification_work_outlives_the_read_after_a_deadline` |
+| D5 | evidence diagnostics | Decisions without timing. | Gate: `ledger_verification_ms`, `assessment_ms`, `ledger_receipts`, `ledger_status`. Anchor record: `elapsed_ms`. No identifiers beyond evidence digests. | new | **fixed** |
+| D6 | SDK closure | jmespath, python-dateutil and six unpinned in the image (no constraints at image build). | Pinned at the already-resolved versions (no upgrade); pip-audit clean. | new | **fixed** |
+| D7 | equivalent mutants B15, B22 | Asserted, not proven. | Exhaustive head-shape enumeration (46,656 pairs) for B22. Implication test over recovery states × bound and mismatched documents for B15; the residual reconcile-action case is refused earlier by the migrator's security-continuity precheck (existing PG test). | new | **proven**; `test_b22_*`, `test_b15_*` |
+| D8 | execution-attestation durability | Attestations emitted in migrator evidence only; not in the ledger. | Historical execution-authentication claims are explicitly refused (`execution_attestations_not_retained_in_ledger` on every ledger-bound assessment). Persistence needs an append-only ledger table. | inherited gap | **BLOCKED (authority)**: needs a migration allocation (14.3) |
+| D9 | image isolation | The SDK is installed in the single application image (API and migrator share it). | Import isolation tested for the API and the identity worker; providers only in migrator mode. | inherited packaging | **BLOCKED (authority)**: a migrator-only image or target changes deployment packaging, and Railway builds `main` on merge (14.3) |
+| D10 | Terraform validation | `fmt` only. | Unchanged: `init`/`validate` are refused by this session's policy, including offline from the reviewed cache. | environment | **BLOCKED (environment)**: founder-side procedure (14.4) |
+| D11 | restricted roles | Proofs used the Stage A superuser migration identity. | A read-only evidence-verifier role (SELECT on the 4 authority tables) verifies the full history and is refused every write (42501). The restricted runtime role is refused even reading the evidence. A non-superuser *migrator* is not the Stage A architecture (residual risk recorded there). | new | **verified**; PG `test_independent_read_only_verifier_role_verifies_but_cannot_write` |
+
+### 14.2 Writer authority: software-enforced vs infrastructure
+
+- **Enforced in software (tested):**
+  - distinct writer roles;
+  - distinct accounts;
+  - the anchor writer in the anchor bucket's account;
+  - separately assumed, short-lived sessions with purpose-specific names;
+  - providers only in migrator mode;
+  - the API and identity worker cannot import them;
+  - production refuses emulators and synthetic anchors;
+  - every anchor record is bound to signature-verified ledger evidence.
+- **Enforced only by independently administered infrastructure (C2.3C):**
+  - distinct administrators of the two accounts and of the organization;
+  - the trust policies actually deployed;
+  - SCPs;
+  - bucket-policy change control;
+  - retention mode.
+- **Residual:** one migrator runtime can assume both roles. It is therefore not an independent party against its own compromise. Such a compromise without signing keys can only deny service: the ledger binding refuses forged history.
+
+### 14.3 Smallest authorization amendments required
+
+1. **D8, execution-attestation retention.** One additive, append-only table `fg_release_authority.execution_attestations`:
+   - `receipt_digest` primary key, referencing `receipts`;
+   - the attestation `document` (jsonb), its `attestation_digest` and `recorded_at`;
+   - an append-only trigger and migrator-only grants, with no runtime grant;
+   - written post-commit by `_attest`, and verified historically by `verify_receipt_chain(attestations=...)` from the ledger.
+
+   It needs the next free migration allocation (0219) recorded in the D-4 entry, as I-3 recorded 0216.
+2. **D9, migrator dependency isolation.** A migrator image or Dockerfile target installing a migrator profile (the SDK closure) while the API image omits it, plus the dedicated migrator service. This is C3 deployment packaging and needs its own founder authorization, because a Dockerfile change is built on merge.
+
+### 14.4 Terraform: founder-side procedure
+
+On an operator workstation:
+1. `cp infra/release_authority_c23/*.tf <scratch>`;
+2. extract the `hashicorp/aws` entry of `infra/.terraform.lock.hcl` into `<scratch>/.terraform.lock.hcl`;
+3. run `terraform init -backend=false -plugin-dir=infra/.terraform/providers` (offline, checked against the lock-file hashes), then `terraform validate`.
+
+Evidence: init and validate output with exit codes, plus the provider hash line. Until then the specification is implementation-conditional, and C2.3C provisioning stays gated on it.
+
+### 14.5 Capacity envelope (measured locally, synthetic)
+
+- **Integrated governed apply:** p50 0.27 s.
+- **Gate assessment:** 10 ms at 20 records.
+- **Ledger binding:** 0.58 ms at 2,002 records.
+- **Exhaustive version reads** (200 versions at a simulated 10 ms each):
+  2.0 / 0.5 / 0.25 / 0.13 s with 1 / 4 / 8 / 16 workers.
+- **Supported engineering envelope:** ≤ 10,000 records (`DEFAULT_MAX_RECORDS`), ≤ 16 workers, at most one in-flight fetch per worker after the deadline. AWS capacity is not measured (C2.3C).

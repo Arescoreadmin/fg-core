@@ -1076,7 +1076,9 @@ def _gate(
         ctx.evidence["recovery_continuity"] = "not_configured"
         return None
     cc = _continuity_context(ctx, identity, m.database_id)
+    t0 = time.monotonic()
     db_ev, ledger = _ledger_for(ctx, identity, m)
+    ledger_ms = round((time.monotonic() - t0) * 1000)
     if pending_security and isinstance(ledger, VerifiedLedger):
         ledger = replace(
             ledger, security_documents=ledger.security_documents | pending_security
@@ -1094,7 +1096,19 @@ def _gate(
         recovery=ra,
     )
     ctx.evidence.setdefault("recovery_assessments", []).append(
-        {"gate": gate, **a.evidence()}
+        {
+            "gate": gate,
+            **a.evidence(),
+            # bounded diagnostics (no identifiers beyond evidence digests)
+            "diagnostics": {
+                "ledger_verification_ms": ledger_ms,
+                "assessment_ms": round((time.monotonic() - t0) * 1000) - ledger_ms,
+                "ledger_receipts": len(ledger.receipts)
+                if isinstance(ledger, VerifiedLedger)
+                else None,
+                "ledger_status": type(ledger).__name__,
+            },
+        }
     )
     reasons = frozenset(a.reasons)
     if gate == _GATE_RECOVER:
@@ -1175,6 +1189,7 @@ def _record_anchor(ctx: Ctx, prev, cur, t) -> None:
     from api.release_anchor import ALREADY_ANCHORED, ANCHORED, record_transition
 
     cc = ctx.continuity
+    t0 = time.monotonic()
     try:
         out = record_transition(
             cc.anchor,
@@ -1193,7 +1208,13 @@ def _record_anchor(ctx: Ctx, prev, cur, t) -> None:
             None,
         )
     ctx.evidence.setdefault("anchor_records", []).append(
-        {"kind": t.kind, "status": status, "reason": reason, "record_digest": rd}
+        {
+            "kind": t.kind,
+            "status": status,
+            "reason": reason,
+            "record_digest": rd,
+            "elapsed_ms": round((time.monotonic() - t0) * 1000),
+        }
     )
     if status not in (ANCHORED, ALREADY_ANCHORED):
         raise MigratorRefusal(

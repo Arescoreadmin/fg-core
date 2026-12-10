@@ -476,3 +476,290 @@ def test_api_runtime_never_imports_the_continuity_providers() -> None:
     )
     assert out.returncode == 0, out.stderr[-2000:]
     assert json.loads(out.stdout.strip().splitlines()[-1]) == []
+
+
+# -- writer authority separation (C2.3B remediation) ----------------------------
+
+PROD_AWS = {
+    k: v
+    for k, v in (
+        AWS_ENV
+        | {
+            "FG_ENV": "prod",
+            "FG_RELEASE_REGISTER_DYNAMODB_ENDPOINT": "",
+            "FG_RELEASE_ANCHOR_S3_ENDPOINT": "",
+            "FG_RELEASE_ANCHOR_S3_EXPECTED_BUCKET_OWNER": "222222222222",
+            "FG_RELEASE_REGISTER_ROLE_ARN": "arn:aws:iam::111111111111:role/fg-register-writer",
+            "FG_RELEASE_ANCHOR_ROLE_ARN": "arn:aws:iam::222222222222:role/fg-anchor-writer",
+        }
+    ).items()
+    if v != ""
+}
+
+
+class _Session:
+    def __init__(self, arn: str, name: str) -> None:
+        self.arn, self.name = arn, name
+
+
+@pytest.fixture
+def separated(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Records which session each provider was built with (no SDK, no STS)."""
+    from api import release_anchor_s3 as s3a
+    from api import release_register_dynamodb as ddb
+
+    seen: dict[str, Any] = {"assumed": []}
+
+    def assume(arn: str, name: str, region: str) -> _Session:
+        seen["assumed"].append((arn, name))
+        return _Session(arn, name)
+
+    class _Anchor:
+        def provider_identity(self) -> ra.AnchorProviderIdentity:
+            return ra.AnchorProviderIdentity(
+                "aws-s3-object-lock", False, "anchor-governance-test", True
+            )
+
+    def reg_connect(cfg: Any, *, session: Any = None) -> object:
+        seen["register_session"] = session
+        return object()
+
+    def anc_connect(cfg: Any, *, session: Any = None) -> _Anchor:
+        seen["anchor_session"] = session
+        return _Anchor()
+
+    monkeypatch.setattr(rc, "_assume_role_session", assume)
+    monkeypatch.setattr(ddb, "connect", reg_connect)
+    monkeypatch.setattr(s3a, "connect", anc_connect)
+    return seen
+
+
+def test_production_providers_use_distinct_separately_assumed_writer_roles(
+    separated: dict[str, Any],
+) -> None:
+    p = rc.construct_providers(PROD_AWS)
+    assert p.status["status"] == "constructed" and p.status["writer_roles_separated"]
+    assert separated["assumed"] == [
+        ("arn:aws:iam::111111111111:role/fg-register-writer", rc.REGISTER_SESSION),
+        ("arn:aws:iam::222222222222:role/fg-anchor-writer", rc.ANCHOR_SESSION),
+    ]
+    rs, as_ = separated["register_session"], separated["anchor_session"]
+    assert (
+        rs is not as_
+        and rs.name == rc.REGISTER_SESSION
+        and as_.name == rc.ANCHOR_SESSION
+    )
+    # the evidence never carries role ARNs or account ids
+    assert "111111111111" not in str(p.status) and "222222222222" not in str(p.status)
+
+
+@pytest.mark.parametrize(
+    "over,code",
+    [
+        (
+            {"FG_RELEASE_REGISTER_ROLE_ARN": "", "FG_RELEASE_ANCHOR_ROLE_ARN": ""},
+            "writer_roles_required",
+        ),
+        ({"FG_RELEASE_ANCHOR_ROLE_ARN": ""}, "writer_roles_incomplete"),
+        (
+            {"FG_RELEASE_REGISTER_ROLE_ARN": "fg-register-writer"},
+            "writer_role_misconfigured",
+        ),
+        (
+            {
+                "FG_RELEASE_REGISTER_ROLE_ARN": "arn:aws:iam::222222222222:role/fg-anchor-writer"
+            },
+            "writer_roles_not_distinct",
+        ),
+        (
+            {
+                "FG_RELEASE_REGISTER_ROLE_ARN": "arn:aws:iam::222222222222:role/fg-register-writer"
+            },
+            "writer_accounts_not_distinct",
+        ),
+        (
+            {"FG_RELEASE_ANCHOR_S3_EXPECTED_BUCKET_OWNER": "333333333333"},
+            "anchor_writer_account_mismatch",
+        ),
+    ],
+)
+def test_production_refuses_shared_or_misplaced_writer_authority(
+    separated: dict[str, Any], over: dict[str, str], code: str
+) -> None:
+    env = {k: v for k, v in (PROD_AWS | over).items() if v != ""}
+    p = rc.construct_providers(env)
+    assert (p.status["status"], p.status.get("code")) == ("unavailable", code)
+    assert separated["assumed"] == []  # nothing assumed, nothing built
+    assert isinstance(p.anchor, ra.UnavailableRecoveryAnchor)
+
+
+def test_failed_role_assumption_is_unavailable(
+    separated: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_a: Any) -> Any:
+        raise RuntimeError("sts unavailable")
+
+    monkeypatch.setattr(rc, "_assume_role_session", fail)
+    p = rc.construct_providers(PROD_AWS)
+    assert p.status.get("code") == "writer_role_assumption_failed"
+    assert "register_session" not in separated
+
+
+def test_non_production_writer_roles_are_all_or_nothing(no_network: None) -> None:
+    env = AWS_ENV | {"FG_RELEASE_REGISTER_ROLE_ARN": "arn:aws:iam::111111111111:role/r"}
+    assert rc.construct_providers(env).status.get("code") == "writer_roles_incomplete"
+
+
+def test_assume_role_session_uses_only_the_assumed_credentials(
+    no_network: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import datetime as _dt
+
+    import boto3
+    from botocore.stub import Stubber
+
+    sts = boto3.session.Session(region_name="us-east-1").client("sts")
+    stub = Stubber(sts)
+    stub.add_response(
+        "assume_role",
+        {
+            "Credentials": {
+                "AccessKeyId": "ASSUMED-SYNTHETIC-KEY",
+                "SecretAccessKey": "assumed-synthetic-secret",
+                "SessionToken": "assumed-synthetic-token",
+                "Expiration": _dt.datetime(2030, 1, 1, tzinfo=_dt.UTC),
+            }
+        },
+        {
+            "RoleArn": "arn:aws:iam::111111111111:role/fg-register-writer",
+            "RoleSessionName": rc.REGISTER_SESSION,
+            "DurationSeconds": rc.WRITER_SESSION_SECONDS,
+        },
+    )
+    monkeypatch.setattr(boto3, "client", lambda *_a, **_k: sts)
+    with stub:
+        s = rc._assume_role_session(
+            "arn:aws:iam::111111111111:role/fg-register-writer",
+            rc.REGISTER_SESSION,
+            "us-east-1",
+        )
+    stub.assert_no_pending_responses()
+    creds = s.get_credentials().get_frozen_credentials()
+    assert (creds.access_key, creds.token) == (
+        "ASSUMED-SYNTHETIC-KEY",
+        "assumed-synthetic-token",
+    )
+
+
+def test_identity_worker_never_imports_the_sdk_or_release_providers() -> None:
+    import json
+    import subprocess
+    import sys
+
+    code = (
+        "import json, sys\nimport admin_gateway.identity.worker_main\n"
+        "print(json.dumps(sorted(m for m in sys.modules if m.startswith('api.release_')"
+        " or m.split('.')[0] in ('boto3', 'botocore', 's3transfer'))))"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env={"FG_ENV": "test", "PATH": "/usr/bin:/bin"},
+    )
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert json.loads(out.stdout.strip().splitlines()[-1]) == []
+
+
+def test_sdk_closure_is_pinned_exactly() -> None:
+    req = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text()
+    for pin in (
+        "boto3==1.44.22",
+        "botocore==1.44.22",
+        "s3transfer==0.19.3",
+        "jmespath==1.1.0",
+        "python-dateutil==2.9.0.post0",
+        "six==1.17.0",
+    ):
+        assert f"\n{pin}\n" in f"\n{req}\n", pin
+
+
+# -- equivalent-mutant evidence (C2.3B mutation B22, B15) -------------------------
+
+
+def test_b22_no_two_contract_kinds_share_a_head_shape_except_finalize_mark_failed() -> (
+    None
+):
+    """Exhaustive over the head-shape space that ``_shape_ok`` reads: apart
+    from the finalize / mark_failed pair (disambiguated by the verified
+    ledger before the guard), ``one_step_kinds`` never yields more than one
+    kind, so ``len(kinds) != 1`` and ``not kinds`` cannot differ (B22)."""
+    import itertools
+
+    scope = ra.AnchorScope("e", "s", DB_ID, "r")
+    rid, adig = "00000000-0000-4000-8000-000000000001", d("a")
+    seqs, receipts = (2, 3, 4), (d("r2"), d("r3"), d("x"))
+    epochs, sec_epochs = (0, 1, 2), (1, 2)
+    sec_digests, pendings = (d("s1"), d("s2")), ((None, None), (rid, adig))
+    heads = [
+        ra.RegisterHeadIdentity(scope, s, r, e, se, sd, p[0], p[1])
+        for s, r, e, se, sd, p in itertools.product(
+            seqs, receipts, epochs, sec_epochs, sec_digests, pendings
+        )
+    ]
+    multi = set()
+    checked = 0
+    for prev, cur in itertools.product(heads, heads):
+        kinds = ra.one_step_kinds(prev, cur)
+        checked += 1
+        if len(kinds) > 1:
+            multi.add(frozenset(kinds))
+    assert checked == len(heads) ** 2 > 40_000
+    assert multi <= {frozenset({ra.FINALIZE, ra.RECOVER_MARK_FAILED})}, multi
+
+
+def _recovery_states(tmp_path: Path) -> list[tuple[str, World]]:
+    out = []
+    a = World(_mk(tmp_path / "restore"))
+    a.bootstrap()
+    snap = a.db_snapshot()
+    a.release()
+    a.db_restore(snap)  # register ahead of the database: accept_restored
+    out.append(("accept_restored_state", a))
+    b = World(_mk(tmp_path / "pending"))
+    b.bootstrap()
+    b.release(stop_after="reserve_anchor")
+    b.executing = None  # reservation without database fence: mark_failed
+    out.append(("mark_failed", b))
+    return out
+
+
+def test_b15_recovery_required_with_a_supplied_document_implies_bound(
+    tmp_path: Path,
+) -> None:
+    """For every recovery-approval state and every supplied document (bound
+    or mismatched), RECOVERY_REQUIRED implies authorization_status == bound:
+    any mismatch adds RECOVERY_DENIED, which outranks it. The gate's
+    ``bound`` conjunct is therefore implied (B15 equivalent); it is kept as
+    explicit defence in depth."""
+    seen_bound = seen_denied = 0
+    for required, w in _recovery_states(tmp_path):
+        other = "mark_failed" if required != "mark_failed" else "accept_restored_state"
+        docs = [
+            (w.recovery_document(required), True),
+            (w.recovery_document(other), True),
+            (w.recovery_document(required, database_sequence=99), True),
+            (w.recovery_document(required, register_sequence=99), True),
+            (w.recovery_document(required), False),
+        ]
+        for doc, verified in docs:
+            a = w.assess(recovery=ra.RecoveryAuthorizationEvidence(doc, verified))
+            if a.decision == ra.RECOVERY_REQUIRED:
+                assert a.authorization_status == "bound", (required, a.findings)
+                seen_bound += 1
+            else:
+                assert a.decision == ra.RECOVERY_DENIED, (required, a.findings)
+                seen_denied += 1
+    assert seen_bound == 2 and seen_denied == 8

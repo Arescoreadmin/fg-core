@@ -27307,3 +27307,16 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - Four surviving mutants were real coverage gaps and are now killed by new tests. Two (B15, B22) are documented equivalent mutants.
   - Pre-existing, registered separately: trust update with an execution attestor fails `execution_attestation_failed` on main `17af865f7`.
   - Local campaign note: `test_migrations_postgres_replay_safe` needs a fresh cluster per campaign, as in CI.
+
+- **Remediation pass (founder HOLD):**
+  - Fixed D1: trust-update execution attestation (executed-release-id grammar).
+  - Fixed D2: recovery approvals verified under the receipt-bound historical policy.
+  - Fixed D3: distinct, separately assumed writer roles; the Terraform trust bound to session names.
+  - Verified D4: worker lifecycle after the deadline.
+  - Fixed D5: bounded diagnostics.
+  - Fixed D6: SDK transitive closure pinned.
+  - Proven D7: equivalent mutants (exhaustive and implication evidence).
+  - Verified D11: read-only verifier role.
+  - BLOCKED by authority: D8 execution-attestation retention (migration allocation) and D9 migrator image isolation (deployment packaging).
+  - BLOCKED by environment: D10 Terraform validate.
+  - Design doc §14.

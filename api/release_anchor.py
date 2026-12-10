@@ -50,6 +50,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
 from api.release_protocol import (
+    EXECUTED_RELEASE_ID,
     RECOVERY_APPROVAL,
     ReleaseAuthorityError,
     parse_document,
@@ -81,14 +82,9 @@ HARD_MAX_RECORDS = 1_000_000
 
 # Same grammar as api.release_protocol (asserted equal by the tests).
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-# Release ids as the canonical executor produces them: signed approvals carry
-# RFC 4122 version 4 ids (``release_protocol._UUID``) and governed trust
-# updates use the deterministic version 5 id ``uuid5(NAMESPACE_URL,
-# "fg-trust-update:" + successor digest)`` (C2.3B: v4-only made every trust
-# update unanchorable).
-UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-)
+# Release ids as the canonical executor records them (single definition in
+# ``release_protocol``): approval v4 ids and the trust-update v5 id.
+UUID_RE = EXECUTED_RELEASE_ID
 IDENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,127}$")
 
 GENESIS = "genesis"

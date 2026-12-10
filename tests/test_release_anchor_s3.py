@@ -976,3 +976,33 @@ def test_read_concurrency_is_validated(value: Any) -> None:
     with pytest.raises(ReleaseAuthorityError) as exc:
         harness_config(read_concurrency=value)
     assert exc.value.detail == "read_concurrency"
+
+
+def test_no_verification_work_outlives_the_read_after_a_deadline() -> None:
+    """A deadline does not kill in-flight work by itself: the pool is shut
+    down (and joined) before read() returns, so no fetch is outstanding and
+    no worker thread survives; fetches not started before the deadline never
+    start."""
+    import threading
+
+    t = [0.0]
+    fake, a = _filled(24, read_concurrency=4, operation_deadline_s=2.0)
+    a._clock = lambda: t[0]  # type: ignore[method-assign]
+    started: list[float] = []
+
+    def slow(res: dict[str, Any]) -> dict[str, Any]:
+        started.append(t[0])
+        time.sleep(0.01)
+        t[0] += 0.5
+        return res
+
+    fake.get_hook = slow
+    res = a.read(SCOPE, max_records=100)
+    assert res.reason == "anchor_deadline_exceeded"
+    assert not [
+        th for th in threading.enumerate() if th.name.startswith("fg-anchor-read")
+    ]
+    n = len(started)
+    time.sleep(0.05)
+    assert len(started) == n  # nothing ran after read() returned
+    assert n < 24  # the history was not fully fetched (no partial PRESENT)
