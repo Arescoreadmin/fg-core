@@ -455,3 +455,15 @@ The commercial gate stays NO_GO. Production stays NOT_VERIFIED.
 - No other proposed directive is authorized. I-4 stays NOT AUTHORIZED.
 
 The commercial gate stays NO_GO. Production stays NOT_VERIFIED.
+
+**Reconciled 2026-12-10 (HEAD 679484e89 — FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 Stage C2.3 amendment).** Effective only on the founder-approved merge. Authority-only change: no runtime, migration, contract, dependency or workflow change.
+
+- The D-4 scope named Stage C2 "provider contracts, synthetic adapters and adversarial tests". C2.1 (#982) and C2.2 (#983) shipped under that wording. Stage C2.3 adds a real SDK dependency, real-provider adapters and migrator wiring, which the wording does not name, so the founder direction of 2026-12-10 (FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3) is recorded as an amendment to the existing entry. No new directive is created.
+- Authorized engineering, as separate bounded draft PRs:
+  - C2.3A: DynamoDB and S3 Object Lock-compatible adapters for the existing `ReplayRegister` and `RecoveryAnchor` contracts; one reviewed, pinned boto3 dependency isolated from the API request path; non-applied Terraform specifications with synthetic identifiers.
+  - C2.3B: the existing release authorities wired into the canonical schema migrator, with synthetic end-to-end, recovery, mutation and PostgreSQL 16 and 18 verification on disposable databases.
+- C2.3C is NOT authorized: AWS procurement or account creation, IAM provisioning, table or bucket creation, Terraform apply, real-service testing, retention activation and any production execution.
+- Freeze Law criteria (1) and (3) as for D-4: the production API stays refused until Stage C is active.
+- No gap changes status. C1-GAP-0013 and C1-GAP-0014 stay P0 security blockers. I-4 stays NOT AUTHORIZED.
+
+The commercial gate stays NO_GO. Production stays NOT_VERIFIED.
