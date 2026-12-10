@@ -9747,3 +9747,30 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 
 **Not changed:** migrations, contracts, workflows, runtime wiring, dependencies, production state (NOT_VERIFIED), commercial gate (NO_GO).
 
+
+## 2026-12-10 - feat(release-authority): Stage C2.2 independent recovery anchor and governed state reconciliation (FG-PRODUCTION-RELEASE-AUTHORITY-001C2.2; FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001, D-4)
+
+**Scope:**
+- New `api/release_anchor.py`, a component of the shared release-governance authority. It is not standalone and has no tenant boundary.
+  - `RegisterHeadIdentity`: a versioned, domain-separated digest of the release target, the register instance, the full `RegisterHead` and the `SecurityState` digest. It uses the reviewed `canonical_json`.
+  - `AnchorRecord`: canonical, scoped, contiguous, digest-chained records. They are limited to the six `ReplayRegister` contract transitions and bound by digest to their signed documents. They carry no timestamp, documents or receipts.
+  - `RecoveryAnchor` provider contract: create-if-absent, never overwrite or delete. `UnavailableRecoveryAnchor` is the only anchor production code constructs.
+  - `record_transition`: register first, anchor second. Idempotent, bounded retries. An uncertain write is never reported as absent.
+  - `assess`: a pure, deterministic reconciliation of ledger, register, anchor and signed recovery evidence, with nine typed decisions and stable reason codes.
+- `api/release_state.py`: the pure `security_comparison` is extracted from `security_continuity`. Behaviour and codes are unchanged, and `security_continuity` delegates to it.
+- Design, threat model, consistency model, state machine, administrative separation, retention and C2.3 integration contract: `docs/security/FG_PRODUCTION_RELEASE_AUTHORITY_001C2_2.md`.
+- New invariant `INV-RELEASE-RECOVERY-ANCHOR-001` with path mappings.
+
+**Security effect:**
+- A database restore, a register restore, both together, a substituted register and a register security rollback are each distinguishable. None can silently become authoritative.
+- A consistent state is only eligible for the existing signed admission and confers no authority.
+- Recovery still requires the existing signed `recovery_approval`, executed only by the migrator, and the reconciliation verifies that it is bound to the observed state.
+- Synthetic or retention-unverified anchors are refused for a production-capable process.
+
+**Limits:**
+- Synthetic adapter only. There is no object store, no retention, no identities and no AWS resources, and nothing is wired into the migrator.
+- Anchor records are unsigned; their authenticity depends on provider custody, which C2.3 must verify.
+- Register rollback or divergence has no defined recovery ceremony, so it is denied, not recovered.
+- C1-GAP-0013 and C1-GAP-0014 remain open.
+
+**Not changed:** migrations, contracts, workflows, dependencies, runtime wiring, production state (NOT_VERIFIED), commercial gate (NO_GO).
