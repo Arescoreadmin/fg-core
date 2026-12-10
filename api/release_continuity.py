@@ -1,0 +1,357 @@
+"""Stage C2.3B: canonical migrator integration of the recovery continuity
+authorities (FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3, D-4 Stage C2.3 amendment).
+
+Not standalone: a component of FrostGate's shared, infrastructure-wide
+release authority (``api.schema_migrator`` is the only executor). It holds no
+tenant data and adds no competing authority.
+
+* :func:`construct_providers` turns explicit configuration into the external
+  authorities the dedicated migrator may use. Unset or invalid configuration
+  yields UNAVAILABLE authorities (fail closed), never a default or synthetic
+  provider. AWS providers are constructed only through the reviewed
+  ``connect()`` interfaces and only for ``FG_DB_EXECUTION_MODE=migrator`` (a
+  mode the API refuses to serve), so the API runtime cannot acquire them.
+* :func:`verified_ledger` verifies the database ledger's signed evidence with
+  the canonical model (``release_protocol.verify_receipt_chain`` and
+  ``verify_policy_chain``): receipt chain and digests, every receipt's
+  authorizing document under its historical trust policy with revocations
+  effective at issuance, trust-update receipts against the root-verified
+  policy chain, recovery approvals and every revocation. Anchor records are
+  then bound to this evidence by ``release_anchor.ledger_binding``.
+  Historical authenticity is not present authorization: new operations are
+  still admitted only by the migrator's current-policy verification.
+* :func:`assessment` assembles independently read evidence (database,
+  register, anchor) for the pure ``release_anchor.assess``.
+
+The three stores share no transaction; nothing here claims atomicity. Every
+external read happens outside database locks.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy import text
+
+from api.release_anchor import (
+    DEFAULT_MAX_RECORDS,
+    IDENT_RE,
+    AnchorScope,
+    AuthorityUnavailable,
+    DatabaseEvidence,
+    LedgerEvidenceInvalid,
+    LedgerReceipt,
+    LedgerRecovery,
+    ReconciliationInputs,
+    RecoveryAssessment,
+    RecoveryAuthorizationEvidence,
+    RegisterEvidence,
+    UnavailableRecoveryAnchor,
+    VerifiedLedger,
+    _safe_identity,
+    assess,
+    production_capable,
+    read_records,
+)
+from api.release_protocol import ReleaseAuthorityError
+
+ENV_PROVIDERS = "FG_RELEASE_PROVIDERS"
+ENV_REGISTER_ID = "FG_RELEASE_REGISTER_ID"
+ENV_EXECUTION_MODE = "FG_DB_EXECUTION_MODE"
+MODE_UNAVAILABLE = "unavailable"
+MODE_AWS = "aws"
+PROVIDER_MODES = (MODE_UNAVAILABLE, MODE_AWS)
+LEDGER_VERIFIER = "release_protocol.verify_receipt_chain+verify_policy_chain"
+_REGISTER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,127}$")
+
+
+# ---------------------------------------------------------------------------
+# Provider construction
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Providers:
+    """External authorities for one migrator process. ``anchor`` is None when
+    no anchor is configured; the migrator then requires one only for a
+    production-capable environment (where None means unavailable)."""
+
+    register: Any
+    anchor: Any
+    register_id: str | None
+    retention_policy_id: str | None
+    status: dict[str, Any] = field(default_factory=dict)
+
+
+def _unavailable(code: str | None, mode: str, production: bool) -> Providers:
+    from api.release_state import UnavailableReplayRegister
+
+    return Providers(
+        UnavailableReplayRegister(),
+        UnavailableRecoveryAnchor() if production else None,
+        None,
+        None,
+        {"mode": mode, "status": "unavailable", **({"code": code} if code else {})},
+    )
+
+
+def construct_providers(env: Mapping[str, str]) -> Providers:
+    """Explicit provider construction. Never raises; every problem yields
+    unavailable authorities with a stable code (no secrets, no URLs)."""
+    production = production_capable(env)
+    raw = (env.get(ENV_PROVIDERS) or "").strip()
+    mode = raw or MODE_UNAVAILABLE
+    if mode not in PROVIDER_MODES:
+        return _unavailable("providers_misconfigured", "invalid", production)
+    if mode == MODE_UNAVAILABLE:
+        return _unavailable(None, mode, production)
+    if (env.get(ENV_EXECUTION_MODE) or "").strip() != "migrator":
+        # only the dedicated schema authority may hold release providers
+        return _unavailable("providers_require_migrator_mode", mode, production)
+    from api import release_anchor_s3 as s3a
+    from api import release_register_dynamodb as ddb
+
+    register_id = (env.get(ENV_REGISTER_ID) or "").strip()
+    if not _REGISTER_ID_RE.match(register_id):
+        return _unavailable("register_id_misconfigured", mode, production)
+    try:
+        rcfg = ddb.DynamoDBRegisterConfig.from_env(env)
+        acfg = s3a.S3AnchorConfig.from_env(env)
+    except ReleaseAuthorityError as exc:
+        return _unavailable(exc.code, mode, production)
+    if production and (rcfg.endpoint_url is not None or acfg.endpoint_url is not None):
+        # endpoint overrides (emulators) are integration-only
+        return _unavailable("provider_endpoint_override_prohibited", mode, production)
+    try:
+        register = ddb.connect(rcfg)
+        anchor = s3a.connect(acfg)
+    except ReleaseAuthorityError as exc:
+        return _unavailable(exc.code, mode, production)
+    except Exception:  # noqa: BLE001 - construction failure is unavailability
+        return _unavailable("provider_construction_failed", mode, production)
+    ident = anchor.provider_identity()
+    return Providers(
+        register,
+        anchor,
+        register_id,
+        acfg.retention_policy_id,
+        {
+            "mode": mode,
+            "status": "constructed",
+            "anchor_provider": ident.provider,
+            "anchor_synthetic": ident.synthetic,
+            "anchor_retention_verified": ident.retention_verified,
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
+# Canonical ledger verification (historical authenticity)
+# ---------------------------------------------------------------------------
+
+
+def verified_ledger(
+    conn: Any,
+    *,
+    pinned_root_fingerprints: frozenset[str],
+    environment: str,
+) -> VerifiedLedger | LedgerEvidenceInvalid:
+    """Verify the ledger's signed evidence with the canonical model. Read
+    only. Any verification failure is ``LedgerEvidenceInvalid`` (never an
+    exception, never partial evidence)."""
+    from api.release_protocol import (
+        RECOVERY_APPROVAL,
+        REVOCATION,
+        chain_policies,
+        digest,
+        parse_envelope,
+        verify_receipt_chain,
+    )
+    from api.release_state import ChainHead, database_chain_head
+
+    policies: list[Mapping[str, Any]] = [
+        dict(r[0])
+        for r in conn.execute(
+            text(
+                "SELECT document FROM fg_release_authority.trust_policies"
+                " ORDER BY policy_version"
+            )
+        )
+    ]
+    revocations = [
+        dict(r[0])
+        for r in conn.execute(
+            text(
+                "SELECT document FROM fg_release_authority.revocations"
+                " ORDER BY effective_at, document_digest"
+            )
+        )
+    ]
+    rows = conn.execute(
+        text(
+            "SELECT release_id::text, kind, authorization_digest,"
+            " authorization_document FROM fg_release_authority.releases"
+        )
+    ).all()
+    receipts: list[Mapping[str, Any]] = [
+        {"receipt": dict(r[0]), "receipt_digest": r[1]}
+        for r in conn.execute(
+            text(
+                "SELECT receipt, receipt_digest FROM fg_release_authority.receipts"
+                " ORDER BY sequence"
+            )
+        )
+    ]
+    head = database_chain_head(conn)
+    if not policies:
+        if receipts or revocations:
+            return LedgerEvidenceInvalid("ledger_policy_chain_missing")
+        return VerifiedLedger(ChainHead(0, None), {}, {}, frozenset(), LEDGER_VERIFIER)
+    documents = {r[0]: (r[1], r[2], dict(r[3])) for r in rows}
+    approvals: dict[str, Any] = {}
+    for item in receipts:
+        rec = item["receipt"]
+        rid = rec.get("release_id")
+        row = documents.get(rid)
+        if row is None:
+            return LedgerEvidenceInvalid("ledger_authorization_missing")
+        if row[0] != "trust_update":
+            approvals[rid] = row[2]
+    try:
+        verdict = verify_receipt_chain(
+            receipts,
+            policy_chain=policies,
+            pinned_root_fingerprints=pinned_root_fingerprints,
+            approvals=approvals,
+            revocations=revocations,
+            expect_environment=environment,
+        )
+        chain = chain_policies(policies)
+        chain_digests = frozenset(p.digest for p in chain)
+        revocation_digests = frozenset(
+            digest(REVOCATION, d["payload"]) for d in revocations
+        )
+        out: dict[int, LedgerReceipt] = {}
+        recoveries: dict[str, LedgerRecovery] = {}
+        for item in receipts:
+            rec = item["receipt"]
+            kind = documents[rec["release_id"]][0]
+            if (
+                kind == "trust_update"
+                and rec["authorization_digest"] not in chain_digests
+            ):
+                return LedgerEvidenceInvalid("ledger_trust_update_unverified")
+            if kind == "recovery":
+                env = parse_envelope(approvals[rec["release_id"]], RECOVERY_APPROVAL)
+                p = env.payload
+                recoveries[env.digest] = LedgerRecovery(
+                    p["action"],
+                    p["recovers"]["release_id"],
+                    p["recovers"]["authorization_digest"],
+                )
+            out[int(rec["sequence"])] = LedgerReceipt(
+                int(rec["sequence"]),
+                item["receipt_digest"],
+                rec["release_id"],
+                rec["authorization_digest"],
+                kind,
+                rec["outcome"],
+            )
+    except ReleaseAuthorityError as exc:
+        return LedgerEvidenceInvalid(exc.code)
+    except (KeyError, TypeError, ValueError):
+        return LedgerEvidenceInvalid("ledger_evidence_malformed")
+    if verdict.get("head_digest") != head.receipt_digest:
+        return LedgerEvidenceInvalid("ledger_head_mismatch")
+    return VerifiedLedger(
+        head,
+        out,
+        recoveries,
+        chain_digests | revocation_digests,
+        LEDGER_VERIFIER,
+    )
+
+
+def database_evidence(conn: Any, database_id: str) -> DatabaseEvidence:
+    from api.release_state import database_chain_head, database_security_state
+
+    head = database_chain_head(conn)
+    policies, revocations = database_security_state(conn)
+    row = conn.execute(
+        text(
+            "SELECT release_id::text, authorization_digest FROM"
+            " fg_release_authority.releases WHERE database_id = :d"
+            " AND state = 'executing'"
+        ),
+        {"d": database_id},
+    ).first()
+    return DatabaseEvidence(
+        head,
+        tuple(policies),
+        frozenset(revocations),
+        row[0] if row else None,
+        row[1] if row else None,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Assessment
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ContinuityContext:
+    scope: AnchorScope
+    anchor: Any
+    production: bool
+    retention_policy_id: str
+    max_records: int = DEFAULT_MAX_RECORDS
+
+
+def scope_for(
+    environment: str, service: str, database_id: str, register_id: str | None
+) -> AnchorScope | None:
+    if register_id is None or not IDENT_RE.match(register_id):
+        return None
+    try:
+        return AnchorScope(environment, service, database_id, register_id)
+    except ReleaseAuthorityError:
+        return None
+
+
+def assessment(
+    cc: ContinuityContext,
+    *,
+    database: DatabaseEvidence | AuthorityUnavailable,
+    ledger: VerifiedLedger | LedgerEvidenceInvalid | AuthorityUnavailable,
+    register: Any,
+    recovery: RecoveryAuthorizationEvidence | None = None,
+) -> RecoveryAssessment:
+    """Read the register and the anchor (outside any database lock) and
+    assess. Provider failures become unavailable evidence, never exceptions."""
+    reg_ev: RegisterEvidence | AuthorityUnavailable
+    try:
+        reg_ev = RegisterEvidence(
+            register.head(cc.scope.database_id),
+            register.security_state(cc.scope.database_id),
+        )
+    except Exception:  # noqa: BLE001 - provider failure is unavailability
+        reg_ev = AuthorityUnavailable("register_unavailable")
+    read = read_records(cc.anchor, cc.scope, cc.max_records)
+    return assess(
+        ReconciliationInputs(
+            scope=cc.scope,
+            production=cc.production,
+            expected_retention_policy_id=cc.retention_policy_id,
+            anchor_provider=_safe_identity(cc.anchor),
+            anchor=read,
+            database=database,
+            register=reg_ev,
+            recovery_authorization=recovery,
+            max_records=cc.max_records,
+            ledger=ledger,
+        )
+    )

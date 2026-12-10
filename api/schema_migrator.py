@@ -130,6 +130,12 @@ class Authorities:
     # a dedicated execution key (Stage C). None: receipts stay unsigned and
     # the evidence says so; never reported as authenticated.
     attestor: Any = None
+    # C2.3B: the independent recovery anchor (``api.release_anchor``) and the
+    # register instance id it witnesses. None: not configured; a
+    # production-capable environment then has NO anchor (fail closed).
+    anchor: Any = None
+    register_id: str | None = None
+    anchor_retention_policy_id: str | None = None
 
     def __post_init__(self) -> None:
         from api.release_state import (
@@ -648,6 +654,10 @@ class Ctx:
     authorities: Authorities
     evidence: dict[str, Any]
     engine: Any = None
+    # C2.3B: set by a passed continuity gate; the register head identity the
+    # migrator last assessed or anchored (every mutation must start from it)
+    continuity: Any = None
+    continuity_register_digest: str | None = None
 
 
 def _load(path: str | None) -> dict[str, Any]:
@@ -899,6 +909,9 @@ def _record_failure(
                     outcome_code=refusal.code,
                     receipt_sequence=receipt["sequence"],
                 )
+        from api.release_anchor import FINALIZE, Transition
+
+        prev = _before_mutation(ctx, plan.m.database_id)
         ctx.authorities.register.finalize(
             database_id=plan.m.database_id,
             release_id=plan.release_id,
@@ -910,6 +923,20 @@ def _record_failure(
             "receipt_sequence": receipt["sequence"],
             "receipt_digest": d,
         }
+        try:
+            _anchor_after(
+                ctx,
+                plan.m.database_id,
+                prev,
+                lambda _p, _c: Transition(
+                    FINALIZE,
+                    release_id=plan.release_id,
+                    authorization_digest=plan.digest,
+                    receipt_digest=d,
+                ),
+            )
+        except MigratorRefusal:
+            ctx.evidence["recovery"] = "reconcile_anchor"
     except Exception:
         ctx.evidence["failure_recorded"] = False
         ctx.evidence["recovery"] = "recovery_required"
@@ -941,6 +968,324 @@ class Plan:
             "ledger_fingerprint": self.m.ledger_fingerprint,
             "schema_fingerprint": self.m.schema_fingerprint,
         }
+
+
+# ---------------------------------------------------------------------------
+# C2.3B: recovery continuity (independent anchor bound to verified ledger
+# evidence). Anchor and register I/O happen outside database locks; under a
+# lock only the register head identity is re-checked.
+# ---------------------------------------------------------------------------
+
+_GATE_ADMISSION = "admission"
+_GATE_RECOVER = "recover"
+_GATE_RECONCILE = "reconcile"
+_GATE_BOOTSTRAP = "bootstrap"
+_GATE_RESULT = "result"
+
+
+def _anchor_required(ctx: Ctx) -> bool:
+    """Production-capable environments always require the anchor; elsewhere
+    a configured anchor is always enforced (never silently skipped)."""
+    from api.release_anchor import production_capable
+
+    return production_capable(ctx.env) or ctx.authorities.anchor is not None
+
+
+def _continuity_context(ctx: Ctx, identity: Identity, database_id: str):
+    from api.release_anchor import UnavailableRecoveryAnchor, production_capable
+    from api.release_continuity import ContinuityContext, scope_for
+
+    scope = scope_for(
+        identity.environment,
+        identity.service,
+        database_id,
+        ctx.authorities.register_id,
+    )
+    if scope is None:
+        raise MigratorRefusal(
+            EXIT_REFUSED,
+            "recovery_continuity_unavailable",
+            "anchor scope not configured",
+        )
+    return ContinuityContext(
+        scope=scope,
+        anchor=ctx.authorities.anchor or UnavailableRecoveryAnchor(),
+        production=production_capable(ctx.env),
+        retention_policy_id=ctx.authorities.anchor_retention_policy_id
+        or "unconfigured",
+    )
+
+
+def _ledger_for(ctx: Ctx, identity: Identity, m: Measured):
+    from api.release_anchor import DatabaseEvidence, VerifiedLedger
+    from api.release_continuity import (
+        LEDGER_VERIFIER,
+        database_evidence,
+        verified_ledger,
+    )
+    from api.release_state import ChainHead
+
+    if m.authority != "governed":
+        # no authority tables or an empty authority: nothing to authenticate
+        return (
+            DatabaseEvidence(ChainHead(0, None), (), frozenset(), None, None),
+            VerifiedLedger(ChainHead(0, None), {}, {}, frozenset(), LEDGER_VERIFIER),
+        )
+    with ctx.engine.connect() as conn:
+        conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+        db_ev = database_evidence(conn, m.database_id)
+        ledger = verified_ledger(
+            conn,
+            pinned_root_fingerprints=identity.pinned_roots,
+            environment=identity.environment,
+        )
+        conn.rollback()
+    return db_ev, ledger
+
+
+def _gate(
+    ctx: Ctx,
+    identity: Identity,
+    m: Measured,
+    gate: str,
+    *,
+    recovery_doc: Mapping[str, Any] | None = None,
+    pending_security: frozenset[str] = frozenset(),
+    extra_ok: frozenset[str] = frozenset(),
+):
+    """Mandatory recovery-continuity decision before admission, recovery,
+    reconciliation and bootstrap. It SUPPLEMENTS the signed-authorization,
+    trust-policy, revocation, artifact and ledger checks; it never replaces
+    them, and a consistent assessment is never authority by itself.
+    ``recovery_doc`` is passed only after its signatures were verified against
+    the current policy; ``pending_security`` only for a security document
+    this very operation verified (a register-first retry)."""
+    from dataclasses import replace
+
+    from api.release_anchor import (
+        CONSISTENT,
+        PENDING_TRANSITION,
+        RECOVERY_AUTHORIZATION_MISSING,
+        RECOVERY_REQUIRED,
+        RecoveryAuthorizationEvidence,
+        VerifiedLedger,
+    )
+    from api.release_continuity import assessment
+
+    if not _anchor_required(ctx):
+        ctx.evidence["recovery_continuity"] = "not_configured"
+        return None
+    cc = _continuity_context(ctx, identity, m.database_id)
+    db_ev, ledger = _ledger_for(ctx, identity, m)
+    if pending_security and isinstance(ledger, VerifiedLedger):
+        ledger = replace(
+            ledger, security_documents=ledger.security_documents | pending_security
+        )
+    ra = (
+        RecoveryAuthorizationEvidence(recovery_doc, True)
+        if recovery_doc is not None
+        else None
+    )
+    a = assessment(
+        cc,
+        database=db_ev,
+        ledger=ledger,
+        register=ctx.authorities.register,
+        recovery=ra,
+    )
+    ctx.evidence.setdefault("recovery_assessments", []).append(
+        {"gate": gate, **a.evidence()}
+    )
+    reasons = frozenset(a.reasons)
+    if gate == _GATE_RECOVER:
+        ok = a.decision == RECOVERY_REQUIRED and a.authorization_status == "bound"
+        if not ok and recovery_doc is not None:
+            # an interrupted release (fence and reservation both held) is
+            # indistinguishable from a running one; only the existing signed
+            # mark_failed resolves it (target and observed state are bound by
+            # the recovery checks of the migrator itself)
+            action = (recovery_doc.get("payload") or {}).get("action")
+            ok = (
+                a.decision == PENDING_TRANSITION
+                and reasons - {"anchor_lag"} == {"release_in_progress"}
+                and action == "mark_failed"
+            )
+    elif gate == _GATE_RECONCILE:
+        ok = a.decision in (CONSISTENT, PENDING_TRANSITION) or (
+            a.decision == RECOVERY_REQUIRED and a.required_action == "reconcile"
+        )
+    elif gate == _GATE_BOOTSTRAP:
+        ok = bool(reasons) and reasons <= (
+            frozenset({"anchor_genesis_pending", "bootstrap_required"}) | extra_ok
+        )
+    else:  # admission and result
+        ok = a.decision == CONSISTENT or (bool(reasons) and reasons <= extra_ok)
+    if not ok:
+        raise MigratorRefusal(
+            EXIT_RECOVERY
+            if a.decision
+            in (PENDING_TRANSITION, RECOVERY_REQUIRED, RECOVERY_AUTHORIZATION_MISSING)
+            else EXIT_REFUSED,
+            "recovery_continuity_" + a.decision.lower(),
+            ",".join(sorted(reasons)),
+        )
+    ctx.continuity = cc
+    ctx.continuity_register_digest = a.register_head_digest
+    if "anchor_lag" in reasons and gate in (_GATE_RECOVER, _GATE_RECONCILE):
+        _anchor_catch_up(ctx, identity, m)
+    return a
+
+
+def _register_identity(ctx: Ctx, database_id: str):
+    from api.release_anchor import head_identity
+
+    reg = ctx.authorities.register
+    return head_identity(
+        ctx.continuity.scope, reg.head(database_id), reg.security_state(database_id)
+    )
+
+
+def _before_mutation(
+    ctx: Ctx,
+    database_id: str,
+    *,
+    exit_code: int = EXIT_REFUSED,
+    code: str | None = None,
+):
+    """The register head identity a mutation starts from; it must equal the
+    identity last assessed or anchored (anything else moved underneath)."""
+    if ctx.continuity is None:
+        return None
+    try:
+        prev = _register_identity(ctx, database_id)
+    except Exception as exc:
+        raise MigratorRefusal(
+            exit_code,
+            code or str(getattr(exc, "code", "replay_authority_unavailable")),
+        ) from None
+    if (
+        ctx.continuity_register_digest is not None
+        and prev.digest != ctx.continuity_register_digest
+    ):
+        raise MigratorRefusal(exit_code, code or "recovery_continuity_changed")
+    return prev
+
+
+def _record_anchor(ctx: Ctx, prev, cur, t) -> None:
+    from api.release_anchor import ALREADY_ANCHORED, ANCHORED, record_transition
+
+    cc = ctx.continuity
+    try:
+        out = record_transition(
+            cc.anchor,
+            cc.scope,
+            previous=prev,
+            current=cur,
+            transition=t,
+            retention_policy_id=cc.retention_policy_id,
+            max_records=cc.max_records,
+        )
+        status, reason, rd = out.status, out.reason, out.record_digest
+    except Exception as exc:  # never raised by contract; contained anyway
+        status, reason, rd = (
+            "unknown",
+            getattr(exc, "code", "anchor_write_failed"),
+            None,
+        )
+    ctx.evidence.setdefault("anchor_records", []).append(
+        {"kind": t.kind, "status": status, "reason": reason, "record_digest": rd}
+    )
+    if status not in (ANCHORED, ALREADY_ANCHORED):
+        raise MigratorRefusal(
+            EXIT_RECOVERY, "anchor_record_failed", str(reason or "run --reconcile")
+        )
+    ctx.continuity_register_digest = cur.digest
+
+
+def _anchor_after(ctx: Ctx, database_id: str, prev, make_transition) -> None:
+    """Register first, anchor second: record the transition the mutation just
+    made. Failure leaves a one-transition anchor lag (exit 7; ``--reconcile``
+    completes it); it never undoes or hides the register mutation."""
+    if ctx.continuity is None or prev is None:
+        return
+    try:
+        cur = _register_identity(ctx, database_id)
+        t = make_transition(prev, cur)
+    except Exception as exc:
+        ctx.evidence.setdefault("anchor_records", []).append(
+            {"status": "unknown", "reason": getattr(exc, "code", "register_unreadable")}
+        )
+        raise MigratorRefusal(
+            EXIT_RECOVERY, "anchor_record_failed", "run --reconcile"
+        ) from None
+    _record_anchor(ctx, prev, cur, t)
+
+
+def _anchor_genesis(ctx: Ctx, a) -> None:
+    from api.release_anchor import GENESIS, Transition, empty_head
+
+    if ctx.continuity is None or a is None or "anchor_genesis_pending" not in a.reasons:
+        return
+    _record_anchor(ctx, None, empty_head(ctx.continuity.scope), Transition(GENESIS))
+
+
+def _anchor_catch_up(ctx: Ctx, identity: Identity, m: Measured) -> None:
+    """Complete the permitted one-transition anchor lag (protocol completion,
+    no new authority). The transition and its bound documents are derived
+    from the register and the VERIFIED ledger; anything ambiguous refuses."""
+    from api.release_anchor import (
+        ADVANCE_SECURITY,
+        CHAIN_VALID,
+        VerifiedLedger,
+        catch_up_transition,
+        read_records,
+        verify_chain,
+    )
+
+    cc = ctx.continuity
+    res = read_records(cc.anchor, cc.scope, cc.max_records)
+    chain = verify_chain(
+        cc.scope,
+        res.records,
+        expected_retention_policy_id=cc.retention_policy_id,
+        max_records=cc.max_records,
+    )
+    if chain.status != CHAIN_VALID or chain.latest is None:
+        raise MigratorRefusal(
+            EXIT_RECOVERY, "anchor_catch_up_undecidable", chain.reason or ""
+        )
+    try:
+        cur = _register_identity(ctx, m.database_id)
+        sec = ctx.authorities.register.security_state(m.database_id)
+    except Exception as exc:
+        raise MigratorRefusal(
+            EXIT_REFUSED, getattr(exc, "code", "replay_authority_unavailable")
+        ) from None
+    latest = chain.latest.head
+    if latest == cur:
+        return
+    _db_ev, ledger = _ledger_for(ctx, identity, m)
+    if not isinstance(ledger, VerifiedLedger):
+        raise MigratorRefusal(
+            EXIT_RECOVERY, "anchor_catch_up_undecidable", "ledger evidence"
+        )
+    t = catch_up_transition(
+        latest,
+        cur,
+        anchored_security_documents=frozenset(
+            r.transition.security_document_digest
+            for r in chain.records
+            if r.transition.kind == ADVANCE_SECURITY
+            and r.transition.security_document_digest is not None
+        ),
+        register_security_documents=frozenset(sec.policy_digests)
+        | frozenset(sec.revocation_digests),
+        ledger=ledger,
+    )
+    if t is None:
+        raise MigratorRefusal(EXIT_RECOVERY, "anchor_catch_up_undecidable", "")
+    _record_anchor(ctx, latest, cur, t)
+    ctx.evidence["anchor_caught_up"] = t.kind
 
 
 def _execute(ctx: Ctx, plan: Plan) -> int:
@@ -977,6 +1322,20 @@ def _execute(ctx: Ctx, plan: Plan) -> int:
                     plan.allow_register_ahead_by,
                 )
                 plan.security_epoch = sec.epoch
+                if ctx.continuity is not None:
+                    # C2.3B: the assessed register head is still current
+                    # (a cheap register read; no anchor I/O under the lock)
+                    try:
+                        held = _register_identity(ctx, plan.m.database_id).digest
+                    except Exception as exc:
+                        raise MigratorRefusal(
+                            EXIT_REFUSED,
+                            getattr(exc, "code", "replay_authority_unavailable"),
+                        ) from None
+                    _require(
+                        held == ctx.continuity_register_digest,
+                        "recovery_continuity_changed",
+                    )
                 now = conn.execute(text("SELECT clock_timestamp()")).scalar()
                 _insert_release(
                     conn,
@@ -1001,7 +1360,10 @@ def _execute(ctx: Ctx, plan: Plan) -> int:
             ) from None
 
     # 3. external single-use reservation, bound to the admitted security epoch
+    from api.release_anchor import FINALIZE, RESERVE, Transition
+
     try:
+        prev = _before_mutation(ctx, plan.m.database_id)
         reg.reserve(
             database_id=plan.m.database_id,
             release_id=plan.release_id,
@@ -1014,6 +1376,16 @@ def _execute(ctx: Ctx, plan: Plan) -> int:
         if not plan.bootstrap:
             _abandon(ctx, plan.release_id, attempt_id, code)
         raise MigratorRefusal(EXIT_REFUSED, code) from None
+    # 3b. anchor the reservation BEFORE execution; on failure the fence and
+    # the reservation stay (exit 7): nothing executes without it
+    _anchor_after(
+        ctx,
+        plan.m.database_id,
+        prev,
+        lambda _p, _c: Transition(
+            RESERVE, release_id=plan.release_id, authorization_digest=plan.digest
+        ),
+    )
 
     # 4. execution: one connection, one transaction, transaction lock
     receipt_d = None
@@ -1162,6 +1534,12 @@ def _execute(ctx: Ctx, plan: Plan) -> int:
 
     # 5. register finalization
     try:
+        prev = _before_mutation(
+            ctx,
+            plan.m.database_id,
+            exit_code=EXIT_RECOVERY,
+            code="register_finalize_failed",
+        )
         reg.finalize(
             database_id=plan.m.database_id,
             release_id=plan.release_id,
@@ -1169,12 +1547,33 @@ def _execute(ctx: Ctx, plan: Plan) -> int:
             receipt_digest=receipt_d,
             outcome="succeeded",
         )
+    except MigratorRefusal:
+        ctx.evidence["result"] = "committed"
+        raise
     except Exception as exc:
         ctx.evidence["result"] = "committed"
         raise MigratorRefusal(
             EXIT_RECOVERY, "register_finalize_failed", getattr(exc, "code", "")
         ) from None
+    anchor_refusal: MigratorRefusal | None = None
+    try:
+        _anchor_after(
+            ctx,
+            plan.m.database_id,
+            prev,
+            lambda _p, _c: Transition(
+                FINALIZE,
+                release_id=plan.release_id,
+                authorization_digest=plan.digest,
+                receipt_digest=receipt_d,
+            ),
+        )
+    except MigratorRefusal as refusal:
+        anchor_refusal = refusal  # the attestation is still produced
     _attest(ctx, plan, receipt, receipt_d)
+    if anchor_refusal is not None:
+        ctx.evidence["result"] = "committed"
+        raise anchor_refusal
     ctx.evidence["result"] = "ok"
     return EXIT_OK
 
@@ -1383,6 +1782,9 @@ def _cmd_apply(ctx: Ctx, manifest) -> int:
         raise MigratorRefusal(EXIT_REFUSED, exc.code) from None
     ctx.evidence["release_authorization"] = "verified"
     ctx.evidence["signer_key_ids"] = list(signers)
+    # C2.3B: recovery continuity is required IN ADDITION to the verification
+    # above (never instead of it)
+    _gate(ctx, identity, m, _GATE_ADMISSION)
 
     def body(conn, token):
         return (
@@ -1481,6 +1883,21 @@ def _cmd_bootstrap(ctx: Ctx, manifest) -> int:
                 if diff:
                     _refuse("authority_schema_nonconformant", ",".join(diff))
             conn.rollback()
+        # C2.3B: a fresh scope (anchor genesis pending, bootstrap required) or
+        # a retry whose register already holds exactly this verified policy
+        from api.release_protocol import TRUST_POLICY
+        from api.release_protocol import digest as _digest
+
+        pol_digest = _digest(TRUST_POLICY, pol_doc["payload"])
+        a = _gate(
+            ctx,
+            identity,
+            m,
+            _GATE_BOOTSTRAP,
+            pending_security=frozenset({pol_digest}),
+            extra_ok=frozenset({"trust_policy_rollback_detected"}),
+        )
+        _anchor_genesis(ctx, a)
         reg = ctx.authorities.register
         rh = reg.head(m.database_id)
         if rh.pending_release_id is not None:
@@ -1494,11 +1911,22 @@ def _cmd_bootstrap(ctx: Ctx, manifest) -> int:
             _refuse("bootstrap_already_consumed", "security history")
         if not sec.policy_digests:
             # security-effective boundary: the register records the root policy
+            from api.release_anchor import ADVANCE_SECURITY, Transition
+
+            prev = _before_mutation(ctx, m.database_id)
             reg.advance_security(
                 database_id=m.database_id,
                 expected_epoch=sec.epoch,
                 kind="trust_policy",
                 document=dict(pol_doc),
+            )
+            _anchor_after(
+                ctx,
+                m.database_id,
+                prev,
+                lambda _p, _c: Transition(
+                    ADVANCE_SECURITY, security_document_digest=pol_digest
+                ),
             )
     except ReleaseAuthorityError as exc:
         raise MigratorRefusal(EXIT_REFUSED, exc.code) from None
@@ -1606,12 +2034,24 @@ def _cmd_revoke(ctx: Ctx, manifest) -> int:
             ).scalar()
             _require(not exists, "revocation_replayed")
             conn.rollback()
+        _gate(ctx, identity, m, _GATE_ADMISSION)
         # security-effective boundary (compare-and-set on the security epoch)
+        from api.release_anchor import ADVANCE_SECURITY, Transition
+
+        prev = _before_mutation(ctx, m.database_id)
         reg.advance_security(
             database_id=m.database_id,
             expected_epoch=g.sec.epoch,
             kind="revocation",
             document=dict(doc),
+        )
+        _anchor_after(
+            ctx,
+            m.database_id,
+            prev,
+            lambda _p, _c: Transition(
+                ADVANCE_SECURITY, security_document_digest=env.digest
+            ),
         )
     except ReleaseAuthorityError as exc:
         raise MigratorRefusal(EXIT_REFUSED, exc.code) from None
@@ -1772,12 +2212,30 @@ def _cmd_recover(ctx: Ctx, manifest) -> int:
             "digest",
         )
         if not governed:  # interrupted bootstrap: nothing exists in the database
+            # C2.3B: no ledger exists to verify against; the register and the
+            # signed recovery govern it, and the anchor records the transition
+            from api.release_anchor import RECOVER_MARK_FAILED, Transition
+
+            if _anchor_required(ctx):
+                ctx.continuity = _continuity_context(ctx, identity, m.database_id)
+            prev = _before_mutation(ctx, m.database_id)
             reg.recover(
                 database_id=m.database_id,
                 release_id=orig,
                 action="mark_failed",
                 sequence=0,
                 receipt_digest=None,
+            )
+            _anchor_after(
+                ctx,
+                m.database_id,
+                prev,
+                lambda _p, _c: Transition(
+                    RECOVER_MARK_FAILED,
+                    release_id=orig,
+                    authorization_digest=p["recovers"]["authorization_digest"],
+                    recovery_authorization_digest=env.digest,
+                ),
             )
             ctx.evidence["result"] = "ok"
             return EXIT_OK
@@ -1789,6 +2247,9 @@ def _cmd_recover(ctx: Ctx, manifest) -> int:
             "no restore",
         )
 
+    # C2.3B: the signed recovery (verified above against the CURRENT policy
+    # and revocations) must be bound to the assessed cross-system state
+    _gate(ctx, identity, m, _GATE_RECOVER, recovery_doc=doc)
     # governed recovery: its own single-use record with a receipt
     attempt_id = str(uuid.uuid4())
     with ctx.engine.connect() as conn:
@@ -1877,6 +2338,15 @@ def _cmd_recover(ctx: Ctx, manifest) -> int:
                 outcome_code=p["action"],
                 receipt_sequence=receipt["sequence"],
             )
+    from api.release_anchor import (
+        RECOVER_ACCEPT_RESTORED,
+        RECOVER_MARK_FAILED,
+        Transition,
+    )
+
+    prev = _before_mutation(
+        ctx, m.database_id, exit_code=EXIT_RECOVERY, code="register_recover_failed"
+    )
     reg.recover(
         database_id=m.database_id,
         release_id=orig,
@@ -1885,8 +2355,29 @@ def _cmd_recover(ctx: Ctx, manifest) -> int:
         receipt_digest=d,
     )
     ctx.evidence.update(
-        receipt_sequence=receipt["sequence"], receipt_digest=d, result="ok"
+        receipt_sequence=receipt["sequence"], receipt_digest=d, result="committed"
     )
+    _anchor_after(
+        ctx,
+        m.database_id,
+        prev,
+        lambda _p, _c: (
+            Transition(
+                RECOVER_MARK_FAILED,
+                release_id=orig,
+                authorization_digest=p["recovers"]["authorization_digest"],
+                receipt_digest=d,
+                recovery_authorization_digest=env.digest,
+            )
+            if p["action"] == "mark_failed"
+            else Transition(
+                RECOVER_ACCEPT_RESTORED,
+                receipt_digest=d,
+                recovery_authorization_digest=env.digest,
+            )
+        ),
+    )
+    ctx.evidence["result"] = "ok"
     return EXIT_OK
 
 
@@ -2011,6 +2502,14 @@ def _cmd_reconcile(ctx: Ctx, manifest) -> int:
     if m.authority != "governed":
         _refuse("bootstrap_required")
     ctx.evidence["security_reconciled"] = _reconcile_security(ctx, m, identity)
+    # C2.3B: assess after the signed security documents are re-recorded; a
+    # one-transition anchor lag is completed by the gate
+    with ctx.engine.connect() as conn:
+        m = _measure(conn, manifest, role)
+        conn.rollback()
+    _gate(ctx, identity, m, _GATE_RECONCILE)
+    from api.release_anchor import FINALIZE, Transition
+
     with ctx.engine.connect() as conn:
         busy = executing_release(conn, m.database_id)
         rows = conn.execute(
@@ -2028,6 +2527,8 @@ def _cmd_reconcile(ctx: Ctx, manifest) -> int:
             continue
         if seq != rh.sequence + 1 or rh.pending_release_id != rid:
             _refuse("recovery_required", "register and database diverge", EXIT_RECOVERY)
+        prev = _before_mutation(ctx, m.database_id)
+        pending_digest = rh.pending_authorization_digest
         reg.finalize(
             database_id=m.database_id,
             release_id=rid,
@@ -2035,12 +2536,23 @@ def _cmd_reconcile(ctx: Ctx, manifest) -> int:
             receipt_digest=d,
             outcome=state,
         )
+        _anchor_after(
+            ctx,
+            m.database_id,
+            prev,
+            lambda _p, _c, rid=rid, pd=pending_digest, d=d: Transition(
+                FINALIZE, release_id=rid, authorization_digest=pd, receipt_digest=d
+            ),
+        )
         rh = reg.head(m.database_id)
         done += 1
     if busy or rh.pending_release_id is not None:
         _refuse("recovery_required", "", EXIT_RECOVERY)
     if rh.sequence > (rows[-1][0] if rows else 0):
         _refuse("restore_detected", "", EXIT_RECOVERY)
+    if ctx.continuity is not None:
+        # the reconciled state must now be fully consistent across all three
+        _gate(ctx, identity, m, _GATE_RESULT)
     ctx.evidence.update(reconciled=done, result="ok")
     return EXIT_OK
 
@@ -2072,12 +2584,36 @@ def _cmd_trust_update(ctx: Ctx, manifest) -> int:
             successor = apply_trust_update(g.policy, doc)
             refuse_revoked_reintroduction(successor, g.revoked_ids, g.revoked_fps)
             conn.rollback()
-        if successor.digest not in g.sec.policy_digests:
+        # C2.3B: a retry whose register already holds this root-verified
+        # successor may proceed; nothing else may be ahead
+        retry = successor.digest in g.sec.policy_digests
+        _gate(
+            ctx,
+            g.identity,
+            g.m,
+            _GATE_ADMISSION,
+            pending_security=frozenset({candidate}) if retry else frozenset(),
+            extra_ok=frozenset({"trust_policy_rollback_detected"})
+            if retry
+            else frozenset(),
+        )
+        if not retry:
+            from api.release_anchor import ADVANCE_SECURITY, Transition
+
+            prev = _before_mutation(ctx, g.m.database_id)
             reg.advance_security(
                 database_id=g.m.database_id,
                 expected_epoch=g.sec.epoch,
                 kind="trust_policy",
                 document=dict(doc),
+            )
+            _anchor_after(
+                ctx,
+                g.m.database_id,
+                prev,
+                lambda _p, _c: Transition(
+                    ADVANCE_SECURITY, security_document_digest=candidate
+                ),
             )
     except ReleaseAuthorityError as exc:
         raise MigratorRefusal(EXIT_REFUSED, exc.code) from None
@@ -2151,7 +2687,20 @@ def run(
         "operation": op,
         "result": "refused",
     }
-    ctx = Ctx(e, args, authorities or Authorities(), evidence)
+    if authorities is None:
+        # C2.3B: explicit, validated provider construction; unset or invalid
+        # configuration yields unavailable authorities (fail closed)
+        from api.release_continuity import construct_providers
+
+        prov = construct_providers(e)
+        authorities = Authorities(
+            register=prov.register,
+            anchor=prov.anchor,
+            register_id=prov.register_id,
+            anchor_retention_policy_id=prov.retention_policy_id,
+        )
+        evidence["providers"] = prov.status
+    ctx = Ctx(e, args, authorities, evidence)
     try:
         if op not in ("status", "export_receipts"):
             _lock_timeout(e)  # configuration is refused before any connection

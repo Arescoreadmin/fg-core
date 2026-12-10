@@ -17,6 +17,7 @@ import json
 import socket
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -887,7 +888,7 @@ def test_read_deadline_bounds_total_latency_not_only_retries() -> None:
         t[0] += 1.0  # one second per GetObject
         return res
 
-    a = adapter(fake, clock=clock, operation_deadline_s=5.0)
+    a = adapter(fake, clock=clock, operation_deadline_s=5.0, read_concurrency=1)
     for i in range(1, 21):
         assert a.append(SCOPE, i, str(i).encode()).status == ra.RECORDED
     fake.get_hook = slow
@@ -895,3 +896,80 @@ def test_read_deadline_bounds_total_latency_not_only_retries() -> None:
     res = a.read(SCOPE, max_records=100)
     assert res == ra.ReadResult(ra.UNAVAILABLE, (), "anchor_deadline_exceeded")
     assert fake.calls.count("get_object") <= 6
+
+
+# -- C2.3B: bounded-concurrency exhaustive retrieval ------------------------------
+
+
+def _filled(n: int, **cfg: Any) -> tuple[FakeS3, s3a.S3RecoveryAnchor]:
+    fake = FakeS3()
+    a = adapter(fake, **cfg)
+    for i in range(1, n + 1):
+        assert a.append(SCOPE, i, str(i).encode()).status == ra.RECORDED
+    return fake, a
+
+
+def test_concurrent_read_is_exhaustive_ordered_and_bounded() -> None:
+    import threading
+
+    fake, a = _filled(40, read_concurrency=8)
+    live, peak = [0], [0]
+    lock = threading.Lock()
+
+    def slow(res: dict[str, Any]) -> dict[str, Any]:
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        time.sleep(0.02)
+        with lock:
+            live[0] -= 1
+        return res
+
+    fake.get_hook = slow
+    fake.calls.clear()
+    res = a.read(SCOPE, max_records=100)
+    assert res.status == ra.PRESENT
+    assert [int(r) for r in res.records] == list(range(1, 41))  # complete, ordered
+    assert fake.calls.count("get_object") == 40  # every version fetched
+    assert 1 < peak[0] <= 8  # bounded worker pool, actually concurrent
+
+
+def test_concurrent_read_failure_is_deterministic_lowest_index() -> None:
+    fake, a = _filled(12, read_concurrency=6)
+    bad = {a.key(SCOPE, 5), a.key(SCOPE, 9)}
+    versions = {v["vid"]: k for k, vs in fake.objects.items() for v in vs}
+
+    def corrupt(res: dict[str, Any]) -> dict[str, Any]:
+        if versions[res["VersionId"]] in bad:
+            return {**res, "ChecksumSHA256": "AAAA"}
+        return res
+
+    fake.get_hook = corrupt
+    for _ in range(5):
+        assert a.read(SCOPE, max_records=100) == ra.ReadResult(
+            ra.AMBIGUOUS, (), "anchor_checksum_mismatch"
+        )
+
+
+def test_concurrent_read_respects_the_deadline() -> None:
+    t = [0.0]
+    fake, a = _filled(30, read_concurrency=4, operation_deadline_s=5.0)
+    a._clock = lambda: t[0]  # type: ignore[method-assign]
+
+    def tick(res: dict[str, Any]) -> dict[str, Any]:
+        t[0] += 1.0
+        return res
+
+    fake.get_hook = tick
+    fake.calls.clear()
+    res = a.read(SCOPE, max_records=100)
+    assert res == ra.ReadResult(ra.UNAVAILABLE, (), "anchor_deadline_exceeded")
+    # at most deadline/latency + one in-flight fetch per worker
+    assert fake.calls.count("get_object") <= 5 + 4
+
+
+@pytest.mark.parametrize("value", [0, 17, True])
+def test_read_concurrency_is_validated(value: Any) -> None:
+    with pytest.raises(ReleaseAuthorityError) as exc:
+        harness_config(read_concurrency=value)
+    assert exc.value.detail == "read_concurrency"

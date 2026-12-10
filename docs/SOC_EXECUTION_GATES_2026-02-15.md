@@ -9812,3 +9812,37 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - The S3 anchor read deadline now bounds total read time; it previously bounded only retries. Fail closed.
 - Anchor authenticity: records are unsigned and authorized origin rests on IAM. Historical authorization and recovery digests must be resolved against signed ledger documents before the anchor is relied on (C2.3B mandatory, verdict B).
 - Terraform validation is still outstanding.
+
+
+## 2026-12-10 - feat(release-authority): C2.3B canonical migrator integration and authenticated recovery continuity (FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3; FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001, D-4 Stage C2.3 amendment)
+
+**Scope:**
+- The canonical schema migrator (the only executor) requires a recovery-continuity assessment before admission, recovery, reconciliation and bootstrap, **in addition to** the existing signed-authorization, trust-policy, revocation, artifact and ledger checks.
+- Every register mutation is anchored immediately after it, outside database locks. The register head identity is re-checked under the lock.
+- `--reconcile` completes a one-transition anchor lag from register and verified-ledger evidence.
+- New `api/release_continuity.py`: explicit provider construction (migrator mode only; unset or invalid means unavailable; emulators synthetic), canonical ledger verification and evidence assembly. A component of the shared release authority; not standalone; no tenant boundary.
+- **Historical authenticity:** anchor records are bound to ledger evidence verified with `verify_receipt_chain`:
+  - approvals under the policy they cite, with revocations at issuance;
+  - trust updates against the root-verified policy chain;
+  - recovery approvals.
+
+  Digest-only or forged records are refused. Tampered signatures make the evidence invalid.
+- **Contract corrections:** `recover_accept_restored` accepts the migrator's recovery receipt at an equal sequence. `ReconciliationInputs.ledger` is additive, and a production assessment without it is never authenticated.
+- Bounded-concurrency exhaustive anchor reads with deterministic failure and a whole-read deadline.
+- **Workflow change:** one test module added to the PostgreSQL 16 and 18 proof lanes.
+- New invariant `INV-RELEASE-CONTINUITY-INTEGRATION-001`.
+- Design: `docs/security/FG_PRODUCTION_RELEASE_AUTHORITY_001C2_3B.md`.
+
+**Security effect:**
+- An unavailable, inconsistent or unauthenticated continuity state blocks governed execution.
+- Synthetic anchors are refused in production, and production without an anchor is unavailable.
+- A compromised migrator session without signing keys can no longer fabricate authenticated recovery history; its remaining effect is denial of service.
+
+**Limits:**
+- Synthetic providers only. Real AWS behaviour, permissions, retention, latency, administrative separation and cost are NOT_VERIFIED (C2.3C, not authorized).
+- Execution attestations are not retained in the ledger. Recovery approvals are verified under the latest policy (existing verifier semantics).
+- Terraform is not validated. The C3 migrator dependency profile is a prerequisite.
+- C1-GAP-0013 and C1-GAP-0014 remain open.
+
+**Not changed:** migrations, contracts, dependencies, deployment, production state (NOT_VERIFIED), commercial gate (NO_GO).
+

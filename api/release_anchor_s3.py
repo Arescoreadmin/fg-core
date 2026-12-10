@@ -88,6 +88,7 @@ PROVIDER = "aws-s3-object-lock"
 SYNTHETIC_PROVIDER = "aws-s3-object-lock-synthetic"
 RETENTION_MODES = ("GOVERNANCE", "COMPLIANCE")
 MAX_RECORD_BYTES = 65_536
+MAX_READ_CONCURRENCY = 16
 _LIST_PAGE = 1000
 
 _BUCKET_RE = re.compile(r"^(?!xn--)(?!.*\.\.)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
@@ -172,6 +173,9 @@ class S3AnchorConfig:
     prefix: str = "fg-release-anchor/v1/"
     connect_timeout_s: float = 2.0
     read_timeout_s: float = 3.0
+    # C2.3B: bounded worker count for the exhaustive per-version fetch
+    # (every version is still fetched and verified; only latency changes)
+    read_concurrency: int = 4
     max_attempts: int = 3
     operation_deadline_s: float = 10.0
     endpoint_url: str | None = None
@@ -197,6 +201,13 @@ class S3AnchorConfig:
         _num(self.connect_timeout_s, "connect_timeout_s", 0.1, 10.0, integer=False)
         _num(self.read_timeout_s, "read_timeout_s", 0.1, 10.0, integer=False)
         _num(self.max_attempts, "max_attempts", 1, 5, integer=True)
+        _num(
+            self.read_concurrency,
+            "read_concurrency",
+            1,
+            MAX_READ_CONCURRENCY,
+            integer=True,
+        )
         _num(
             self.operation_deadline_s, "operation_deadline_s", 1.0, 30.0, integer=False
         )
@@ -229,7 +240,16 @@ class S3AnchorConfig:
             retention_days=int(days),
             prefix=get("PREFIX") or "fg-release-anchor/v1/",
             endpoint_url=get("ENDPOINT") or None,
+            **_concurrency(get("READ_CONCURRENCY")),
         )
+
+
+def _concurrency(raw: str) -> dict[str, int]:
+    if not raw:
+        return {}
+    if not re.fullmatch(r"[0-9]{1,2}", raw):
+        raise _bad("read_concurrency")
+    return {"read_concurrency": int(raw)}
 
 
 class _Retry(Exception):
@@ -383,18 +403,39 @@ class S3RecoveryAnchor:
             return listing
         if not listing:
             return ReadResult(EMPTY)
-        out: list[bytes] = []
-        for _seq, key, version_id in listing[: max_records + 1]:
+        items = listing[: max_records + 1]
+
+        def fetch(item: tuple[int, str, str]) -> bytes | ReadResult:
             # The deadline bounds the whole read, not only retries: a slow but
             # healthy provider must not hold the caller (and its schema lock)
             # for history length x latency. Exceeding it fails closed.
             if self._clock() > deadline:
                 return ReadResult(UNAVAILABLE, (), "anchor_deadline_exceeded")
-            got = self._get_version(key, version_id, deadline)
-            if isinstance(got, ReadResult):
-                return got
-            out.append(got)
-        return ReadResult(PRESENT, tuple(out))
+            return self._get_version(item[1], item[2], deadline)
+
+        workers = min(self._cfg.read_concurrency, len(items))
+        if workers <= 1:
+            results: list[bytes | ReadResult] = []
+            for item in items:
+                got = fetch(item)
+                if isinstance(got, ReadResult):
+                    return got
+                results.append(got)
+        else:
+            # C2.3B: bounded, exhaustive and deterministic: a fixed pool,
+            # every version fetched and verified, results kept in sequence
+            # order and the LOWEST-index failure decides (never a partial
+            # read presented as complete)
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(
+                max_workers=workers, thread_name_prefix="fg-anchor-read"
+            ) as pool:
+                results = list(pool.map(fetch, items))
+            for got in results:
+                if isinstance(got, ReadResult):
+                    return got
+        return ReadResult(PRESENT, tuple(r for r in results if isinstance(r, bytes)))
 
     # -- internals -------------------------------------------------------------
 
@@ -631,6 +672,7 @@ def connect(config: S3AnchorConfig) -> S3RecoveryAnchor:
             # retries on its own, so every ambiguous write is resolved by the
             # adapter before it is attempted again.
             retries={"total_max_attempts": 1, "mode": "standard"},
+            max_pool_connections=max(10, config.read_concurrency),
             request_checksum_calculation="when_supported",
             response_checksum_validation="when_supported",
         ),

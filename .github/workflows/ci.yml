@@ -383,6 +383,7 @@ jobs:
           tests/test_schema_authority_postgres.py
           tests/test_release_authority_postgres.py
           tests/test_release_trust_continuity_postgres.py
+          tests/test_release_continuity_postgres.py
           tests/test_customer_disclosure_runtime_postgres.py
           tests/test_pg_runtime_integrity_postgres.py
           tests/test_report_jsonb_migration_postgres.py
@@ -477,6 +478,7 @@ jobs:
           tests/test_schema_authority_postgres.py
           tests/test_release_authority_postgres.py
           tests/test_release_trust_continuity_postgres.py
+          tests/test_release_continuity_postgres.py
           tests/test_customer_disclosure_runtime_postgres.py
           tests/test_pg_runtime_integrity_postgres.py
           tests/test_report_jsonb_migration_postgres.py
