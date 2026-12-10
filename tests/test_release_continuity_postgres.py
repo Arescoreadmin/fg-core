@@ -685,17 +685,19 @@ def _bump_epoch_after_first_read(g: AGov) -> list[int]:
 
 def test_register_moved_after_assessment_is_refused_under_the_lock(agov: AGov) -> None:
     _bump_epoch_after_first_read(agov)
+    count = (
+        "SELECT (SELECT count(*) FROM fg_release_authority.receipts),"
+        " (SELECT count(*) FROM fg_release_authority.releases)"
+    )
     with agov.migrations(NEXT):
         appr, att, _ = agov.release()
-        before_rows = agov.cl.sql(
-            agov.db, "SELECT count(*) FROM fg_release_authority.receipts"
-        )[0][0]
+        before_rows = tuple(agov.cl.sql(agov.db, count)[0])
         code, ev = agov.apply(appr, att)
     assert (code, ev["code"]) == (6, "recovery_continuity_changed"), ev
-    assert (
-        agov.cl.sql(agov.db, "SELECT count(*) FROM fg_release_authority.receipts")[0][0]
-        == before_rows
-    )
+    # refused UNDER THE LOCK before the durable fence: no release row is
+    # written (a later check would write it and then abandon it, consuming
+    # the release id)
+    assert tuple(agov.cl.sql(agov.db, count)[0]) == before_rows
     assert agov.register.head(agov.database_id).pending_release_id is None
 
 
