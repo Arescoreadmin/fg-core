@@ -850,3 +850,24 @@ def test_c21_register_writes_are_valid_for_the_pinned_dynamodb_model() -> None:
         expected_security_epoch=1,
     )
     assert {"TransactWriteItems", "GetItem"} <= set(c.validated)
+
+
+def test_repeating_pagination_markers_fail_closed() -> None:
+    """A page whose next markers equal the request's would re-list the same
+    versions forever (or until the bound) and surface duplicates."""
+    fake = FakeS3()
+    a = adapter(fake)
+    assert a.append(SCOPE, 1, genesis()).status == ra.RECORDED
+    key = a.key(SCOPE, 1)
+    (version,) = fake.objects[key]
+
+    def repeat(res: dict[str, Any]) -> dict[str, Any]:
+        return {
+            **res,
+            "IsTruncated": True,
+            "NextKeyMarker": key,
+            "NextVersionIdMarker": version["vid"],
+        }
+
+    fake.list_hook = repeat
+    assert a.read(SCOPE, max_records=10).reason == "anchor_response_invalid"
