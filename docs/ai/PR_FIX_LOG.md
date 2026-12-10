@@ -27236,3 +27236,21 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **Limits:** synthetic client only; not DynamoDB. Production provider acceptance NOT_VERIFIED until an authorized real-service test. Table restore or administrator rewrite needs the C2.2 anchor. The audit copy outside the register (CloudTrail or stream) is provider configuration.
 - **Not changed:** migrations, contracts, workflows, migrator wiring, dependencies. Production NOT_VERIFIED; Customer One NO_GO.
 
+
+## 2026-12-10 — feat(release-authority): C2.2 independent recovery anchor and governed state reconciliation
+
+- **Directive:** FG-PRODUCTION-RELEASE-AUTHORITY-001C2.2 under FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 (founder decision D-4). The roadmap checker authorizes the parent item; scope explicitly includes the independent recovery anchor (synthetic, no provisioning).
+- **Problem:** the replay register (C2.1) detects a database restore but not its own restore or rewrite. A database and register restored together look internally consistent. No component decided whether independently held evidence permits governed execution.
+- **Change:**
+  - `api/release_anchor.py`: canonical register-head identity; digest-chained anchor records; provider-independent `RecoveryAnchor` contract with the unavailable default; register-first anchoring protocol; pure `assess` reconciliation with typed decisions.
+  - `api/release_state.security_comparison`: pure extraction; behaviour unchanged.
+  - Design document.
+  - Invariant `INV-RELEASE-RECOVERY-ANCHOR-001`.
+  - ROADMAP rows for #981 and #982 marked merged.
+- **Tests:**
+  - `tests/test_release_anchor_identity.py`: encoding, golden digests, independent recomputation, separation, malformed and unsupported input, chain tampering.
+  - `tests/test_release_anchor_conformance.py`: provider contract and write protocol, including concurrency, lost and ambiguous writes, bounds and exception containment.
+  - `tests/test_release_anchor_reconciliation.py`: the directive's recovery scenarios over the real `FileReplayRegister`, recovery authorization binding, production guards, determinism, and a 40-seed model-based walk.
+  - 22 critical mutants were all killed after one surviving mutant was pinned by a new test.
+  - Existing release-authority, trust-continuity, register and artifact regressions pass.
+- **Limits:** synthetic only; no provider, retention or identities; not wired; records unsigned; register rollback recovery ceremony undefined. Production NOT_VERIFIED; Customer One NO_GO.

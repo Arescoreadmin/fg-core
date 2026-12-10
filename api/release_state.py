@@ -453,20 +453,42 @@ def security_continuity(
     except Exception:
         raise ReleaseAuthorityError("replay_authority_unavailable") from None
     db_policies, db_revocations = database_security_state(conn)
-    reg_policies = sec.policy_digests
-    reg_revocations = sec.revocation_digests
+    code = security_comparison(
+        db_policies,
+        db_revocations,
+        sec.policy_digests,
+        sec.revocation_digests,
+        allow_register_ahead_by=allow_register_ahead_by,
+    )
+    if code is not None:
+        raise ReleaseAuthorityError(code)
+    return sec
+
+
+def security_comparison(
+    db_policies: list[str],
+    db_revocations: frozenset[str],
+    reg_policies: list[str],
+    reg_revocations: frozenset[str],
+    *,
+    allow_register_ahead_by: str | None = None,
+) -> str | None:
+    """The pure decision of ``security_continuity`` (C2.2 reuses it for
+    recovery reconciliation): None when the database replica equals the
+    register, else the refusal code. Order of checks is part of the
+    contract."""
     if not reg_policies:
-        raise ReleaseAuthorityError("security_authority_missing")
+        return "security_authority_missing"
     if db_revocations - reg_revocations or (
         reg_policies[: len(db_policies)] != db_policies
     ):
-        raise ReleaseAuthorityError("security_authority_conflict")
+        return "security_authority_conflict"
     if reg_revocations - db_revocations:
-        raise ReleaseAuthorityError("revocation_rollback_detected")
+        return "revocation_rollback_detected"
     ahead = reg_policies[len(db_policies) :]
     if ahead and ahead != [allow_register_ahead_by]:
-        raise ReleaseAuthorityError("trust_policy_rollback_detected")
-    return sec
+        return "trust_policy_rollback_detected"
+    return None
 
 
 def register_revoked(sec: SecurityState) -> tuple[frozenset[str], frozenset[str]]:
