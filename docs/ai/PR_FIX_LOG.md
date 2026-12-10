@@ -27263,3 +27263,18 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **Records:** ROADMAP rows for #976 (`ce74836e1`) and #983 (`679484e89`) move from IN_REVIEW to MERGED.
 - **Not changed:** runtime code, migrations, contracts, dependencies, workflows. Effective only on the founder-approved merge. Commercial gate NO_GO; production NOT_VERIFIED; I-4 NOT AUTHORIZED.
 
+## 2026-12-10 — feat(release-authority): Stage C2.3A AWS provider adapters (FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3)
+
+- **Authorization:** `check_customer_one_roadmap.py --work-item FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001` → AUTHORIZED. The D-4 Stage C2.3 amendment (#984, `8c09df065`) names C2.3A. C2.3C provisioning is not authorized and not done.
+- **Change:**
+  - S3 Object Lock adapter `api/release_anchor_s3.py` for the unchanged `RecoveryAnchor` contract.
+  - C2.1 DynamoDB adapter SDK-retry defect fixed (`max_attempts` → `total_max_attempts`).
+  - boto3/botocore/s3transfer pinned exactly in `requirements.txt`.
+  - Non-applied Terraform specification `infra/release_authority_c23/`.
+  - Tests: conformance registrations, adapter, real-SDK Stubber and Terraform static safety.
+  - Invariant `INV-RELEASE-PROVIDER-ADAPTERS-001`.
+  - Design doc `docs/security/FG_PRODUCTION_RELEASE_AUTHORITY_001C2_3A.md`.
+- **Defect found during review:** botocore reads client-config `retries.max_attempts` as retries, not total attempts. The C2.1 setting gave the SDK one silent retry before the adapter's reconciliation (verified on botocore 1.44.22). Integrity was protected by the transaction idempotency token; the bound was not.
+- **Dependency security:** default-branch Dependabot alerts #196–#200 (2 moderate glob, 3 low minimatch) are npm, transitive and development-only per `dependency_alert_inventory.py`. They are unrelated to the SDK closure and registered as DEP-REMEDIATE-006 (proposed). Nothing dismissed, no gate changed. pip-audit is clean before and after.
+- **Not changed:** migrations, contracts, workflows, migrator wiring. Production NOT_VERIFIED; commercial gate NO_GO; I-4 NOT AUTHORIZED.
+

@@ -179,8 +179,8 @@ def connect(config: DynamoDBRegisterConfig) -> DynamoDBReplayRegister:
     """Build the adapter with a boto3 client. The SDK is imported here only;
     its absence fails closed rather than selecting any other register."""
     try:
-        import boto3  # type: ignore[import-not-found,unused-ignore]
-        from botocore.config import Config  # type: ignore[import-not-found,unused-ignore]
+        import boto3  # type: ignore[import-untyped,import-not-found,unused-ignore]
+        from botocore.config import Config  # type: ignore[import-untyped,import-not-found,unused-ignore]
     except ImportError:
         raise ReleaseAuthorityError(UNAVAILABLE, "aws_sdk_missing") from None
     client = boto3.client(
@@ -192,7 +192,10 @@ def connect(config: DynamoDBRegisterConfig) -> DynamoDBReplayRegister:
             read_timeout=config.read_timeout_s,
             # The adapter owns retries so that they stay bounded and every
             # ambiguous write is reconciled before it is attempted again.
-            retries={"max_attempts": 1, "mode": "standard"},
+            # C2.3A: botocore reads ``max_attempts`` as RETRIES (it resolved
+            # to total_max_attempts=2, one silent SDK retry);
+            # ``total_max_attempts`` includes the first request.
+            retries={"total_max_attempts": 1, "mode": "standard"},
         ),
     )
     return DynamoDBReplayRegister(client, config)
