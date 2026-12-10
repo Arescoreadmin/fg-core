@@ -61,7 +61,14 @@ def test_plan_requires_authorization_and_pins_accounts() -> None:
     assert 'variable "provisioning_authorization"' in tf
     auth = _block(tf, 'variable "provisioning_authorization"')
     assert "default" not in auth and "001C2\\\\.3C/" in auth
-    assert len(re.findall(r"allowed_account_ids = \[var\.(register|anchor)_account_id\]", tf)) == 2
+    assert (
+        len(
+            re.findall(
+                r"allowed_account_ids = \[var\.(register|anchor)_account_id\]", tf
+            )
+        )
+        == 2
+    )
     assert tf.count("var.register_account_id != var.anchor_account_id") == 2
 
 
