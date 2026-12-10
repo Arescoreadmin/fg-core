@@ -574,7 +574,7 @@ def isolated_aws(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "absent-config"))
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "absent-creds"))
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIASYNTHETIC0000000")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "SYNTHETIC-NOT-AN-ACCESS-KEY")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "synthetic-not-a-secret")
 
     def refuse(*_a: Any, **_k: Any) -> Any:
