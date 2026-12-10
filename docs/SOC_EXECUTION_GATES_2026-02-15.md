@@ -9725,3 +9725,25 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 
 **Not changed:** the PostgreSQL 16/18 replay steps and the JUnit proof check, release images and attestation, deployment, secrets, production state (NOT_VERIFIED), commercial gate (NO_GO).
 
+## 2026-12-09 - feat(release): Stage C2.1 DynamoDB conditional-write replay register adapter (FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001, D-4)
+
+**Scope:**
+- New `api/release_register_dynamodb.py`: `DynamoDBReplayRegister` implements `api.release_state.ReplayRegister` on one DynamoDB table.
+  - Strongly consistent reads only. Writes only through conditional `TransactWriteItems` (HEAD conditioned on its `version`, every other item on not existing) and one conditional `PutItem` for revocations. No delete, update-in-place or batch write.
+  - Ambiguous and late-landing writes are reconciled through the call's own `LOG#` audit record.
+  - Retries (at most 5), request timeouts (at most 10 s) and a per-operation deadline (at most 30 s, default 10 s, below the 60 s schema lock timeout) are bounded. Anything undecidable fails closed with `replay_authority_unavailable`.
+  - Configuration is explicit and validated: table, region, timeouts, attempts; https endpoints, or plain http only on loopback. No credentials in configuration.
+- `boto3` is imported only by `connect()`. Not added to any requirements file. Not wired: `api.schema_migrator` still constructs `UnavailableReplayRegister`.
+- Tests:
+  - the provider-independent conformance suite now also runs the adapter (all 23 clauses);
+  - `tests/test_release_register_dynamodb.py` (58) runs against `tests/dynamodb_register_fake.py`, a synthetic client.
+- New invariant `INV-RELEASE-REPLAY-REGISTER-ADAPTER-001` and its path mapping.
+
+**Security effect:**
+- Prepares a restore-independent replay register with compare-and-set semantics.
+- No production effect: no wiring, no AWS resources, credentials, tables or IAM, and no synthetic fallback.
+- Real DynamoDB behaviour is NOT verified.
+- The independent recovery anchor (Stage C2.2) is not part of this change, so a restore of the table itself is still undetectable by this adapter alone.
+
+**Not changed:** migrations, contracts, workflows, runtime wiring, dependencies, production state (NOT_VERIFIED), commercial gate (NO_GO).
+
