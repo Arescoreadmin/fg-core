@@ -581,10 +581,16 @@ def test_slow_anchor_read_is_bounded_by_the_deadline(agov: AGov) -> None:
     from tests.s3_anchor_fake import harness_config
 
     h = agov.anchor
-    h.adapter._cfg = harness_config(max_attempts=1, operation_deadline_s=1.0)
+    # 4 anchored records, 2 workers, 1.1 s per fetch: the second batch would
+    # start after the 1 s deadline. Under concurrency the bound is the
+    # deadline plus one in-flight fetch per worker (itself bounded by the
+    # per-request timeout); a fetch is never started after the deadline.
+    h.adapter._cfg = harness_config(
+        max_attempts=1, operation_deadline_s=1.0, read_concurrency=2
+    )
 
     def slow(res: dict[str, Any]) -> dict[str, Any]:
-        time.sleep(0.6)
+        time.sleep(1.1)
         return res
 
     h.fake.get_hook = slow

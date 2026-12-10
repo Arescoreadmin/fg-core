@@ -180,9 +180,12 @@ and its one-transition lag are unchanged.
   configurable from 1 to 600 s. An operator setting it below the register
   deadline shortens only the wait for the lock, not the work done under it.
   PostgreSQL test: `test_no_anchor_io_while_the_schema_lock_is_held`.
-- **The anchor read deadline bounds the whole read** (C2.3A correction).
-  PostgreSQL test: `test_slow_anchor_read_is_bounded_by_the_deadline` (1 s
-  deadline, refused in about 1.2 s with no side effects).
+- **The anchor read deadline bounds the whole read** (C2.3A correction). No
+  fetch starts after the deadline. With concurrency the elapsed bound is the
+  deadline plus one in-flight fetch per worker, and each fetch is bounded by
+  the per-request connect/read timeouts and attempts. PostgreSQL test:
+  `test_slow_anchor_read_is_bounded_by_the_deadline` (1 s deadline, 2 workers,
+  refused with no side effects).
 - **Bounded retries:**
   - `record_transition`: 3 attempts by default (at most 5) with bounded backoff;
   - the S3 adapter: at most 5 attempts per call;
