@@ -27254,3 +27254,12 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - 22 critical mutants were all killed after one surviving mutant was pinned by a new test.
   - Existing release-authority, trust-continuity, register and artifact regressions pass.
 - **Limits:** synthetic only; no provider, retention or identities; not wired; records unsigned; register rollback recovery ceremony undefined. Production NOT_VERIFIED; Customer One NO_GO.
+
+## 2026-12-10 — chore(roadmap): FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 — Stage C2.3 engineering amendment (authority only)
+
+- **Authorization:** founder direction FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3 (2026-12-10) authorizes bounded C2.3 engineering "subject to canonical roadmap authorization" and requires an authority-only reconciliation if that authorization is missing. `check_customer_one_roadmap.py --work-item FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001` → AUTHORIZED; the stage labels `FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3` and `…C2.3A` → BLOCKED by design.
+- **Gap found:** the D-4 scope names Stage C2 "provider contracts, synthetic adapters and adversarial tests … no provisioning". C2.3 adds a real SDK dependency (boto3), real-provider adapters and migrator wiring, which that wording does not name. Treating D-4 as covering them would let a broad entry override its own written bounds.
+- **Change:** the existing D-4 entry's scope gains an explicit Stage C2.3 amendment: C2.3A (provider adapters, reviewed boto3, non-applied Terraform specifications) and C2.3B (canonical migrator integration, synthetic end-to-end and PostgreSQL proof). C2.3C (procurement, provisioning, Terraform apply, real-service testing, retention activation, production execution) is explicitly NOT authorized. Header comment, program note, Level-2 roadmap note, ROADMAP row and a bounded-scope test assertion. No new directive or work item; no gap status change.
+- **Records:** ROADMAP rows for #976 (`ce74836e1`) and #983 (`679484e89`) move from IN_REVIEW to MERGED.
+- **Not changed:** runtime code, migrations, contracts, dependencies, workflows. Effective only on the founder-approved merge. Commercial gate NO_GO; production NOT_VERIFIED; I-4 NOT AUTHORIZED.
+

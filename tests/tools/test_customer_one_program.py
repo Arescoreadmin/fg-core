@@ -415,6 +415,19 @@ def test_production_operations_authorization_is_bounded() -> None:
         "Does NOT authorize any other proposed C1 directive or I-4",
     ):
         assert required in scope, required
+    # Stage C2.3 amendment (2026-12-10): engineering for C2.3A/C2.3B only;
+    # C2.3C provisioning and real-service testing stay unauthorized.
+    for required in (
+        "Stage C2.3 amendment",
+        "effective only on the founder-approved merge of this amendment",
+        "C2.3A AWS provider adapters",
+        "C2.3B integration of the existing release authorities",
+        "C2.3C is NOT authorized",
+        "Terraform apply",
+        "real-service testing",
+        "never merged automatically",
+    ):
+        assert required in scope, required
     incident = {f"C1-GAP-{n:04d}" for n in range(35, 40)}
     assert set(entry["source_gaps"]) == {"C1-GAP-0013", "C1-GAP-0014"} | incident
     gaps = {g["id"]: g for g in register["gaps"]}
