@@ -709,13 +709,44 @@ def _cmd_status(ctx: Ctx, manifest) -> int:
                 "payload"
             ]["policy_version"]
             ctx.evidence["executing_release"] = executing_release(conn, m.database_id)
+            ctx.evidence["execution_attestations"] = _attestation_coverage(
+                conn, head.sequence
+            )
         conn.rollback()
     _refuse_unsafe_ledger(m)
     ctx.evidence["result"] = "ok"
     return EXIT_OK
 
 
+def _attestation_coverage(conn, receipts: int) -> dict[str, Any]:
+    """D8 status: how many ledger receipts retain an execution attestation.
+    Counts only; authenticity is established by verification, not here."""
+    from api.release_continuity import STORE_PRESENT, attestation_store
+
+    store = attestation_store(conn)
+    retained = 0
+    if store == STORE_PRESENT:
+        retained = int(
+            conn.execute(
+                text("SELECT count(*) FROM fg_release_authority.execution_attestations")
+            ).scalar()
+            or 0
+        )
+    return {
+        "store": store,
+        "receipts": receipts,
+        "retained": retained,
+        "unattested": receipts - retained,
+    }
+
+
 def _cmd_export(ctx: Ctx) -> int:
+    from api.release_continuity import (
+        STORE_PRESENT,
+        attestation_store,
+        retained_attestations,
+    )
+
     ctx.engine = _engine(_status_url(ctx.env))
     with ctx.engine.connect() as conn:
         conn.exec_driver_sql("SET TRANSACTION READ ONLY")
@@ -725,10 +756,15 @@ def _cmd_export(ctx: Ctx) -> int:
                 " ORDER BY sequence"
             )
         ).all()
+        store = attestation_store(conn)
+        attestations = retained_attestations(conn) if store == STORE_PRESENT else {}
         conn.rollback()
     ctx.evidence["receipts"] = [
         {"receipt": dict(r[0]), "receipt_digest": r[1]} for r in rows
     ]
+    # D8: verify offline with verify_receipt_chain(attestations=...)
+    ctx.evidence["execution_attestation_store"] = store
+    ctx.evidence["execution_attestations"] = attestations
     ctx.evidence["result"] = "ok"
     return EXIT_OK
 
@@ -1119,10 +1155,19 @@ def _gate(
             # mark_failed resolves it (target and observed state are bound by
             # the recovery checks of the migrator itself)
             action = (recovery_doc.get("payload") or {}).get("action")
-            ok = (
-                a.decision == PENDING_TRANSITION
-                and reasons - {"anchor_lag"} == {"release_in_progress"}
-                and action == "mark_failed"
+            ok = action == "mark_failed" and (
+                (
+                    a.decision == PENDING_TRANSITION
+                    and reasons - {"anchor_lag"} == {"release_in_progress"}
+                )
+                # an interrupted bootstrap: the never-bootstrapped database
+                # lacks the (separately root-verified) bootstrap policy the
+                # register recorded first, and the reservation has no fence
+                or (
+                    bool(extra_ok)
+                    and reasons - {"anchor_lag"} <= extra_ok
+                    and "register_reservation_without_database_fence" in reasons
+                )
             )
     elif gate == _GATE_RECONCILE:
         ok = a.decision in (CONSISTENT, PENDING_TRANSITION) or (
@@ -1591,7 +1636,14 @@ def _execute(ctx: Ctx, plan: Plan) -> int:
         )
     except MigratorRefusal as refusal:
         anchor_refusal = refusal  # the attestation is still produced
-    _attest(ctx, plan, receipt, receipt_d)
+    try:
+        _attest(ctx, plan, receipt, receipt_d)
+    except MigratorRefusal as refusal:
+        if anchor_refusal is None:
+            raise
+        # the continuity refusal decides the exit; the attestation outcome
+        # stays explicit in the evidence (never hidden)
+        ctx.evidence["execution_attestation_code"] = refusal.code
     if anchor_refusal is not None:
         ctx.evidence["result"] = "committed"
         raise anchor_refusal
@@ -1643,6 +1695,144 @@ def _attest(ctx: Ctx, plan: Plan, receipt: dict[str, Any], receipt_d: str) -> No
         ) from None
     ctx.evidence["execution_authentication"] = "attested"
     ctx.evidence["execution_attestation"] = doc
+    _retain_after_commit(ctx, env, doc, receipt_d)
+
+
+RETAINED = "retained"
+ALREADY_RETAINED = "already_retained"
+STORE_ABSENT = "store_absent"
+
+
+def _insert_attestation(conn, env, doc: Mapping[str, Any], receipt_d: str) -> str:
+    """D8: append a verified execution attestation to the ledger. Returns
+    ``retained``, ``already_retained`` (the identical document is already
+    there) or ``store_absent`` (the schema predates 0219). A different
+    attestation for the same receipt is a conflict, never overwritten. The
+    table's constraints and trigger re-check the receipt binding."""
+    from api.release_continuity import STORE_ABSENT as ABSENT
+    from api.release_continuity import STORE_PRESENT, attestation_store
+
+    store = attestation_store(conn)
+    if store == ABSENT:
+        return STORE_ABSENT
+    if store != STORE_PRESENT:
+        raise MigratorRefusal(
+            EXIT_RECOVERY, "execution_attestation_not_retained", "store_unreadable"
+        )
+    p = env.payload
+    row = conn.execute(
+        text(
+            "INSERT INTO fg_release_authority.execution_attestations"
+            " (receipt_digest, receipt_sequence, release_id, attempt_id,"
+            " database_id, attestation_digest, evidence_version, document)"
+            " VALUES (:d, :q, CAST(:r AS uuid), CAST(:a AS uuid), :db, :ad, 1,"
+            " CAST(:doc AS jsonb)) ON CONFLICT (receipt_digest) DO NOTHING"
+            " RETURNING attestation_digest"
+        ),
+        {
+            "d": receipt_d,
+            "q": p["receipt_sequence"],
+            "r": p["release_id"],
+            "a": p["attempt_id"],
+            "db": p["database_id"],
+            "ad": env.digest,
+            "doc": json.dumps(doc, sort_keys=True),
+        },
+    ).first()
+    if row is not None:
+        return RETAINED
+    existing = conn.execute(
+        text(
+            "SELECT attestation_digest FROM fg_release_authority.execution_attestations"
+            " WHERE receipt_digest = :d"
+        ),
+        {"d": receipt_d},
+    ).scalar()
+    if existing == env.digest:
+        return ALREADY_RETAINED
+    raise MigratorRefusal(EXIT_RECOVERY, "execution_attestation_conflict")
+
+
+def _retain_after_commit(ctx: Ctx, env, doc: Mapping[str, Any], receipt_d: str) -> None:
+    """Own short transaction after the execution committed: no schema lock,
+    no provider I/O. PostgreSQL, the register and the anchor are not atomic
+    with each other; a failure here leaves a committed, finalized execution
+    whose attestation is in the evidence output and is retained later with
+    ``--retain-execution-attestation`` (verified again before insert)."""
+    try:
+        with ctx.engine.begin() as conn:
+            outcome = _insert_attestation(conn, env, doc, receipt_d)
+    except MigratorRefusal as refusal:
+        ctx.evidence.update(result="committed", execution_evidence_retention="failed")
+        raise refusal from None
+    except Exception as exc:
+        ctx.evidence.update(result="committed", execution_evidence_retention="failed")
+        ctx.evidence.update(_error_fields(exc))
+        raise MigratorRefusal(
+            EXIT_RECOVERY, "execution_attestation_not_retained", "persistence_failed"
+        ) from None
+    ctx.evidence["execution_evidence_retention"] = outcome
+    if outcome == STORE_ABSENT:
+        ctx.evidence["result"] = "committed"
+        raise MigratorRefusal(
+            EXIT_RECOVERY, "execution_attestation_not_retained", STORE_ABSENT
+        )
+
+
+def _cmd_retain(ctx: Ctx, manifest) -> int:
+    """D8 recovery: retain an execution attestation the migrator produced but
+    could not persist. The whole ledger, including this document, is verified
+    with the canonical model first (signature under the receipt's historical
+    trust policy, every claim equal to the ledger receipt) and the row is
+    inserted in the same transaction. Idempotent; a conflicting document is
+    refused. It never signs and never back-fills a missing attestation."""
+    from api.release_protocol import (
+        EXECUTION_ATTESTATION,
+        ReleaseAuthorityError,
+        parse_envelope,
+    )
+    from api.release_continuity import verified_ledger
+    from api.release_anchor import LedgerEvidenceInvalid
+
+    path = ctx.args.execution_attestation
+    if not path:
+        _refuse("execution_attestation_missing")
+    doc = _load(path)
+    try:
+        env = parse_envelope(doc, EXECUTION_ATTESTATION)
+    except ReleaseAuthorityError as exc:
+        raise MigratorRefusal(EXIT_REFUSED, exc.code) from None
+    identity = _identity(ctx.env)
+    receipt_d = env.payload["receipt_digest"]
+    ctx.evidence.update(
+        receipt_digest=receipt_d,
+        receipt_sequence=env.payload["receipt_sequence"],
+        attestation_digest=env.digest,
+    )
+    ctx.engine = _engine(_migration_url(ctx.env))
+    with ctx.engine.begin() as conn:
+        ledger = verified_ledger(
+            conn,
+            pinned_root_fingerprints=identity.pinned_roots,
+            environment=identity.environment,
+            candidate_attestations={receipt_d: doc},
+        )
+        if isinstance(ledger, LedgerEvidenceInvalid):
+            code = ledger.code
+            raise MigratorRefusal(
+                EXIT_RECOVERY
+                if code == "execution_attestation_conflict"
+                else EXIT_REFUSED,
+                code,
+            )
+        outcome = _insert_attestation(conn, env, doc, receipt_d)
+    if outcome == STORE_ABSENT:
+        raise MigratorRefusal(
+            EXIT_REFUSED, "execution_attestation_not_retained", STORE_ABSENT
+        )
+    ctx.evidence["execution_evidence_retention"] = outcome
+    ctx.evidence["result"] = "ok"
+    return EXIT_OK
 
 
 _CONTINUITY_RECOVERY = frozenset(
@@ -1846,7 +2036,12 @@ def _cmd_bootstrap(ctx: Ctx, manifest) -> int:
         parse_envelope,
         verify_root_signed,
     )
-    from api.release_state import authority_conformance, authority_row_counts
+    from api.release_state import (
+        AUTHORITY_MIGRATIONS,
+        applied_versions,
+        authority_conformance,
+        authority_row_counts,
+    )
 
     role = _runtime_role(ctx.env)
     identity = _identity(ctx.env)
@@ -1900,7 +2095,18 @@ def _cmd_bootstrap(ctx: Ctx, manifest) -> int:
                 # 001B.1: an empty authority schema is adopted only when it is
                 # structurally identical to the verified 0214 (owner, grants,
                 # constraints, indexes, triggers, functions, no extra objects)
-                diff = authority_conformance(conn, manifest.by_version()["0214"].sql)
+                # D8: the reference includes every authority-schema
+                # migration this database has applied (0219 adds one table)
+                applied = set(applied_versions(conn))
+                by_version = manifest.by_version()
+                diff = authority_conformance(
+                    conn,
+                    [
+                        by_version[v].sql
+                        for v in AUTHORITY_MIGRATIONS
+                        if v == "0214" or v in applied
+                    ],
+                )
                 if diff:
                     _refuse("authority_schema_nonconformant", ",".join(diff))
             conn.rollback()
@@ -2237,8 +2443,24 @@ def _cmd_recover(ctx: Ctx, manifest) -> int:
             # signed recovery govern it, and the anchor records the transition
             from api.release_anchor import RECOVER_MARK_FAILED, Transition
 
-            if _anchor_required(ctx):
-                ctx.continuity = _continuity_context(ctx, identity, m.database_id)
+            # remediation: gated like every recovery. No ledger exists; the
+            # only admissible findings are those of an interrupted bootstrap,
+            # and the bootstrap policy counts as verified security evidence
+            # only because this path just verified it against the pinned roots
+            _gate(
+                ctx,
+                identity,
+                m,
+                _GATE_RECOVER,
+                recovery_doc=doc,
+                pending_security=frozenset({policy.digest}),
+                extra_ok=frozenset(
+                    {
+                        "trust_policy_rollback_detected",
+                        "register_reservation_without_database_fence",
+                    }
+                ),
+            )
             prev = _before_mutation(ctx, m.database_id)
             reg.recover(
                 database_id=m.database_id,
@@ -2684,6 +2906,7 @@ _OPS = (
     "reconcile",
     "trust_update",
     "export_receipts",
+    "retain_execution_attestation",
 )
 
 
@@ -2699,6 +2922,7 @@ def run(
     parser.add_argument("--authorization")
     parser.add_argument("--attestation")
     parser.add_argument("--trust-policy")
+    parser.add_argument("--execution-attestation")
     args = parser.parse_args(list(argv) if argv is not None else None)
     e: Mapping[str, str] = env if env is not None else os.environ
     op = next(k for k in _OPS if getattr(args, k))
@@ -2744,6 +2968,7 @@ def run(
             "recover": _cmd_recover,
             "reconcile": _cmd_reconcile,
             "trust_update": _cmd_trust_update,
+            "retain_execution_attestation": _cmd_retain,
         }[op]
         return handler(ctx, manifest), evidence
     except MigratorRefusal as refusal:

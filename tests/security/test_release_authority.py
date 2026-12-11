@@ -508,6 +508,10 @@ def test_no_governance_bypass_exists() -> None:
             "reconcile",
             "trust_update",
             "export_receipts",
+            # C2.3B closeout D8: evidence only. It inserts an execution
+            # attestation after canonical verification of the whole ledger;
+            # it never executes, signs or authorizes anything.
+            "retain_execution_attestation",
         )
     }
     from api.schema_migrator import _OPS
@@ -516,6 +520,7 @@ def test_no_governance_bypass_exists() -> None:
         "--authorization",
         "--attestation",
         "--trust-policy",
+        "--execution-attestation",
     } == flags
     # configuration read by the migrator: credentials, identity labels, pins and
     # bounds only; nothing names an artifact, commit, digest or approval
@@ -622,3 +627,45 @@ def test_release_authority_invariant_is_registered_on_both_postgres_majors() -> 
     assert len(replay) >= 25
     ci = _src(".github/workflows/ci.yml")
     assert ci.count("tests/test_release_authority_postgres.py") >= 2
+
+
+def test_retain_execution_attestation_is_evidence_retention_only() -> None:
+    """C2.3B closeout D8: the retain operation verifies and inserts one
+    execution attestation. It never touches the register, the anchor, the
+    schema lock, migrations, releases, receipts or any signing path."""
+    tree = ast.parse(_src("api/schema_migrator.py"))
+    fn = next(
+        n
+        for n in tree.body
+        if isinstance(n, ast.FunctionDef) and n.name == "_cmd_retain"
+    )
+    names = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)} | {
+        n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)
+    }
+    for forbidden in (
+        "register",
+        "anchor",
+        "attestor",
+        "_execute",
+        "_gate",
+        "_acquire_xact_lock",
+        "_insert_receipt",
+        "_insert_release",
+        "_transition",
+        "_insert_policy",
+        "_insert_revocation",
+        "apply_migrations",
+        "_anchor_after",
+        "_before_mutation",
+    ):
+        assert forbidden not in names, forbidden
+    calls = {
+        n.func.id
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+    }
+    assert {"verified_ledger", "_insert_attestation"} <= calls
+    src = ast.get_source_segment(_src("api/schema_migrator.py"), fn) or ""
+    # verification precedes the insert, inside the same transaction
+    assert src.index("verified_ledger(") < src.index("_insert_attestation(")
+    assert src.count("ctx.engine.begin()") == 1

@@ -9857,3 +9857,27 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - Read-only verifier role proven.
 - Execution-attestation retention and migrator image isolation need authority amendments (design §14.3).
 - Terraform validation needs the founder-side procedure (design §14.4).
+
+## 2026-12-11 - fix(release-authority): C2.3B final engineering closeout — durable attestations, migrator isolation and recovery correctness (FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001, D-4 closeout amendment #988)
+
+**Change:**
+- Migration 0219: append-only `fg_release_authority.execution_attestations`, bound to its receipt (foreign key, CHECK constraints on signed claims, binding trigger). No runtime access.
+- The migrator retains each verified execution attestation after commit. Partial outcomes are explicit (exit 7, `result=committed`). `--retain-execution-attestation` recovers a lost write after re-verifying the whole ledger. It never signs or back-fills.
+- Historical verification reads retained attestations. A signer revoked at issuance invalidates an attestation; one revoked later is reported. An attestation must be signed within its policy's window of the execution (no back-fill).
+- Revoked key material takes its earliest revocation across every id that listed it. Before this, material aliased under another id kept its latest revocation time and could sign valid-looking history (pre-existing; approvals and attestations).
+- Dedicated migrator image (`Dockerfile.migrator`, `requirements-migrator.txt`). The AWS SDK leaves the API image.
+- Interrupted-bootstrap recovery is gated, and pre-ledger recovery is classified (section 15 corrections).
+- **Workflow change:** `fg-required.yml` pip-audit also audits `requirements-migrator.txt` (fail-closed).
+- New invariants `INV-RELEASE-EXECUTION-EVIDENCE-001` and `INV-MIGRATOR-IMAGE-ISOLATION-001`.
+- Design: `docs/security/FG_PRODUCTION_RELEASE_AUTHORITY_001C2_3B.md` §16.
+
+**Security effect:**
+- Execution authentication becomes durable and independently re-verifiable from the ledger. A routine revocation no longer invalidates retained history.
+- The AWS SDK is reachable only from the unpublished migrator image. API and identity-worker processes cannot construct release providers.
+
+**Limits:**
+- Synthetic and local evidence only. Terraform static validation is founder-side (design §16.4); real AWS and production are NOT_VERIFIED.
+- The migrator image is not published, deployed or activated, and Railway is unchanged.
+- Triggers do not bind a deliberate superuser or table owner.
+
+**Not changed:** API/OpenAPI contracts (the internal release-ledger changes are additive or tightened, design §16.2), deployment, production state (NOT_VERIFIED), commercial gate (NO_GO).

@@ -39,7 +39,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -767,6 +767,25 @@ def revoked_key_material(
     return frozenset(fps)
 
 
+def revoked_material_times(
+    policies: Iterable[TrustPolicy], revoked_signers: Mapping[str, datetime]
+) -> dict[str, datetime]:
+    """Public-key fingerprint -> the EARLIEST effective revocation of any key
+    id that ever listed that material (signer or root, any policy of the
+    chain). Material is revoked from the first revocation of any id holding
+    it, so a signer id revoked at time w always has its material revoked at
+    or before w: the material check implies the id check (both are kept).
+    (C2.3B closeout: a mapping that kept the last revocation read, in
+    effective-time order the LATEST, let material revoked earlier under
+    another id sign valid-looking history until its later revocation.)"""
+    out: dict[str, datetime] = {}
+    for kid, when in revoked_signers.items():
+        for fp in revoked_key_material(policies, {kid}):
+            prev = out.get(fp)
+            out[fp] = when if prev is None or when < prev else prev
+    return out
+
+
 def refuse_revoked_reintroduction(
     successor: TrustPolicy,
     revoked_ids: frozenset[str],
@@ -1130,11 +1149,7 @@ def verify_receipt_chain(
         )
         subject = env.payload["subject"]
         target[subject] = min(when, target.get(subject, when))
-    revoked_material = {
-        fp: when
-        for kid, when in revoked_signers.items()
-        for fp in revoked_key_material(chain, {kid})
-    }
+    revoked_material = revoked_material_times(chain, revoked_signers)
 
     checks: list[str] = []
     authorized = 0
@@ -1252,20 +1267,46 @@ def verify_receipt_chain(
             if version != 2 or receipt_policy is None:
                 raise _fail("execution_attestation_unsupported", f"sequence {i}")
             aenv = parse_envelope(att, EXECUTION_ATTESTATION)
+            attested_at = _ts(aenv.payload["issued_at"], "issued_at")
+            # D8: an attestation witnesses the execution it describes. It is
+            # signed after the receipt's (database clock) finish, within the
+            # receipt policy's clock skew, and no later than the policy's
+            # maximum validity: a key holder cannot back-fill history later.
+            finished = _ts(r["finished_at"], "finished_at")
+            if not (
+                finished - timedelta(seconds=receipt_policy.max_clock_skew_seconds)
+                <= attested_at
+                <= finished + timedelta(seconds=receipt_policy.max_validity_seconds)
+            ):
+                raise _fail("execution_attestation_untimely", f"sequence {i}")
+            # D8: same historical rule as approvals. A signer revoked at or
+            # before issuance never counts; one revoked later is reported in
+            # signers_revoked_since_issuance, not retro-invalidated (a routine
+            # revocation must not turn retained history into invalid evidence)
             verify_signed(
                 aenv,
                 receipt_policy,
-                now=_ts(aenv.payload["issued_at"], "issued_at"),
+                now=attested_at,
                 environment=r["target"]["environment"],
                 service=r["target"]["service"],
-                revoked_keys=frozenset(revoked_signers),
-                revoked_fingerprints=frozenset(revoked_material),
+                revoked_keys=frozenset(
+                    k for k, w in revoked_signers.items() if w <= attested_at
+                ),
+                revoked_fingerprints=frozenset(
+                    f for f, w in revoked_material.items() if w <= attested_at
+                ),
             )
+            for k, s in receipt_policy.signers.items():
+                if any(k == sk for sk, _ in aenv.signatures) and (
+                    k in revoked_signers
+                    or key_fingerprint(s.public_key) in revoked_material
+                ):
+                    revoked_since.append(f"{i}:{k}:execution_attest")
             expected_claims = execution_attestation_payload(
                 r,
                 d,
                 executor=aenv.payload["executor"],
-                issued_at=_ts(aenv.payload["issued_at"], "issued_at"),
+                issued_at=attested_at,
             )
             if aenv.payload != expected_claims:
                 raise _fail("execution_attestation_mismatch", f"sequence {i}")

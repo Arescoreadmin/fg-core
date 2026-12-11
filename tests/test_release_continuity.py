@@ -288,6 +288,141 @@ def test_verified_ledger_is_reported_in_limitations(w: World) -> None:
     assert "execution_attestations_not_retained_in_ledger" in a.limitations
 
 
+def _assess_with(w: World, ledger: ra.VerifiedLedger) -> ra.RecoveryAssessment:
+    return ra.assess(
+        ra.ReconciliationInputs(
+            scope=w.scope,
+            production=False,
+            expected_retention_policy_id="synthetic-no-retention",
+            anchor_provider=w.anchor.provider_identity(),
+            anchor=ra.read_records(w.anchor, w.scope, 1000),
+            database=w.database_evidence(),
+            register=w.register_evidence(),
+            ledger=ledger,
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "evidence,expected,absent",
+    [
+        (
+            "attested",
+            {"execution_attestations_verified_historical_only"},
+            {
+                "unattested_ledger_receipts_present",
+                "execution_attestations_not_retained_in_ledger",
+            },
+        ),
+        (
+            "unattested",
+            {
+                "execution_attestations_verified_historical_only",
+                "unattested_ledger_receipts_present",
+            },
+            {"execution_attestations_not_retained_in_ledger"},
+        ),
+    ],
+)
+def test_retained_attestations_are_classified_not_authorizing(
+    w: World, evidence: str, expected: set[str], absent: set[str]
+) -> None:
+    """D8: a present attestation store reports per-receipt classification as
+    a limitation only; the decision is the same with or without it."""
+    base = _ledger_from(w)
+    ledger = dataclasses.replace(
+        base,
+        attestation_store="present",
+        receipts={
+            k: dataclasses.replace(r, execution_evidence=evidence)
+            for k, r in base.receipts.items()
+        },
+    )
+    a = _assess_with(w, ledger)
+    assert a.decision == _assess_with(w, base).decision == ra.CONSISTENT
+    assert expected <= set(a.limitations)
+    assert not absent & set(a.limitations)
+
+
+class _FakeEngine:
+    def __init__(self) -> None:
+        self.entered = 0
+
+    def begin(self) -> Any:
+        import contextlib
+
+        @contextlib.contextmanager
+        def cm() -> Any:
+            self.entered += 1
+            yield object()
+
+        return cm()
+
+
+@pytest.mark.parametrize(
+    "outcome,code,detail,retention",
+    [
+        (
+            "store_absent",
+            "execution_attestation_not_retained",
+            "store_absent",
+            "store_absent",
+        ),
+        (
+            RuntimeError("lost"),
+            "execution_attestation_not_retained",
+            "persistence_failed",
+            "failed",
+        ),
+        ("retained", None, None, "retained"),
+        ("already_retained", None, None, "already_retained"),
+    ],
+)
+def test_attestation_retention_outcomes_are_explicit(
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: Any,
+    code: Any,
+    detail: Any,
+    retention: str,
+) -> None:
+    import api.schema_migrator as sm
+
+    def insert(*_a: Any) -> str:
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(sm, "_insert_attestation", insert)
+    ctx = sm.Ctx({}, None, sm.Authorities(), {"result": "ok"}, engine=_FakeEngine())  # type: ignore[arg-type]
+    if code is None:
+        sm._retain_after_commit(ctx, None, {}, "sha256:" + "0" * 64)
+        assert ctx.evidence["result"] == "ok"
+    else:
+        with pytest.raises(sm.MigratorRefusal) as exc:
+            sm._retain_after_commit(ctx, None, {}, "sha256:" + "0" * 64)
+        assert (exc.value.exit_code, exc.value.code, exc.value.detail) == (
+            sm.EXIT_RECOVERY,
+            code,
+            detail,
+        )
+        assert ctx.evidence["result"] == "committed"
+    assert ctx.evidence["execution_evidence_retention"] == retention
+
+
+def test_unreadable_attestation_store_is_never_treated_as_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import api.schema_migrator as sm
+
+    monkeypatch.setattr(rc, "attestation_store", lambda _c: rc.STORE_UNREADABLE)
+    with pytest.raises(sm.MigratorRefusal) as exc:
+        sm._insert_attestation(object(), None, {}, "sha256:" + "0" * 64)
+    assert (exc.value.code, exc.value.detail) == (
+        "execution_attestation_not_retained",
+        "store_unreadable",
+    )
+
+
 # -- catch-up derivation --------------------------------------------------------
 
 
@@ -673,8 +808,26 @@ def test_identity_worker_never_imports_the_sdk_or_release_providers() -> None:
     assert json.loads(out.stdout.strip().splitlines()[-1]) == []
 
 
-def test_sdk_closure_is_pinned_exactly() -> None:
-    req = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text()
+_SDK = ("boto3", "botocore", "s3transfer", "jmespath", "python-dateutil", "six")
+
+
+def _pins(path: str) -> dict[str, str]:
+    import re
+
+    out: dict[str, str] = {}
+    root = Path(__file__).resolve().parents[1]
+    for line in (root / path).read_text().splitlines():
+        line = line.split("#", 1)[0].strip()
+        m = re.match(r"^([A-Za-z0-9_.-]+)(\[[^\]]*\])?\s*([=<>!~].*)?$", line)
+        if line and not line.startswith("-") and m:
+            out[re.sub(r"[-_.]+", "-", m.group(1)).lower()] = (m.group(3) or "").strip()
+    return out
+
+
+def test_sdk_closure_is_pinned_exactly_in_the_migrator_profile_only() -> None:
+    """D9: the AWS SDK closure is pinned exactly in requirements-migrator.txt
+    and appears in no API or identity-worker runtime profile."""
+    mig = _pins("requirements-migrator.txt")
     for pin in (
         "boto3==1.44.22",
         "botocore==1.44.22",
@@ -683,7 +836,29 @@ def test_sdk_closure_is_pinned_exactly() -> None:
         "python-dateutil==2.9.0.post0",
         "six==1.17.0",
     ):
-        assert f"\n{pin}\n" in f"\n{req}\n", pin
+        name, version = pin.split("==")
+        assert mig[name] == f"=={version}", pin
+    for runtime in (
+        "requirements.txt",
+        "requirements-shared.txt",
+        "admin_gateway/requirements.txt",
+    ):
+        assert not set(_SDK) & set(_pins(runtime)), runtime
+
+
+def test_migrator_profile_is_a_complete_exactly_pinned_closure() -> None:
+    """Every entry is an exact pin (the image installs with --no-deps and
+    runs pip check), and no application-server package is present."""
+    mig = _pins("requirements-migrator.txt")
+    assert mig and all(v.startswith("==") and "," not in v for v in mig.values()), mig
+    assert not {"fastapi", "starlette", "uvicorn", "gunicorn", "httpx"} & set(mig)
+
+
+def test_migrator_profile_matches_shared_pins() -> None:
+    """No drift between the migrator image and the platform pins it shares."""
+    mig, shared = _pins("requirements-migrator.txt"), _pins("requirements-shared.txt")
+    for name in set(mig) & set(shared):
+        assert mig[name] == shared[name], name
 
 
 # -- equivalent-mutant evidence (C2.3B mutation B22, B15) -------------------------
@@ -763,3 +938,105 @@ def test_b15_recovery_required_with_a_supplied_document_implies_bound(
                 assert a.decision == ra.RECOVERY_DENIED, (required, a.findings)
                 seen_denied += 1
     assert seen_bound == 2 and seen_denied == 8
+
+
+def test_receiptless_mark_failed_is_classified_only_before_any_ledger(
+    tmp_path: Path,
+) -> None:
+    pre = World(_mk(tmp_path / "pre"))
+    pre.bootstrap()
+    pre.release(stop_after="reserve_anchor")
+    pre.recover_mark_failed(d("rec"))  # interrupted bootstrap: no ledger yet
+    pre.release()
+    assert ra.ledger_binding(_chain(pre), _ledger_from(pre)) == []
+    post = World(_mk(tmp_path / "post"))
+    post.bootstrap()
+    post.release()  # a ledger receipt exists
+    post.release(stop_after="reserve_anchor")
+    post.recover_mark_failed(d("rec"))  # receipt-less AFTER the ledger: unexplained
+    reasons = {f.reason for f in ra.ledger_binding(_chain(post), _ledger_from(post))}
+    assert "anchor_recovery_unauthenticated" in reasons
+
+
+# -- C02 equivalence evidence: revoked key id implies revoked key material --------
+
+
+def test_revoked_id_implies_revoked_material_over_every_chain_shape() -> None:
+    """Exhaustive over chains of 1-3 policies in which two key ids each hold
+    nothing, signer material K1 or K2, or root material K1 (aliasing,
+    rotation, relabelling and root reuse across policy transitions), every
+    revocation-time assignment and both insertion orders. For every policy of
+    the chain (the receipt policy, the cited release policy and the recovery
+    policy are all chain members) and every evaluation time t: a signer id
+    revoked at or before t has its material revoked at or before t. That is
+    the condition under which removing verify_signed's key-id check (mutation
+    C02) cannot change any decision; the material time is exactly the
+    earliest revocation of any id that listed it, independent of order."""
+    import itertools
+    from datetime import UTC, datetime, timedelta
+
+    from api import release_protocol as rp
+
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    k1, k2 = b"\x01" * 32, b"\x02" * 32
+    ids = ("a", "b")
+    options = (None, ("signer", k1), ("signer", k2), ("root", k1))
+
+    def policy(assign: tuple[Any, ...]) -> rp.TrustPolicy:
+        signers, roots = {}, {}
+        for kid, opt in zip(ids, assign):
+            if opt is None:
+                continue
+            if opt[0] == "signer":
+                signers[kid] = rp.Signer(
+                    kid,
+                    opt[1],
+                    frozenset({"execution_attest"}),
+                    frozenset({"e"}),
+                    frozenset({"s"}),
+                    t0,
+                    None,
+                )
+            else:
+                roots[kid] = opt[1]
+        return rp.TrustPolicy(
+            1, "sha256:" + "0" * 64, roots, 1, signers, {}, 86400, 120, None, {}
+        )
+
+    shapes = [policy(a) for a in itertools.product(options, repeat=len(ids))]
+    times = (None, 1, 2, 3)
+    checked = 0
+    for n in (1, 2, 3):
+        for chain in itertools.product(shapes, repeat=n):
+            for revs in itertools.product(times, repeat=len(ids)):
+                revoked = {
+                    kid: t0 + timedelta(hours=t)
+                    for kid, t in zip(ids, revs)
+                    if t is not None
+                }
+                out = rp.revoked_material_times(chain, revoked)
+                assert out == rp.revoked_material_times(
+                    chain, dict(reversed(list(revoked.items())))
+                )
+                for fp, when in out.items():
+                    holders = {
+                        kid
+                        for p in chain
+                        for kid, s in p.signers.items()
+                        if rp.key_fingerprint(s.public_key) == fp
+                    } | {
+                        kid
+                        for p in chain
+                        for kid, pub in p.roots.items()
+                        if rp.key_fingerprint(pub) == fp
+                    }
+                    assert when == min(revoked[k] for k in holders if k in revoked)
+                for p in chain:
+                    for kid, s in p.signers.items():
+                        fp = rp.key_fingerprint(s.public_key)
+                        for t in range(0, 5):
+                            at = t0 + timedelta(hours=t)
+                            if kid in revoked and revoked[kid] <= at:
+                                assert fp in out and out[fp] <= at
+                                checked += 1
+    assert checked > 10_000

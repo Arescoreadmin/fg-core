@@ -1,3 +1,6 @@
+# The dedicated migrator profile (AWS SDK for the release-authority provider
+# tests); production images install it only in Dockerfile.migrator.
+-r requirements-migrator.txt
 setuptools>=84.1.0
 # starlette 1.3.x TestClient uses httpx2 first; without it the fallback
 # emits StarletteDeprecationWarning which pytest treats as error (filterwarnings=error)
