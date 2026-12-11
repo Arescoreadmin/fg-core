@@ -145,11 +145,10 @@ issuance is not retro-invalidated as history.
   is refused.
 
 **Limitations (documented, fail closed):**
-- **Execution attestations are not retained in the ledger.** They are emitted
-  in the migrator evidence only, so historical execution authentication
-  cannot be re-verified from the database. A bounded corrective authority
-  (persisting attestations) belongs to C3. Until then the assessment lists
-  `execution_attestations_not_retained_in_ledger`.
+- **Execution attestations:** retained in the ledger since the closeout
+  (section 16, migration 0219) and verified with every receipt. A database
+  that predates 0219 still lists `execution_attestations_not_retained_in_ledger`;
+  receipts without a retained attestation are classified `unattested`.
 - **Recovery approvals:** corrected in the remediation pass (section 14).
   They are now verified under the policy their v2 receipt binds.
 - **Corrected in the remediation pass (section 14):** a governed trust update
@@ -256,18 +255,17 @@ Actual separation: NOT_VERIFIED.
   pip-audit is clean.
 - The adapters import the SDK only in `connect()`. `api.release_continuity`
   imports no SDK. The API never imports either (subprocess tests).
-- **C3 activation prerequisite:** a dedicated migrator dependency profile or
-  image with the SDK and its transitive closure pinned (a constraints file
-  applied at image build), and the API image without the SDK. This is not
-  done in C2.3B, because it changes image packaging and deployment.
+- **Done in the closeout (section 16.3):** the dedicated migrator profile and
+  image carry the SDK and its pinned closure; the API and identity-worker
+  images do not (proven on built artifacts).
 - DEP-REMEDIATE-006 stays a separate proposed remediation.
 
 ## 10. Terraform
 
 Not validated. `terraform init`/`validate` stay refused in this session,
 including offline from the reviewed provider cache. This is a **mandatory
-C2.3C prerequisite**, using the offline procedure in the C2.3A document
-§6. Formatting is not validation.
+C2.3C prerequisite**; the exact procedure and its verified prerequisites are
+in section 16.4. Formatting is not validation.
 
 ## 11. Cost
 
@@ -341,10 +339,10 @@ The final-tree campaign is recorded in the evidence archive.
 | D5 | evidence diagnostics | Decisions without timing. | Gate: `ledger_verification_ms`, `assessment_ms`, `ledger_receipts`, `ledger_status`. Anchor record: `elapsed_ms`. No identifiers beyond evidence digests. | new | **fixed** |
 | D6 | SDK closure | jmespath, python-dateutil and six unpinned in the image (no constraints at image build). | Pinned at the already-resolved versions (no upgrade); pip-audit clean. | new | **fixed** |
 | D7 | equivalent mutants B15, B22 | Asserted, not proven. | Exhaustive head-shape enumeration (46,656 pairs) for B22. Implication test over recovery states × bound and mismatched documents for B15; the residual reconcile-action case is refused earlier by the migrator's security-continuity precheck (existing PG test). | new | **proven**; `test_b22_*`, `test_b15_*` |
-| D8 | execution-attestation durability | Attestations emitted in migrator evidence only; not in the ledger. | Historical execution-authentication claims are explicitly refused (`execution_attestations_not_retained_in_ledger` on every ledger-bound assessment). Persistence needs an append-only ledger table. | inherited gap | **BLOCKED (authority)**: needs a migration allocation (14.3) |
-| D9 | image isolation | The SDK is installed in the single application image (API and migrator share it). | Import isolation tested for the API and the identity worker; providers only in migrator mode. | inherited packaging | **BLOCKED (authority)**: a migrator-only image or target changes deployment packaging, and Railway builds `main` on merge (14.3) |
-| D10 | Terraform validation | `fmt` only. | Unchanged: `init`/`validate` are refused by this session's policy, including offline from the reviewed cache. | environment | **BLOCKED (environment)**: founder-side procedure (14.4) |
-| D11 | restricted roles | Proofs used the Stage A superuser migration identity. | A read-only evidence-verifier role (SELECT on the 4 authority tables) verifies the full history and is refused every write (42501). The restricted runtime role is refused even reading the evidence. A non-superuser *migrator* is not the Stage A architecture (residual risk recorded there). | new | **verified**; PG `test_independent_read_only_verifier_role_verifies_but_cannot_write` |
+| D8 | execution-attestation durability | Attestations emitted in migrator evidence only; not in the ledger. | Historical execution-authentication claims are explicitly refused (`execution_attestations_not_retained_in_ledger` on every ledger-bound assessment). Persistence needs an append-only ledger table. | inherited gap | **resolved in the closeout** (section 16.2, migration 0219) |
+| D9 | image isolation | The SDK is installed in the single application image (API and migrator share it). | Import isolation tested for the API and the identity worker; providers only in migrator mode. | inherited packaging | **resolved in the closeout** (section 16.3); image built and verified, not published or activated |
+| D10 | Terraform validation | `fmt` only. | Unchanged: `init`/`validate` are refused by this session's policy, including offline from the reviewed cache. | environment | **BLOCKED (environment)**: founder-side procedure (16.4; provider cache hash verified) |
+| D11 | restricted roles | Proofs used the Stage A superuser migration identity. | A read-only evidence-verifier role (SELECT on the authority tables; 5 since 0219) verifies the full history and is refused every write (42501). The restricted runtime role is refused even reading the evidence. A non-superuser *migrator* is not the Stage A architecture (residual risk recorded there). | new | **verified**; PG `test_independent_read_only_verifier_role_verifies_but_cannot_write` |
 
 ### 14.2 Writer authority: software-enforced vs infrastructure
 
@@ -401,3 +399,163 @@ Evidence: init and validate output with exit codes, plus the provider hash line.
 | Interrupted-bootstrap recovery bypassed the continuity assessment | **A, engineering gap** (in scope) | **Corrected.** The recover gate now runs. It admits only `{trust_policy_rollback_detected, register_reservation_without_database_fence}` (optionally with `anchor_lag`), a signed `mark_failed`, and the root-verified bootstrap policy as pending verified security. A tampered anchor is refused. PG: `test_interrupted_bootstrap_recovery_is_gated_then_bootstrap_completes`, `test_interrupted_bootstrap_recovery_refuses_a_tampered_anchor`. |
 | Ledger binding could not conclude a reservation abandoned before any ledger existed | **A, defect found by that scenario** | **Corrected.** A reservation at sequence 0, abandoned by a receipt-less `mark_failed` of exactly that release, is classified as concluded pre-ledger and listed as `pre_ledger_bootstrap_recovery_not_ledger_verifiable`, never as authenticated. A receipt-less `mark_failed` once a ledger exists is `INCONSISTENT`. Unit: `test_receiptless_mark_failed_is_classified_only_before_any_ledger`. |
 | Recovery from a register rollback or divergence | **B now, C to recover** | **Safely denied:** `INCONSISTENT`, authorization `undefined_founder_ceremony`, never silently accepted. **To recover:** it needs a governed register-restoration ceremony, i.e. a new signed approval type with its own key purpose, binding the anchored head and the verified ledger. That is a protocol and authority extension requiring separate founder authorization; not implemented. |
+
+## 16. Final engineering closeout (D8, D9, D10)
+
+Authorized by the C2.3B closeout amendment to the D-4 entry (merged
+`833583b89`). The two section 15 corrections are carried in this change
+(cherry-picked with provenance from the preserved commit).
+
+### 16.1 Register-rollback recovery (disposition unchanged)
+
+A safely denied unsupported operation, not a correctness defect: a register
+rollback or divergence assesses `INCONSISTENT` with authorization
+`undefined_founder_ceremony` and is never silently accepted. Recovering it
+needs a governed register-restoration ceremony (a new signed approval type
+with its own key purpose, binding the anchored head and the verified ledger),
+which is a protocol and authority extension requiring separate founder
+authorization. Not implemented.
+
+### 16.2 D8: durable execution attestations
+
+**Storage.** Migration 0219 adds `fg_release_authority.execution_attestations`
+to the existing ledger (not a second authority): one row per receipt at most
+(primary key `receipt_digest`, a foreign key to `receipts`), with
+`receipt_sequence`, `release_id`, `attempt_id`, `database_id`,
+`attestation_digest`, `evidence_version` and the signed document. CHECK
+constraints bind the columns to the signed payload; a BEFORE INSERT trigger
+requires them to equal the referenced receipt; append-only triggers refuse
+UPDATE, DELETE and TRUNCATE. Historical migrations are unchanged.
+
+**Write path.** After the execution commits, the register is finalized and
+the anchor records the transition, the migrator signs the attestation
+(outside every lock), verifies it under the receipt's policy and retains it in
+its own short transaction. PostgreSQL, the register and the anchor are not
+atomic with each other; every partial outcome is explicit:
+
+| Case | Outcome |
+|---|---|
+| attested and retained | exit 0; `execution_evidence_retention=retained` |
+| no attestor configured | exit 0; `execution_authentication=unsigned`; receipt classified `unattested` |
+| attestor failed or returned a mismatching document | exit 7 `execution_attestation_failed` / `_mismatch`, `result=committed`; nothing retained |
+| attested, persistence failed | exit 7 `execution_attestation_not_retained` (`persistence_failed`), `result=committed`; the document is in the evidence output |
+| attested, schema predates 0219 | exit 7 `execution_attestation_not_retained` (`store_absent`), `result=committed` |
+| store present but unreadable | exit 7 (`store_unreadable`); never treated as empty |
+| a different attestation already retained | exit 7 `execution_attestation_conflict`; never overwritten |
+| interrupted finalization | no attestation is produced; reconcile completes the transition and never manufactures one |
+| anchor record failed and attestation outcome | the anchor refusal decides the exit; the attestation outcome stays in the evidence |
+
+**Recovery.** `python -m api.schema_migrator --retain-execution-attestation
+--execution-attestation FILE` retains a document the migrator produced but
+could not persist. It verifies the whole ledger with the candidate in place
+(canonical verifier) and inserts in the same transaction. It is idempotent
+(`already_retained`), refuses a conflicting document, and never signs or
+back-fills.
+
+**Historical authenticity.** `verified_ledger` reads every retained
+attestation and passes it to `verify_receipt_chain`, which checks the
+signature under the receipt's own (historical) trust policy by a dedicated
+`execution_attest` key, every signed claim against the receipt, and two
+rules added by the closeout:
+
+- **Revocation at issuance.** A key revoked at or before the attestation's
+  `issued_at` invalidates it; one revoked later is reported in
+  `signers_revoked_since_issuance` and does not invalidate it. Before the
+  closeout every revocation invalidated it, so a routine revocation would
+  have turned retained history into `EVIDENCE_INVALID` (a defect that became
+  reachable once attestations are read from the ledger).
+- **Timeliness.** `issued_at` must lie within the receipt policy's clock skew
+  before, and its maximum validity after, the receipt's database-clock
+  `finished_at`. A key holder cannot back-fill an old receipt later.
+
+An unreadable store, a row for an unknown receipt and any verification
+failure make the ledger evidence invalid (fail closed). Each receipt is
+classified `attested` or `unattested`; the assessment lists
+`execution_attestations_verified_historical_only` and, when any receipt is
+unattested, `unattested_ledger_receipts_present`. The classification is
+never an authorization input: an attestation authenticates history and
+cannot admit a new execution (its document type is refused as an
+authorization). A legitimate rotation does not invalidate history; the
+rotation's own receipt binds the new policy, so an attestor holding only a
+rotated-out key fails that one attestation explicitly.
+
+`--status` reports `execution_attestations` coverage counts and
+`--export-receipts` carries the retained documents for independent offline
+verification. Bootstrap structural conformance builds its reference from
+every applied authority-schema migration (0214, and 0219 once applied).
+
+**Database authority.**
+
+| Identity | Access |
+|---|---|
+| migration identity (schema owner) | insert through the migrator; UPDATE/DELETE/TRUNCATE refused by trigger |
+| read-only historical verifier (operator-provisioned) | `GRANT USAGE ON SCHEMA fg_release_authority` plus `GRANT SELECT` on `trust_policies`, `releases`, `receipts`, `revocations`, `execution_attestations`; every write refused (42501). Without SELECT on `execution_attestations` verification is refused, not degraded. |
+| ordinary API runtime | none (no USAGE on the schema; 42501) |
+| identity worker | none |
+
+**Privileged-administration trust assumption.** The triggers and grants do
+not bind a superuser or the table owner acting deliberately (for example
+`ALTER TABLE ... DISABLE TRIGGER`, or direct catalog changes). Tampering by
+such an actor is detected only through signature verification (rows cannot
+be forged without the execution key) and the independent anchor, not
+prevented. Deleting rows is detectable only as `unattested` receipts.
+
+### 16.3 D9: dedicated migrator image
+
+- `requirements-migrator.txt` is the complete, exactly pinned closure of
+  `python -m api.schema_migrator` (19 distributions in the built image). The
+  AWS SDK and its pinned transitive packages appear only there; they left
+  `requirements.txt` (API image). The identity-worker profile never had them.
+  Development installs the profile through `requirements-dev.txt`;
+  `make pip-audit` and the `fg-required` pip-audit step audit it.
+- `Dockerfile.migrator`: digest-pinned `python:3.12-slim` base; `--no-deps`
+  install plus `pip check` (an incomplete closure fails the build); only the
+  migrator's import closure (including the ORM model modules
+  `construct_schema` loads through `importlib`) and the migration files; no
+  installer at run time; fixed unprivileged UID 10001; canonical entry point;
+  `FG_DB_EXECUTION_MODE=migrator`. No web framework, ASGI server, routers or
+  identity worker.
+- `tests/test_migrator_image_spec.py` keeps the image sources equal to the
+  import closure and proves no workflow, Make target, compose file or Railway
+  configuration builds, publishes or runs it.
+- **Containment.** `make docker-build`/`docker-push` and
+  `release-images.yml` build only the root Dockerfile and the sidecar;
+  docker-ci validates compose only. The migrator image is not published,
+  deployed or activated, and Railway configuration is unchanged. Railway's
+  API service builds the root Dockerfile from `main`, so after merge the API
+  image no longer contains the SDK (content reduction only).
+- **Artifact-level proof** (acceptance evidence): the SDK is present in the
+  migrator image and absent from the API and worker images; the API starts
+  and serves `/health`; the API refuses migrator mode; an API-image process
+  cannot construct the release providers; the migrator image applies every
+  migration through 0219 to a fresh PostgreSQL database from a read-only root
+  filesystem with all capabilities dropped and refuses missing
+  configuration. pip-audit of each image's installed inventory is clean. No
+  OS-package CVE scanner was available; the base image digest is unchanged
+  from the reviewed one.
+
+### 16.4 D10: Terraform static validation (founder-side)
+
+Refused twice by this session's policy (registry download, then offline
+`-plugin-dir`); not repeated. Verified prerequisites: the cached provider
+`registry.terraform.io/hashicorp/aws/5.100.0/linux_amd64` in the primary
+checkout's `infra/.terraform/providers` hashes to the lock-file entry
+`h1:edXOJWE4ORX8Fm+dpVpICzMZJat4AX0VRCAy/xkcOc0=`.
+
+```sh
+# from the repository root of the closeout commit; no AWS credentials needed
+S=$(mktemp -d)
+cp infra/release_authority_c23/*.tf "$S"/
+awk '/^provider "registry.terraform.io\/hashicorp\/aws"/,/^}/' \
+    infra/.terraform.lock.hcl > "$S/.terraform.lock.hcl"
+env -u AWS_PROFILE -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
+    -u AWS_SESSION_TOKEN TF_IN_AUTOMATION=1 \
+    terraform -chdir="$S" init -backend=false -input=false \
+    -plugin-dir="$PWD/infra/.terraform/providers"; echo "init rc=$?"
+terraform -chdir="$S" validate -no-color; echo "validate rc=$?"
+grep h1: "$S/.terraform.lock.hcl"   # the provider hash line, unchanged by init
+```
+
+Evidence that closes D10: both outputs with exit codes 0, the provider hash
+line, and the commit. No plan, apply, backend or credentials. Until then A17
+is not met and C2.3C stays gated on it.

@@ -27344,3 +27344,24 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - `release-images.yml` publishes only `frostgate-core` and the supervisor sidecar.
 - **Not changed:** runtime code, migrations, contracts, dependencies, workflows. Effective only on the founder-approved merge. Commercial gate NO_GO; production NOT_VERIFIED; I-4 NOT AUTHORIZED.
 
+
+## 2026-12-11 — fix(release-authority): C2.3B final engineering closeout — durable attestations, migrator isolation and recovery correctness
+
+- **Authorization:** the D-4 closeout amendment (#988, merged `833583b89`). `check_customer_one_roadmap.py --work-item FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001` → AUTHORIZED. Migration 0219 re-verified free before implementation.
+- **Recovery fixes:** preserved commit `8bb10eebe` cherry-picked with `-x` provenance (interrupted-bootstrap recovery gated; pre-ledger recovery classified). The range-diff shows only the provenance line.
+- **D8 (migration 0219):**
+  - Append-only `fg_release_authority.execution_attestations`, bound to its receipt.
+  - The migrator retains each verified attestation after commit. Partial outcomes are explicit (exit 7, `result=committed`) and recovered with `--retain-execution-attestation`.
+  - Historical verification reads retained attestations. Each receipt is classified attested/unattested; the classification never authorizes.
+- **Defects found and corrected:**
+  - Execution-attestation verification treated a revocation *after* issuance as invalidating. Reading attestations from the ledger would have turned a routine revocation into invalid ledger evidence.
+  - No timeliness bound: a key holder could back-fill an old receipt.
+  - Bootstrap structural conformance used 0214 only. With 0219 applied, legacy-created empty authorities were refused.
+  - A forged candidate attestation for an attested receipt was reported as a recovery conflict before authenticity was checked.
+- **D9:**
+  - `requirements-migrator.txt` (complete exact-pin closure) and `Dockerfile.migrator` (digest-pinned, `--no-deps` + `pip check`, exact import closure, UID 10001, no installer).
+  - The SDK leaves `requirements.txt`.
+  - The artifact-level run found the ORM models `construct_schema` loads through `importlib` (missed by static import analysis). The image spec test now follows them.
+- **Workflow change:** `fg-required.yml` pip-audit also audits `requirements-migrator.txt`. `make pip-audit` and `make venv` (DEPS_INPUTS) include it.
+- **D10:** not executed. Session policy refused it twice before, so it was not repeated. The provider-cache `h1:` hash matches the lock file; the founder-side procedure is in design §16.4.
+- **Not changed:** API contracts, deployment, Railway, production state. The migrator image is not published.
