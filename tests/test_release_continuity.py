@@ -763,3 +763,21 @@ def test_b15_recovery_required_with_a_supplied_document_implies_bound(
                 assert a.decision == ra.RECOVERY_DENIED, (required, a.findings)
                 seen_denied += 1
     assert seen_bound == 2 and seen_denied == 8
+
+
+def test_receiptless_mark_failed_is_classified_only_before_any_ledger(
+    tmp_path: Path,
+) -> None:
+    pre = World(_mk(tmp_path / "pre"))
+    pre.bootstrap()
+    pre.release(stop_after="reserve_anchor")
+    pre.recover_mark_failed(d("rec"))  # interrupted bootstrap: no ledger yet
+    pre.release()
+    assert ra.ledger_binding(_chain(pre), _ledger_from(pre)) == []
+    post = World(_mk(tmp_path / "post"))
+    post.bootstrap()
+    post.release()  # a ledger receipt exists
+    post.release(stop_after="reserve_anchor")
+    post.recover_mark_failed(d("rec"))  # receipt-less AFTER the ledger: unexplained
+    reasons = {f.reason for f in ra.ledger_binding(_chain(post), _ledger_from(post))}
+    assert "anchor_recovery_unauthenticated" in reasons

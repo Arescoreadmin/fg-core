@@ -841,3 +841,128 @@ def test_independent_read_only_verifier_role_verifies_but_cannot_write(
         assert getattr(exc.value.orig, "sqlstate", None) == "42501"  # type: ignore[attr-defined]
     finally:
         rt.dispose()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Interrupted bootstrap: the non-governed recovery is gated (remediation §12)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _interrupted_bootstrap(
+    world: dict[str, Any], tmp: Path
+) -> tuple[AGov, dict[str, Any]]:
+    cl = world["cluster"]
+    db = cl.create_db(template=world["t0213"])
+    trust = Trust()
+    reg = FileReplayRegister(tmp / f"register-{db}.json")
+    policy = trust.policy()
+    g = AGov(world, db, trust, reg, tmp, policy)
+    with migration(g.mig, NEXT, "SELECT 1/0;\n"):  # the bootstrap execution fails
+        st = g.status()
+        g.db_identity = st["database_id"]
+        att = trust.attestation(st["migration_manifest_digest"])
+        boot = trust.bootstrap(
+            status=st,
+            attestation=att,
+            runtime_role=cl.role,
+            policy_digest=rp.digest(rp.TRUST_POLICY, policy["payload"]),
+        )
+        code, ev = run(
+            [
+                "--bootstrap",
+                "--authorization",
+                g.file("b.json", boot),
+                "--attestation",
+                g.file("a.json", att),
+                "--trust-policy",
+                g.file("p.json", policy),
+            ],
+            g.env(),
+            g.auth(),
+        )
+    assert code == 5, ev
+    assert [r.transition.kind for r in g.records()] == [
+        ra.GENESIS,
+        ra.ADVANCE_SECURITY,
+        ra.RESERVE,
+    ]
+    rh = g.register.head(g.database_id)
+    assert rh.pending_release_id is not None and rh.sequence == 0
+    st = g.status()
+    rec = trust.recovery(
+        recovers=rh.pending_release_id,
+        recovers_digest=rh.pending_authorization_digest or "",
+        action="mark_failed",
+        status=st,
+        database_sequence=0,
+        register_sequence=0,
+    )
+    return g, {"rec": rec, "policy": policy}
+
+
+def _recover_bootstrap(
+    g: AGov, rec: dict[str, Any], policy: dict[str, Any]
+) -> tuple[int, dict[str, Any]]:
+    return run(
+        [
+            "--recover",
+            "--authorization",
+            g.file("rec.json", rec),
+            "--trust-policy",
+            g.file("p.json", policy),
+        ],
+        g.env(),
+        g.auth(),
+    )
+
+
+def test_interrupted_bootstrap_recovery_is_gated_then_bootstrap_completes(
+    world: dict[str, Any], tmp_path: Path
+) -> None:
+    g, docs = _interrupted_bootstrap(world, tmp_path)
+    code, ev = _recover_bootstrap(g, docs["rec"], docs["policy"])
+    assert code == 0, ev
+    gate = ev["recovery_assessments"][0]
+    assert gate["gate"] == "recover"
+    assert set(gate["body"]["reasons"]) == {
+        "trust_policy_rollback_detected",
+        "register_reservation_without_database_fence",
+    }
+    assert g.records()[-1].transition.kind == ra.RECOVER_MARK_FAILED
+    # the bootstrap can now complete under the same register and anchor
+    st = g.status()
+    att = g.trust.attestation(st["migration_manifest_digest"])
+    boot = g.trust.bootstrap(
+        status=st,
+        attestation=att,
+        runtime_role=g.cl.role,
+        policy_digest=rp.digest(rp.TRUST_POLICY, docs["policy"]["payload"]),
+    )
+    code, ev = run(
+        [
+            "--bootstrap",
+            "--authorization",
+            g.file("b2.json", boot),
+            "--attestation",
+            g.file("a2.json", att),
+            "--trust-policy",
+            g.file("p.json", docs["policy"]),
+        ],
+        g.env(),
+        g.auth(),
+    )
+    assert code == 0, ev
+    a = _consistent(g)
+    # the pre-ledger recovery is classified, never reported as authenticated
+    assert "pre_ledger_bootstrap_recovery_not_ledger_verifiable" in a.limitations
+
+
+def test_interrupted_bootstrap_recovery_refuses_a_tampered_anchor(
+    world: dict[str, Any], tmp_path: Path
+) -> None:
+    g, docs = _interrupted_bootstrap(world, tmp_path)
+    g.anchor.raw(g.scope())[3] = g.anchor.raw(g.scope())[3]  # a second version
+    before = g.register.snapshot()
+    code, ev = _recover_bootstrap(g, docs["rec"], docs["policy"])
+    assert (code, ev["code"]) == (6, "recovery_continuity_evidence_invalid"), ev
+    assert g.register.snapshot() == before

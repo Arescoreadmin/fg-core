@@ -1119,10 +1119,19 @@ def _gate(
             # mark_failed resolves it (target and observed state are bound by
             # the recovery checks of the migrator itself)
             action = (recovery_doc.get("payload") or {}).get("action")
-            ok = (
-                a.decision == PENDING_TRANSITION
-                and reasons - {"anchor_lag"} == {"release_in_progress"}
-                and action == "mark_failed"
+            ok = action == "mark_failed" and (
+                (
+                    a.decision == PENDING_TRANSITION
+                    and reasons - {"anchor_lag"} == {"release_in_progress"}
+                )
+                # an interrupted bootstrap: the never-bootstrapped database
+                # lacks the (separately root-verified) bootstrap policy the
+                # register recorded first, and the reservation has no fence
+                or (
+                    bool(extra_ok)
+                    and reasons - {"anchor_lag"} <= extra_ok
+                    and "register_reservation_without_database_fence" in reasons
+                )
             )
     elif gate == _GATE_RECONCILE:
         ok = a.decision in (CONSISTENT, PENDING_TRANSITION) or (
@@ -2237,8 +2246,24 @@ def _cmd_recover(ctx: Ctx, manifest) -> int:
             # signed recovery govern it, and the anchor records the transition
             from api.release_anchor import RECOVER_MARK_FAILED, Transition
 
-            if _anchor_required(ctx):
-                ctx.continuity = _continuity_context(ctx, identity, m.database_id)
+            # remediation: gated like every recovery. No ledger exists; the
+            # only admissible findings are those of an interrupted bootstrap,
+            # and the bootstrap policy counts as verified security evidence
+            # only because this path just verified it against the pinned roots
+            _gate(
+                ctx,
+                identity,
+                m,
+                _GATE_RECOVER,
+                recovery_doc=doc,
+                pending_security=frozenset({policy.digest}),
+                extra_ok=frozenset(
+                    {
+                        "trust_policy_rollback_detected",
+                        "register_reservation_without_database_fence",
+                    }
+                ),
+            )
             prev = _before_mutation(ctx, m.database_id)
             reg.recover(
                 database_id=m.database_id,

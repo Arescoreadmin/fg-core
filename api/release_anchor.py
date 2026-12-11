@@ -1315,6 +1315,7 @@ def ledger_binding(chain: ChainVerification, ledger: VerifiedLedger) -> list[Fin
     out: list[Finding] = []
     live: dict[int, AnchorRecord] = {}
     reserves: list[AnchorRecord] = []
+    pre_ledger: set[tuple[str, str | None]] = set()
     for r in chain.records:
         t = r.transition
         if t.kind == RECOVER_ACCEPT_RESTORED:
@@ -1330,6 +1331,13 @@ def ledger_binding(chain: ChainVerification, ledger: VerifiedLedger) -> list[Fin
             live[r.head.sequence] = r
         elif t.kind == RECOVER_MARK_FAILED and t.receipt_digest is not None:
             live[r.head.sequence] = r
+        elif t.kind == RECOVER_MARK_FAILED:
+            # receipt-less: only an interrupted BOOTSTRAP (no ledger yet) is
+            # recovered without a receipt; anywhere else it is unexplained
+            if r.head.sequence == 0 and t.release_id is not None:
+                pre_ledger.add((t.release_id, t.authorization_digest))
+            else:
+                out.append(_unauth("anchor_recovery_unauthenticated"))
         elif t.kind == RESERVE:
             reserves.append(r)
         elif t.kind == ADVANCE_SECURITY:
@@ -1370,6 +1378,11 @@ def ledger_binding(chain: ChainVerification, ledger: VerifiedLedger) -> list[Fin
             out.append(_unauth("anchor_recovery_unauthenticated"))
     for r in reserves:
         t = r.transition
+        if (
+            r.head.sequence == 0
+            and (t.release_id, t.authorization_digest) in pre_ledger
+        ):
+            continue  # concluded before any ledger existed (classified below)
         nxt = r.head.sequence + 1
         if nxt > covered:
             continue  # trailing reservation: confers nothing
@@ -1668,6 +1681,15 @@ def assess(inputs: ReconciliationInputs) -> RecoveryAssessment:
             "anchor_records_bound_to_verified_ledger_evidence",
             "execution_attestations_not_retained_in_ledger",
         )
+        if chain is not None and any(
+            r.transition.kind == RECOVER_MARK_FAILED
+            and r.transition.receipt_digest is None
+            and r.head.sequence == 0
+            for r in chain.records
+        ):
+            # an interrupted bootstrap was abandoned before any ledger existed:
+            # classified, never reported as ledger-authenticated
+            limitations += ("pre_ledger_bootstrap_recovery_not_ledger_verifiable",)
     return RecoveryAssessment(
         decision=decision,
         findings=tuple(f),

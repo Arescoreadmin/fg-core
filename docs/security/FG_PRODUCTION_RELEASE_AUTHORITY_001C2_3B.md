@@ -91,9 +91,10 @@ Elsewhere, a configured anchor is always enforced. Non-production processes
 with no anchor keep the pre-C2.3B behaviour, so the existing Stage B test
 worlds are unchanged.
 
-Interrupted-bootstrap recovery (no ledger exists yet) is the one transition
-not gated by an assessment. The register and the signed recovery govern it,
-and the anchor records it.
+Interrupted-bootstrap recovery (no ledger exists yet) is gated too
+(closeout §15). The only admissible findings are those of an interrupted
+bootstrap, together with a signed `mark_failed` and the root-verified
+bootstrap policy.
 
 ## 4. Historical authenticity
 
@@ -392,3 +393,11 @@ Evidence: init and validate output with exit codes, plus the provider hash line.
 - **Exhaustive version reads** (200 versions at a simulated 10 ms each):
   2.0 / 0.5 / 0.25 / 0.13 s with 1 / 4 / 8 / 16 workers.
 - **Supported engineering envelope:** ≤ 10,000 records (`DEFAULT_MAX_RECORDS`), ≤ 16 workers, at most one in-flight fetch per worker after the deadline. AWS capacity is not measured (C2.3C).
+
+## 15. Closeout: residual correctness and resilience review
+
+| Limitation | Class | Disposition |
+|---|---|---|
+| Interrupted-bootstrap recovery bypassed the continuity assessment | **A, engineering gap** (in scope) | **Corrected.** The recover gate now runs. It admits only `{trust_policy_rollback_detected, register_reservation_without_database_fence}` (optionally with `anchor_lag`), a signed `mark_failed`, and the root-verified bootstrap policy as pending verified security. A tampered anchor is refused. PG: `test_interrupted_bootstrap_recovery_is_gated_then_bootstrap_completes`, `test_interrupted_bootstrap_recovery_refuses_a_tampered_anchor`. |
+| Ledger binding could not conclude a reservation abandoned before any ledger existed | **A, defect found by that scenario** | **Corrected.** A reservation at sequence 0, abandoned by a receipt-less `mark_failed` of exactly that release, is classified as concluded pre-ledger and listed as `pre_ledger_bootstrap_recovery_not_ledger_verifiable`, never as authenticated. A receipt-less `mark_failed` once a ledger exists is `INCONSISTENT`. Unit: `test_receiptless_mark_failed_is_classified_only_before_any_ledger`. |
+| Recovery from a register rollback or divergence | **B now, C to recover** | **Safely denied:** `INCONSISTENT`, authorization `undefined_founder_ceremony`, never silently accepted. **To recover:** it needs a governed register-restoration ceremony, i.e. a new signed approval type with its own key purpose, binding the anchored head and the verified ledger. That is a protocol and authority extension requiring separate founder authorization; not implemented. |
