@@ -956,3 +956,87 @@ def test_receiptless_mark_failed_is_classified_only_before_any_ledger(
     post.recover_mark_failed(d("rec"))  # receipt-less AFTER the ledger: unexplained
     reasons = {f.reason for f in ra.ledger_binding(_chain(post), _ledger_from(post))}
     assert "anchor_recovery_unauthenticated" in reasons
+
+
+# -- C02 equivalence evidence: revoked key id implies revoked key material --------
+
+
+def test_revoked_id_implies_revoked_material_over_every_chain_shape() -> None:
+    """Exhaustive over chains of 1-3 policies in which two key ids each hold
+    nothing, signer material K1 or K2, or root material K1 (aliasing,
+    rotation, relabelling and root reuse across policy transitions), every
+    revocation-time assignment and both insertion orders. For every policy of
+    the chain (the receipt policy, the cited release policy and the recovery
+    policy are all chain members) and every evaluation time t: a signer id
+    revoked at or before t has its material revoked at or before t. That is
+    the condition under which removing verify_signed's key-id check (mutation
+    C02) cannot change any decision; the material time is exactly the
+    earliest revocation of any id that listed it, independent of order."""
+    import itertools
+    from datetime import UTC, datetime, timedelta
+
+    from api import release_protocol as rp
+
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    k1, k2 = b"\x01" * 32, b"\x02" * 32
+    ids = ("a", "b")
+    options = (None, ("signer", k1), ("signer", k2), ("root", k1))
+
+    def policy(assign: tuple[Any, ...]) -> rp.TrustPolicy:
+        signers, roots = {}, {}
+        for kid, opt in zip(ids, assign):
+            if opt is None:
+                continue
+            if opt[0] == "signer":
+                signers[kid] = rp.Signer(
+                    kid,
+                    opt[1],
+                    frozenset({"execution_attest"}),
+                    frozenset({"e"}),
+                    frozenset({"s"}),
+                    t0,
+                    None,
+                )
+            else:
+                roots[kid] = opt[1]
+        return rp.TrustPolicy(
+            1, "sha256:" + "0" * 64, roots, 1, signers, {}, 86400, 120, None, {}
+        )
+
+    shapes = [policy(a) for a in itertools.product(options, repeat=len(ids))]
+    times = (None, 1, 2, 3)
+    checked = 0
+    for n in (1, 2, 3):
+        for chain in itertools.product(shapes, repeat=n):
+            for revs in itertools.product(times, repeat=len(ids)):
+                revoked = {
+                    kid: t0 + timedelta(hours=t)
+                    for kid, t in zip(ids, revs)
+                    if t is not None
+                }
+                out = rp.revoked_material_times(chain, revoked)
+                assert out == rp.revoked_material_times(
+                    chain, dict(reversed(list(revoked.items())))
+                )
+                for fp, when in out.items():
+                    holders = {
+                        kid
+                        for p in chain
+                        for kid, s in p.signers.items()
+                        if rp.key_fingerprint(s.public_key) == fp
+                    } | {
+                        kid
+                        for p in chain
+                        for kid, pub in p.roots.items()
+                        if rp.key_fingerprint(pub) == fp
+                    }
+                    assert when == min(revoked[k] for k in holders if k in revoked)
+                for p in chain:
+                    for kid, s in p.signers.items():
+                        fp = rp.key_fingerprint(s.public_key)
+                        for t in range(0, 5):
+                            at = t0 + timedelta(hours=t)
+                            if kid in revoked and revoked[kid] <= at:
+                                assert fp in out and out[fp] <= at
+                                checked += 1
+    assert checked > 10_000

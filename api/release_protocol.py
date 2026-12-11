@@ -767,6 +767,25 @@ def revoked_key_material(
     return frozenset(fps)
 
 
+def revoked_material_times(
+    policies: Iterable[TrustPolicy], revoked_signers: Mapping[str, datetime]
+) -> dict[str, datetime]:
+    """Public-key fingerprint -> the EARLIEST effective revocation of any key
+    id that ever listed that material (signer or root, any policy of the
+    chain). Material is revoked from the first revocation of any id holding
+    it, so a signer id revoked at time w always has its material revoked at
+    or before w: the material check implies the id check (both are kept).
+    (C2.3B closeout: a mapping that kept the last revocation read, in
+    effective-time order the LATEST, let material revoked earlier under
+    another id sign valid-looking history until its later revocation.)"""
+    out: dict[str, datetime] = {}
+    for kid, when in revoked_signers.items():
+        for fp in revoked_key_material(policies, {kid}):
+            prev = out.get(fp)
+            out[fp] = when if prev is None or when < prev else prev
+    return out
+
+
 def refuse_revoked_reintroduction(
     successor: TrustPolicy,
     revoked_ids: frozenset[str],
@@ -1130,11 +1149,7 @@ def verify_receipt_chain(
         )
         subject = env.payload["subject"]
         target[subject] = min(when, target.get(subject, when))
-    revoked_material = {
-        fp: when
-        for kid, when in revoked_signers.items()
-        for fp in revoked_key_material(chain, {kid})
-    }
+    revoked_material = revoked_material_times(chain, revoked_signers)
 
     checks: list[str] = []
     authorized = 0

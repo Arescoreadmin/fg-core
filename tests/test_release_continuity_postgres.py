@@ -180,13 +180,18 @@ class AGov(Gov):
 
 
 def anchored_bootstrap(
-    world: dict[str, Any], tmp: Path, *, attest: bool = True
+    world: dict[str, Any],
+    tmp: Path,
+    *,
+    attest: bool = True,
+    extra_signers: list[dict[str, Any]] | None = None,
+    trust: Trust | None = None,
 ) -> AGov:
     cl = world["cluster"]
     db = cl.create_db(template=world["t0213"])
-    trust = Trust()
+    trust = trust or Trust()
     reg = FileReplayRegister(tmp / f"register-{db}.json")
-    policy = trust.policy()
+    policy = trust.policy(extra_signers=extra_signers)
     g = AGov(world, db, trust, reg, tmp, policy, attest=attest)
     st = g.status()
     g.db_identity = st["database_id"]
@@ -1524,3 +1529,90 @@ def test_anchor_refusal_decides_the_exit_when_attestation_also_fails(
     ), ev
     assert ev["execution_attestation_code"] == "execution_attestation_failed"
     assert ev["execution_authentication"] == "failed"
+
+
+# Key material listed under two ids (an alias, or a rotation that relabels a
+# key). Revocation applies to the id AND to the material; the material's
+# revocation time is the EARLIEST revocation of any id that listed it.
+
+
+def _aliased(world: dict[str, Any], tmp: Path) -> AGov:
+    from tests.release_authority_support import Key
+
+    trust = Trust()
+    alias = Key("executor-alias", private=trust.executor.private)
+    assert alias.fingerprint == trust.executor.fingerprint
+    return anchored_bootstrap(
+        world,
+        tmp,
+        trust=trust,
+        extra_signers=[trust.signer(alias, "execution_attest")],
+    )
+
+
+def _revoke_signer(g: AGov, subject: str, at: datetime) -> None:
+    t = rp.utc(at)
+    with g.migrations():
+        code, rv = g.revoke(
+            g.trust.revocation(
+                kind="signer",
+                subject=subject,
+                database_id=g.database_id,
+                issued_at=t,
+                effective_at=t,
+            )
+        )
+    assert code == 0, (subject, rv.get("code"), rv.get("detail"))
+
+
+def _ledger_verdict(g: AGov) -> Any:
+    eng = create_engine(g.cl.su(g.db), poolclass=NullPool, future=True)
+    try:
+        with eng.connect() as c:
+            return rc.verified_ledger(
+                c,
+                pinned_root_fingerprints=frozenset({g.trust.root.fingerprint}),
+                environment=g.trust.environment,
+            )
+    finally:
+        eng.dispose()
+
+
+def test_material_revoked_under_an_alias_before_issuance_invalidates(
+    world, tmp_path
+) -> None:
+    """The alias holding the executor's key material is revoked BEFORE the
+    attestation was signed; the executor id itself only after. The material
+    was revoked at issuance, so the attestation is invalid evidence. (The
+    revoked-material map kept the LATEST revocation time per fingerprint, so
+    this was accepted.)"""
+    g = _aliased(world, tmp_path)
+    code, ev = g.release_next()
+    assert code == 0, ev
+    issued = _parse_ts(ev["execution_attestation"]["payload"]["issued_at"])
+    time.sleep(2)
+    # recorded in the opposite order to their effective times: the later one
+    # first (history stays valid), then the backdated one (admitted because
+    # the ledger was valid before it); verification reads them by effective_at
+    _revoke_signer(g, g.trust.executor.key_id, issued + timedelta(seconds=1))
+    assert isinstance(_ledger_verdict(g), ra.VerifiedLedger)
+    _revoke_signer(g, "executor-alias", issued - timedelta(seconds=30))
+    assert isinstance(_ledger_verdict(g), ra.LedgerEvidenceInvalid)
+
+
+def test_executor_id_revoked_before_issuance_is_refused_by_both_checks(
+    world, tmp_path
+) -> None:
+    """The executor id is revoked before issuance and the alias of the same
+    material after. Both revocation checks must refuse the attestation on
+    their own: the id check, and the material check at the earliest time
+    (mutation C02 removes the id check)."""
+    g = _aliased(world, tmp_path)
+    code, ev = g.release_next()
+    assert code == 0, ev
+    issued = _parse_ts(ev["execution_attestation"]["payload"]["issued_at"])
+    time.sleep(2)
+    _revoke_signer(g, "executor-alias", issued + timedelta(seconds=1))
+    assert isinstance(_ledger_verdict(g), ra.VerifiedLedger)
+    _revoke_signer(g, g.trust.executor.key_id, issued - timedelta(seconds=30))
+    assert isinstance(_ledger_verdict(g), ra.LedgerEvidenceInvalid)
