@@ -1,0 +1,843 @@
+"""Stage C2.3B: canonical migrator integration of the recovery continuity
+authorities, on real PostgreSQL (16 and 18)
+(FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3, D-4 Stage C2.3 amendment).
+
+Every operation runs through ``api.schema_migrator.run`` (the only executor)
+with the reviewed Stage B/B.1 signing fixtures, the synthetic artifact
+verifier, the file replay register and the C2.3A S3 Object Lock adapter over
+its synthetic, service-model-validated client (``tests.s3_anchor_fake``).
+Nothing is injected as an approval decision: authorizations are signed
+documents verified by the migrator. Restores are REAL database copies. All
+keys and providers are synthetic; no AWS, no production.
+
+Skips without FG_DB_URL; fails when FG_EXPECT_PG_MAJOR is set and differs.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import time
+import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.pool import NullPool
+
+from api import release_anchor as ra
+from api import release_continuity as rc
+from api import release_protocol as rp
+from api.schema_migrator import LOCK_KEY, Authorities, run
+from tests import test_release_authority_postgres as _base
+from tests.release_anchor_support import SYNTHETIC_RETENTION
+from tests.release_authority_support import (
+    NEXT,
+    FileReplayRegister,
+    SyntheticArtifactVerifier,
+    SyntheticExecutionAttestor,
+    Trust,
+    sign,
+)
+from tests.s3_anchor_fake import S3HarnessAnchor
+from tests.test_release_authority_postgres import SYN, Gov, migration
+from tests.test_release_trust_continuity_postgres import snapshot
+
+pytestmark = [pytest.mark.postgres, pytest.mark.security]
+
+world = _base.world
+REGISTER_ID = "fg-release-register/test-env"
+NEXT2 = f"{int(NEXT) + 1:04d}"
+
+
+@dataclass
+class AGov(Gov):
+    """A governed database whose migrator holds an independent anchor."""
+
+    anchor: S3HarnessAnchor = field(default_factory=S3HarnessAnchor)
+    attest: bool = True
+    # the database identity is fixed at bootstrap (status refuses while a
+    # later synthetic migration is applied but not in the artifact)
+    db_identity: str = ""
+    applied: list[str] = field(default_factory=list)
+
+    @contextlib.contextmanager
+    def migrations(self, version: str | None = None) -> Iterator[None]:
+        """The artifact: every synthetic migration applied so far, plus
+        ``version`` (status refuses a database ahead of its artifact)."""
+        with contextlib.ExitStack() as stack:
+            for v in self.applied + ([version] if version else []):
+                stack.enter_context(migration(self.mig, v, SYN(v)))
+            yield
+
+    def restore(self, snap: str, applied: list[str]) -> None:
+        """REAL restore under the same name (same database identity)."""
+        with self.cl.admin.connect() as c:
+            c.execute(
+                text(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+                    " WHERE datname = :d AND pid <> pg_backend_pid()"
+                ),
+                {"d": self.db},
+            )
+            c.execute(text(f"DROP DATABASE {self.db}"))
+            c.execute(text(f"CREATE DATABASE {self.db} TEMPLATE {snap}"))
+        self.applied = list(applied)
+        with self.migrations():
+            assert self.status()["database_id"] == self.db_identity
+
+    def auth(self, **kw: Any) -> Authorities:
+        kw.setdefault("register", self.register)
+        kw.setdefault("artifact", SyntheticArtifactVerifier())
+        kw.setdefault("anchor", self.anchor)
+        kw.setdefault("register_id", REGISTER_ID)
+        kw.setdefault("anchor_retention_policy_id", SYNTHETIC_RETENTION)
+        if self.attest:
+            kw.setdefault("attestor", SyntheticExecutionAttestor(self.trust.executor))
+        return Authorities(**kw)
+
+    @property
+    def database_id(self) -> str:
+        return self.db_identity
+
+    def scope(self) -> ra.AnchorScope:
+        return ra.AnchorScope(
+            self.trust.environment, self.trust.service, self.database_id, REGISTER_ID
+        )
+
+    def records(self) -> list[ra.AnchorRecord]:
+        res = self.anchor.read(self.scope(), max_records=1000)
+        return (
+            [] if res.status == ra.EMPTY else [ra.parse_record(b) for b in res.records]
+        )
+
+    def assess(self, *, ledger: bool = True, production: bool = False):
+        eng = create_engine(self.cl.su(self.db), poolclass=NullPool, future=True)
+        try:
+            with eng.connect() as c:
+                db_ev = rc.database_evidence(c, self.database_id)
+                led = (
+                    rc.verified_ledger(
+                        c,
+                        pinned_root_fingerprints=frozenset(
+                            {self.trust.root.fingerprint}
+                        ),
+                        environment=self.trust.environment,
+                    )
+                    if ledger
+                    else None
+                )
+        finally:
+            eng.dispose()
+        cc = rc.ContinuityContext(
+            self.scope(), self.anchor, production, SYNTHETIC_RETENTION
+        )
+        if ledger:
+            return rc.assessment(cc, database=db_ev, ledger=led, register=self.register)  # type: ignore[arg-type]
+        return ra.assess(
+            ra.ReconciliationInputs(
+                scope=cc.scope,
+                production=production,
+                expected_retention_policy_id=SYNTHETIC_RETENTION,
+                anchor_provider=self.anchor.provider_identity(),
+                anchor=self.anchor.read(cc.scope, max_records=1000),
+                database=db_ev,
+                register=ra.RegisterEvidence(
+                    self.register.head(self.database_id),
+                    self.register.security_state(self.database_id),
+                ),
+            )
+        )
+
+    def recover(self, doc: dict[str, Any], **kw: Any) -> tuple[int, dict[str, Any]]:
+        return run(
+            ["--recover", "--authorization", self.file("rec.json", doc)],
+            kw.pop("env", None) or self.env(),
+            kw.pop("auth", None) or self.auth(),
+        )
+
+    def reconcile(self, **kw: Any) -> tuple[int, dict[str, Any]]:
+        return run(["--reconcile"], kw.pop("env", None) or self.env(), self.auth())
+
+    def revoke(self, doc: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        return run(
+            ["--revoke", "--authorization", self.file("rev.json", doc)],
+            self.env(),
+            self.auth(),
+        )
+
+    def release_next(self, version: str = NEXT) -> tuple[int, dict[str, Any]]:
+        with self.migrations(version):
+            appr, att, _ = self.release()
+            code, ev = self.apply(appr, att)
+        if code == 0:
+            self.applied.append(version)
+        return code, ev
+
+
+def anchored_bootstrap(world: dict[str, Any], tmp: Path) -> AGov:
+    cl = world["cluster"]
+    db = cl.create_db(template=world["t0213"])
+    trust = Trust()
+    reg = FileReplayRegister(tmp / f"register-{db}.json")
+    policy = trust.policy()
+    g = AGov(world, db, trust, reg, tmp, policy)
+    st = g.status()
+    g.db_identity = st["database_id"]
+    att = trust.attestation(st["migration_manifest_digest"])
+    boot = trust.bootstrap(
+        status=st,
+        attestation=att,
+        runtime_role=cl.role,
+        policy_digest=rp.digest(rp.TRUST_POLICY, policy["payload"]),
+    )
+    code, ev = run(
+        [
+            "--bootstrap",
+            "--authorization",
+            g.file("b.json", boot),
+            "--attestation",
+            g.file("a.json", att),
+            "--trust-policy",
+            g.file("p.json", policy),
+        ],
+        g.env(),
+        g.auth(),
+    )
+    assert code == 0 and ev["receipt_sequence"] == 1, ev
+    assert [r["kind"] for r in ev["anchor_records"]] == [
+        ra.GENESIS,
+        ra.ADVANCE_SECURITY,
+        ra.RESERVE,
+        ra.FINALIZE,
+    ], ev["anchor_records"]
+    assert ev["recovery_assessments"][0]["body"]["reasons"] == [
+        "anchor_genesis_pending",
+        "bootstrap_required",
+    ]
+    return g
+
+
+@pytest.fixture
+def agov(world, tmp_path) -> AGov:
+    return anchored_bootstrap(world, tmp_path)
+
+
+def _status(g: AGov) -> dict[str, Any]:
+    with g.migrations():
+        return g.status()
+
+
+def _consistent(g: AGov) -> ra.RecoveryAssessment:
+    a = g.assess()
+    assert a.decision == ra.CONSISTENT, a.findings
+    assert "anchor_records_bound_to_verified_ledger_evidence" in a.limitations
+    return a
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Positive integrated lifecycle
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_integrated_release_lifecycle_is_anchored_attested_and_consistent(
+    agov: AGov,
+) -> None:
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    # every mandatory authority participated, the anchor only in addition
+    assert ev["release_authorization"] == "verified"
+    assert ev["execution_authentication"] == "attested"
+    gate = ev["recovery_assessments"][0]
+    assert (gate["gate"], gate["body"]["decision"]) == ("admission", ra.CONSISTENT)
+    assert [(r["kind"], r["status"]) for r in ev["anchor_records"]] == [
+        (ra.RESERVE, ra.ANCHORED),
+        (ra.FINALIZE, ra.ANCHORED),
+    ]
+    a = _consistent(agov)
+    assert a.anchor_record_count == 6 and a.database_head is not None
+    assert a.database_head.sequence == 2
+    kinds = [r.transition.kind for r in agov.records()]
+    assert kinds == [
+        ra.GENESIS,
+        ra.ADVANCE_SECURITY,
+        ra.RESERVE,
+        ra.FINALIZE,
+        ra.RESERVE,
+        ra.FINALIZE,
+    ]
+    # the anchored finalize carries exactly the committed receipt
+    assert agov.records()[-1].transition.receipt_digest == ev["receipt_digest"]
+    # the provider is the C2.3A S3 adapter (synthetic client, validated requests)
+    assert {"PutObject", "ListObjectVersions", "GetObject"} <= set(
+        agov.anchor.client.validated
+    )
+
+
+def test_revocation_is_anchored_and_bound_to_the_verified_ledger(agov: AGov) -> None:
+    rev = agov.trust.revocation(
+        kind="release", subject=str(uuid.uuid4()), database_id=agov.database_id
+    )
+    code, ev = agov.revoke(rev)
+    assert code == 0, ev
+    assert [(r["kind"], r["status"]) for r in ev["anchor_records"]] == [
+        (ra.ADVANCE_SECURITY, ra.ANCHORED)
+    ]
+    _consistent(agov)
+    code, ev = agov.release_next()
+    assert code == 0, ev
+
+
+def test_restore_then_signed_accept_restored_with_equal_sequence(agov: AGov) -> None:
+    """A restore that lost exactly one receipt: the migrator's recovery
+    receipt lands at the register's sequence (C2.2 refused this shape)."""
+    snap, before_applied = snapshot(agov), list(agov.applied)
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    agov.restore(snap, before_applied)
+    a = agov.assess()
+    # without a signed recovery supplied the assessment says exactly that
+    assert (a.decision, a.required_action) == (
+        ra.RECOVERY_AUTHORIZATION_MISSING,
+        "recover_accept_restored_state",
+    ), a.findings
+    assert "restore_detected" in a.reasons
+    with agov.migrations(NEXT):
+        appr, att, _ = agov.release()
+        before = agov.state()
+        code, ev = agov.apply(appr, att)
+    assert (code, ev["code"]) == (7, "restore_detected") or ev["code"].startswith(
+        "recovery_continuity_"
+    ), ev
+    assert agov.state() == before
+    rh = agov.register.head(agov.database_id)
+    with agov.migrations():
+        st = agov.status()
+    rec = agov.trust.recovery(
+        recovers=str(uuid.uuid4()),
+        recovers_digest="sha256:" + "5" * 64,
+        action="accept_restored_state",
+        status=st,
+        database_sequence=1,
+        register_sequence=rh.sequence,
+    )
+    code, ev = agov.recover(rec)
+    assert code == 0, ev
+    assert ev["recovery_assessments"][0]["body"]["authorization_status"] == "bound"
+    last = agov.records()[-1]
+    assert last.transition.kind == ra.RECOVER_ACCEPT_RESTORED
+    assert last.head.sequence == rh.sequence  # equal, not lower
+    _consistent(agov)
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    _consistent(agov)
+
+
+def test_interrupted_finalize_is_completed_by_reconcile(agov: AGov) -> None:
+    agov.register.fail_on.add("finalize")
+    code, ev = agov.release_next()
+    assert (code, ev["code"]) == (7, "register_finalize_failed"), ev
+    agov.register.fail_on.clear()
+    a = agov.assess()
+    assert (
+        a.decision == ra.PENDING_TRANSITION and "register_finalize_pending" in a.reasons
+    )
+    code, ev = agov.reconcile()
+    assert (code, ev["reconciled"]) == (0, 1), ev
+    assert ev["anchor_records"][-1]["kind"] == ra.FINALIZE
+    assert ev["recovery_assessments"][-1]["gate"] == "result"
+    _consistent(agov)
+
+
+def test_lost_anchor_write_blocks_admission_until_reconcile(agov: AGov) -> None:
+    agov.anchor.fail = {"append"}
+    code, ev = agov.release_next()
+    # the reservation could not be anchored: nothing executed
+    assert (code, ev["code"]) == (7, "anchor_record_failed"), ev
+    assert "receipt_digest" not in ev
+    agov.anchor.fail = set()
+    a = agov.assess()
+    assert "anchor_lag" in a.reasons
+    # a new admission is refused while the anchor lags or a release is pending
+    code, ev2 = agov.release_next(NEXT2)
+    assert code == 7 and ev2["code"].startswith("recovery_continuity_"), ev2
+    # reconcile completes the anchor lag; the pending reservation then needs
+    # the existing signed mark_failed recovery
+    code, ev3 = agov.reconcile()
+    assert ev3.get("anchor_caught_up") == ra.RESERVE, ev3
+    rh = agov.register.head(agov.database_id)
+    assert rh.pending_release_id and rh.pending_authorization_digest
+    rec = agov.trust.recovery(
+        recovers=rh.pending_release_id,
+        recovers_digest=rh.pending_authorization_digest,
+        action="mark_failed",
+        status=_status(agov),
+        database_sequence=1,
+        register_sequence=rh.sequence,
+    )
+    code, ev4 = agov.recover(rec)
+    assert code == 0, ev4
+    assert agov.records()[-1].transition.kind == ra.RECOVER_MARK_FAILED
+    _consistent(agov)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Historical authenticity
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_forged_recovery_record_is_unauthenticated(agov: AGov) -> None:
+    """An actor able to roll back the register, write its recovery epoch and
+    append to the anchor forges a well-formed accept_restored record whose
+    recovery digest names no signed approval. Without the ledger binding the
+    state assesses CONSISTENT (the C2.2 gap, positive control); the migrator
+    refuses it."""
+    reg_snap = agov.register.snapshot()
+    db_snap, before_applied = snapshot(agov), list(agov.applied)
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    prev = ra.head_identity(
+        agov.scope(),
+        agov.register.head(agov.database_id),
+        agov.register.security_state(agov.database_id),
+    )
+    agov.restore(db_snap, before_applied)
+    agov.register.overwrite(reg_snap)
+    h1 = agov.register.head(agov.database_id)
+    agov.register.recover(
+        database_id=agov.database_id,
+        release_id=str(uuid.uuid4()),
+        action="accept_restored_state",
+        sequence=h1.sequence,
+        receipt_digest=h1.receipt_digest,
+    )
+    cur = ra.head_identity(
+        agov.scope(),
+        agov.register.head(agov.database_id),
+        agov.register.security_state(agov.database_id),
+    )
+    forged = ra.record_transition(
+        agov.anchor,
+        agov.scope(),
+        previous=prev,
+        current=cur,
+        transition=ra.Transition(
+            ra.RECOVER_ACCEPT_RESTORED,
+            receipt_digest=h1.receipt_digest,
+            recovery_authorization_digest="sha256:" + "6" * 64,
+        ),
+        retention_policy_id=SYNTHETIC_RETENTION,
+        sleep=lambda _s: None,
+    )
+    assert forged.status == ra.ANCHORED
+    assert agov.assess(ledger=False).decision == ra.CONSISTENT  # the gap
+    a = agov.assess()
+    assert a.decision == ra.INCONSISTENT
+    assert "anchor_recovery_unauthenticated" in a.reasons
+    with agov.migrations(NEXT2):
+        appr, att, _ = agov.release()
+        before = agov.state()
+        code, ev = agov.apply(appr, att)
+    assert (code, ev["code"]) == (6, "recovery_continuity_inconsistent"), ev
+    assert "anchor_recovery_unauthenticated" in ev["detail"]
+    assert agov.state() == before
+
+
+def test_matching_digest_with_untrusted_signature_is_invalid_evidence(
+    agov: AGov,
+) -> None:
+    """Digest resolution alone confers nothing: the ledger document keeps its
+    payload (same digest) but is signed by an untrusted key."""
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    _consistent(agov)
+    rid = ev["release_id"]
+    doc = json.loads(
+        agov.cl.sql(
+            agov.db,
+            "SELECT authorization_document::text FROM fg_release_authority.releases"
+            " WHERE release_id = CAST(:r AS uuid)",
+            r=rid,
+        )[0][0]
+    )
+    from tests.release_authority_support import Key
+
+    forged = sign(doc["type"], doc["payload"], Key("attacker-approver"))
+    assert (
+        rp.parse_envelope(forged, doc["type"]).digest
+        == rp.parse_envelope(doc, doc["type"]).digest
+    )
+    # a privileged database actor bypasses the append-only trigger
+    agov.cl.sql(
+        agov.db, "ALTER TABLE fg_release_authority.releases DISABLE TRIGGER USER"
+    )
+    agov.cl.sql(
+        agov.db,
+        "UPDATE fg_release_authority.releases SET authorization_document ="
+        " CAST(:d AS jsonb) WHERE release_id = CAST(:r AS uuid)",
+        d=json.dumps(forged),
+        r=rid,
+    )
+    agov.cl.sql(
+        agov.db, "ALTER TABLE fg_release_authority.releases ENABLE TRIGGER USER"
+    )
+    a = agov.assess()
+    assert (a.decision, a.reasons[0]) == (
+        ra.EVIDENCE_INVALID,
+        "ledger_evidence_invalid",
+    )
+    with agov.migrations(NEXT2):
+        appr, att, _ = agov.release()
+        before = agov.state()
+        code, ev = agov.apply(appr, att)
+    assert (code, ev["code"]) == (6, "recovery_continuity_evidence_invalid"), ev
+    assert agov.state() == before
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Fail-closed availability, production and resource containment
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_unavailable_anchor_refuses_admission_without_side_effects(agov: AGov) -> None:
+    agov.anchor.fail = {"read"}
+    with agov.migrations(NEXT):
+        appr, att, _ = agov.release()
+        before = agov.state()
+        code, ev = agov.apply(appr, att)
+    assert (code, ev["code"]) == (6, "recovery_continuity_authority_unavailable"), ev
+    assert agov.state() == before
+
+
+def test_unavailable_register_refuses_admission(agov: AGov) -> None:
+    agov.register.fail_on.update({"head", "security_state"})
+    with agov.migrations(NEXT):
+        appr, att, _ = agov.release()
+        code, ev = agov.apply(appr, att)
+    assert code == 6 and ev["code"] != "ok", ev
+
+
+def test_production_refuses_a_synthetic_anchor(agov: AGov) -> None:
+    with agov.migrations(NEXT):
+        appr, att, _ = agov.release()
+        before = agov.state()
+        code, ev = agov.apply(appr, att, env=agov.env(FG_ENV="prod"))
+    assert code == 6 and ev["code"].startswith("recovery_continuity_"), ev
+    assert "anchor_synthetic_prohibited" in ev.get("detail", ""), ev
+    assert agov.state() == before
+
+
+def test_production_without_an_anchor_is_unavailable(agov: AGov) -> None:
+    with agov.migrations(NEXT):
+        appr, att, _ = agov.release()
+        code, ev = agov.apply(
+            appr,
+            att,
+            env=agov.env(FG_ENV="prod"),
+            auth=Authorities(
+                register=agov.register, artifact=SyntheticArtifactVerifier()
+            ),
+        )
+    assert (code, ev["code"]) == (6, "recovery_continuity_unavailable"), ev
+
+
+def test_no_anchor_io_while_the_schema_lock_is_held(agov: AGov) -> None:
+    """External waits never happen under the database advisory lock."""
+    admin = create_engine(agov.cl.su(agov.db), poolclass=NullPool, future=True)
+    seen: list[int] = []
+
+    def probe() -> None:
+        with admin.connect() as c:
+            seen.append(
+                c.execute(
+                    text(
+                        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
+                        " AND objid = :lo"
+                    ),
+                    {"lo": LOCK_KEY & 0xFFFFFFFF},
+                ).scalar_one()
+            )
+
+    orig_read = agov.anchor.read
+
+    def read(scope: ra.AnchorScope, *, max_records: int) -> ra.ReadResult:
+        probe()
+        return orig_read(scope, max_records=max_records)
+
+    agov.anchor.read = read  # type: ignore[method-assign]
+    agov.anchor.before_append = probe
+    try:
+        code, ev = agov.release_next()
+    finally:
+        admin.dispose()
+    assert code == 0, ev
+    assert seen and set(seen) == {0}, seen
+
+
+def test_slow_anchor_read_is_bounded_by_the_deadline(agov: AGov) -> None:
+    from tests.s3_anchor_fake import harness_config
+
+    h = agov.anchor
+    # 4 anchored records, 2 workers, 1.1 s per fetch: the second batch would
+    # start after the 1 s deadline. Under concurrency the bound is the
+    # deadline plus one in-flight fetch per worker (itself bounded by the
+    # per-request timeout); a fetch is never started after the deadline.
+    h.adapter._cfg = harness_config(
+        max_attempts=1, operation_deadline_s=1.0, read_concurrency=2
+    )
+
+    def slow(res: dict[str, Any]) -> dict[str, Any]:
+        time.sleep(1.1)
+        return res
+
+    h.fake.get_hook = slow
+    with agov.migrations(NEXT):
+        appr, att, _ = agov.release()
+        before = agov.state()
+        t0 = time.monotonic()
+        code, ev = agov.apply(appr, att)
+        elapsed = time.monotonic() - t0
+    assert (code, ev["code"]) == (6, "recovery_continuity_authority_unavailable"), ev
+    assert "anchor_deadline_exceeded" in ev["detail"]
+    assert elapsed < 10.0
+    assert agov.state() == before
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Mutation-driven coverage (C2.3B campaign survivors B10, B12, B13)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_trust_update_is_anchored_and_its_receipt_bound_to_the_policy_chain(
+    agov: AGov,
+) -> None:
+    from tests.test_release_trust_continuity_postgres import (
+        signed_update,
+        successor,
+    )
+
+    update = signed_update(agov, successor(agov, 2, agov.policy))
+    # no execution attestor: a trust-update execution attestation fails on
+    # main as well (pre-existing Stage B.1 defect, registered separately)
+    code, ev = run(
+        ["--trust-update", "--authorization", agov.file("u.json", update)],
+        agov.env(),
+        agov.auth(attestor=None),
+    )
+    assert (code, ev.get("trust_policy_version")) == (0, 2), ev.get("code")
+    assert [r["kind"] for r in ev["anchor_records"]] == [
+        ra.ADVANCE_SECURITY,
+        ra.RESERVE,
+        ra.FINALIZE,
+    ]
+    _consistent(agov)
+    # a privileged database actor rewrites the trust-update receipt to name a
+    # policy outside the root-verified chain (digest chain recomputed)
+    row = agov.cl.sql(
+        agov.db,
+        "SELECT sequence, receipt::text FROM fg_release_authority.receipts"
+        " ORDER BY sequence DESC LIMIT 1",
+    )[0]
+    receipt = json.loads(row[1])
+    assert receipt["kind"] == "trust_update"
+    receipt["authorization_digest"] = "sha256:" + "7" * 64
+    agov.cl.sql(
+        agov.db, "ALTER TABLE fg_release_authority.receipts DISABLE TRIGGER USER"
+    )
+    agov.cl.sql(
+        agov.db,
+        "UPDATE fg_release_authority.receipts SET receipt = CAST(:r AS jsonb),"
+        " receipt_digest = :d WHERE sequence = :s",
+        r=json.dumps(receipt),
+        d=rp.receipt_digest(receipt),
+        s=row[0],
+    )
+    agov.cl.sql(
+        agov.db, "ALTER TABLE fg_release_authority.receipts ENABLE TRIGGER USER"
+    )
+    a = agov.assess()
+    assert a.decision == ra.EVIDENCE_INVALID, a.findings
+    assert "ledger_evidence_invalid" in a.reasons
+
+
+def _bump_epoch_after_first_read(g: AGov) -> list[int]:
+    """After the gate has read the register, an external actor moves the
+    register head (a new recovery epoch) — something the migrator's own
+    admission checks do not inspect."""
+    calls: list[int] = []
+    orig = g.anchor.read
+
+    def read(scope: ra.AnchorScope, *, max_records: int) -> ra.ReadResult:
+        res = orig(scope, max_records=max_records)
+        calls.append(1)
+        if len(calls) == 1:
+            state = g.register.snapshot()
+            state["databases"][g.database_id]["epoch"] += 1
+            g.register.overwrite(state)
+        return res
+
+    g.anchor.read = read  # type: ignore[method-assign]
+    return calls
+
+
+def test_register_moved_after_assessment_is_refused_under_the_lock(agov: AGov) -> None:
+    _bump_epoch_after_first_read(agov)
+    count = (
+        "SELECT (SELECT count(*) FROM fg_release_authority.receipts),"
+        " (SELECT count(*) FROM fg_release_authority.releases)"
+    )
+    with agov.migrations(NEXT):
+        appr, att, _ = agov.release()
+        before_rows = tuple(agov.cl.sql(agov.db, count)[0])
+        code, ev = agov.apply(appr, att)
+    assert (code, ev["code"]) == (6, "recovery_continuity_changed"), ev
+    # refused UNDER THE LOCK before the durable fence: no release row is
+    # written (a later check would write it and then abandon it, consuming
+    # the release id)
+    assert tuple(agov.cl.sql(agov.db, count)[0]) == before_rows
+    assert agov.register.head(agov.database_id).pending_release_id is None
+
+
+def test_register_moved_before_a_mutation_is_refused(agov: AGov) -> None:
+    _bump_epoch_after_first_read(agov)
+    sec_before = agov.register.security_state(agov.database_id).epoch
+    rev = agov.trust.revocation(
+        kind="release", subject=str(uuid.uuid4()), database_id=agov.database_id
+    )
+    code, ev = agov.revoke(rev)
+    assert (code, ev["code"]) == (6, "recovery_continuity_changed"), ev
+    assert agov.register.security_state(agov.database_id).epoch == sec_before
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# C2.3B remediation: trust-update attestation, historical recovery semantics,
+# independent read-only verification
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _rotate(g: AGov, *, drop: str, add: tuple[str, str]) -> tuple[int, dict[str, Any]]:
+    from tests.release_authority_support import Key
+    from tests.test_release_trust_continuity_postgres import signed_update
+
+    T = g.trust
+    payload = T.policy_payload(
+        policy_version=2, previous=rp.digest(rp.TRUST_POLICY, g.policy["payload"])
+    )
+    payload["signers"] = [s for s in payload["signers"] if s["key_id"] != drop] + [
+        T.signer(Key(add[0]), add[1])
+    ]
+    return run(
+        [
+            "--trust-update",
+            "--authorization",
+            g.file("u.json", signed_update(g, payload)),
+        ],
+        g.env(),
+        g.auth(),  # WITH the execution attestor
+    )
+
+
+def test_trust_update_with_the_execution_attestor_is_attested_and_anchored(
+    agov: AGov,
+) -> None:
+    """The executor's v5 trust-update release id is a valid executed release
+    id: the attestation verifies (it failed with authorization_invalid)."""
+    code, ev = _rotate(agov, drop="approver-1", add=("approver-2", "release_approve"))
+    assert (code, ev.get("trust_policy_version")) == (0, 2), ev.get("code")
+    assert ev["execution_authentication"] == "attested"
+    assert ev["execution_attestation"]["payload"]["release_id"] == ev["release_id"]
+    assert ev["release_id"][14] == "5"  # the deterministic v5 id
+    assert [r["kind"] for r in ev["anchor_records"]][-1] == ra.FINALIZE
+    _consistent(agov)
+
+
+def test_recovery_history_stays_authentic_after_rotation_removes_the_recoverer(
+    agov: AGov,
+) -> None:
+    snap, before_applied = snapshot(agov), list(agov.applied)
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    agov.restore(snap, before_applied)
+    rh = agov.register.head(agov.database_id)
+    rec = agov.trust.recovery(
+        recovers=str(uuid.uuid4()),
+        recovers_digest="sha256:" + "8" * 64,
+        action="accept_restored_state",
+        status=_status(agov),
+        database_sequence=1,
+        register_sequence=rh.sequence,
+    )
+    code, ev = agov.recover(rec)
+    assert code == 0, ev
+    _consistent(agov)
+    # authorized rotation: recoverer-1 leaves the policy
+    code, ev = _rotate(
+        agov, drop="recoverer-1", add=("recoverer-2", "recovery_approve")
+    )
+    assert code == 0, ev
+    # the historical recovery is still authentic under the policy it was
+    # admitted under (verifying it under the LATEST policy failed closed)
+    a = _consistent(agov)
+    assert a.decision == ra.CONSISTENT
+    # ...but historical authenticity is not present authority: a NEW recovery
+    # signed by the removed key is refused under the current policy
+    new = agov.trust.recovery(
+        recovers=str(uuid.uuid4()),
+        recovers_digest="sha256:" + "9" * 64,
+        action="accept_restored_state",
+        status=_status(agov),
+        database_sequence=agov.register.head(agov.database_id).sequence,
+        register_sequence=agov.register.head(agov.database_id).sequence,
+    )
+    code, ev = agov.recover(new)
+    assert code == 6 and ev["code"] in (
+        "signer_untrusted",
+        "signer_purpose_mismatch",
+    ), ev
+
+
+def test_independent_read_only_verifier_role_verifies_but_cannot_write(
+    agov: AGov,
+) -> None:
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    verifier, pw = agov.cl.create_role()
+    tables = ("releases", "receipts", "trust_policies", "revocations")
+    agov.cl.sql(agov.db, f"GRANT USAGE ON SCHEMA fg_release_authority TO {verifier}")
+    for t in tables:
+        agov.cl.sql(agov.db, f"GRANT SELECT ON fg_release_authority.{t} TO {verifier}")
+    roots = frozenset({agov.trust.root.fingerprint})
+    eng = create_engine(
+        agov.cl.rt(agov.db, verifier, pw), poolclass=NullPool, future=True
+    )
+    try:
+        with eng.connect() as c:
+            led = rc.verified_ledger(
+                c, pinned_root_fingerprints=roots, environment=agov.trust.environment
+            )
+            assert isinstance(led, ra.VerifiedLedger) and len(led.receipts) == 2
+            c.rollback()
+        for sql in (
+            "UPDATE fg_release_authority.receipts SET receipt_digest = receipt_digest",
+            "DELETE FROM fg_release_authority.releases",
+            "INSERT INTO fg_release_authority.revocations (revocation_id) VALUES (gen_random_uuid())",
+        ):
+            with eng.connect() as c:
+                with pytest.raises(Exception) as exc:
+                    c.exec_driver_sql(sql)
+                assert getattr(exc.value.orig, "sqlstate", None) == "42501", sql  # type: ignore[attr-defined]
+    finally:
+        eng.dispose()
+    # the restricted RUNTIME role cannot even read the evidence
+    rt = create_engine(agov.cl.rt(agov.db), poolclass=NullPool, future=True)
+    try:
+        with rt.connect() as c, pytest.raises(Exception) as exc:
+            rc.verified_ledger(
+                c, pinned_root_fingerprints=roots, environment=agov.trust.environment
+            )
+        assert getattr(exc.value.orig, "sqlstate", None) == "42501"  # type: ignore[attr-defined]
+    finally:
+        rt.dispose()

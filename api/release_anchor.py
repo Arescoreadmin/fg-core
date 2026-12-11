@@ -50,6 +50,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
 from api.release_protocol import (
+    EXECUTED_RELEASE_ID,
     RECOVERY_APPROVAL,
     ReleaseAuthorityError,
     parse_document,
@@ -81,9 +82,9 @@ HARD_MAX_RECORDS = 1_000_000
 
 # Same grammar as api.release_protocol (asserted equal by the tests).
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-)
+# Release ids as the canonical executor records them (single definition in
+# ``release_protocol``): approval v4 ids and the trust-update v5 id.
+UUID_RE = EXECUTED_RELEASE_ID
 IDENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,127}$")
 
 GENESIS = "genesis"
@@ -419,7 +420,13 @@ def _shape_ok(kind: str, prev: RegisterHeadIdentity, cur: RegisterHeadIdentity) 
             prev.pending_release_id is None
             and cur.pending_release_id is None
             and cur.epoch == prev.epoch + 1
-            and cur.sequence < prev.sequence
+            # C2.3B: the canonical migrator adopts the restored database by
+            # appending its own signed-recovery receipt at database head + 1,
+            # which equals the register sequence when exactly one receipt was
+            # lost (C2.2 required strictly lower and refused that recovery).
+            and cur.sequence <= prev.sequence
+            and (cur.sequence, cur.receipt_digest)
+            != (prev.sequence, prev.receipt_digest)
             and _same_except(prev, cur, "sequence", "receipt_digest", "epoch")
         )
     if kind == ADVANCE_SECURITY:
@@ -954,6 +961,53 @@ class RecoveryAuthorizationEvidence:
 
 
 @dataclass(frozen=True)
+class LedgerReceipt:
+    """One execution receipt of the database ledger whose chain, digest and
+    authorizing document were verified by ``verify_receipt_chain``."""
+
+    sequence: int
+    receipt_digest: str
+    release_id: str
+    authorization_digest: str
+    kind: str
+    outcome: str
+
+
+@dataclass(frozen=True)
+class LedgerRecovery:
+    """A verified ``recovery_approval`` (by its document digest)."""
+
+    action: str
+    recovers_release_id: str
+    recovers_authorization_digest: str
+
+
+@dataclass(frozen=True)
+class VerifiedLedger:
+    """Ledger evidence the CALLER verified with the canonical signed-evidence
+    model (C2.3B, ``api.release_continuity.verified_ledger``): the receipt
+    chain and every receipt's authorizing document under the historical trust
+    policy and the revocations effective at issuance, trust-update receipts
+    against the root-verified policy chain, recovery approvals, and every
+    trust policy and revocation. Reconciliation never verifies signatures
+    itself; it binds anchor records to this evidence. A matching digest that
+    is not in a ``VerifiedLedger`` authenticates nothing."""
+
+    head: ChainHead
+    receipts: Mapping[int, LedgerReceipt]
+    recoveries: Mapping[str, LedgerRecovery]
+    security_documents: frozenset[str]
+    verified_by: str
+
+
+@dataclass(frozen=True)
+class LedgerEvidenceInvalid:
+    """The ledger's signed evidence failed canonical verification."""
+
+    code: str
+
+
+@dataclass(frozen=True)
 class ReconciliationInputs:
     scope: AnchorScope
     production: bool
@@ -964,6 +1018,10 @@ class ReconciliationInputs:
     register: RegisterEvidence | AuthorityUnavailable
     recovery_authorization: RecoveryAuthorizationEvidence | None = None
     max_records: int = DEFAULT_MAX_RECORDS
+    # C2.3B (additive): canonical signed ledger evidence. None keeps the C2.2
+    # behaviour for non-production callers; a production assessment without
+    # it is never authenticated (UNKNOWN, fail closed).
+    ledger: VerifiedLedger | LedgerEvidenceInvalid | AuthorityUnavailable | None = None
 
 
 @dataclass(frozen=True)
@@ -1234,6 +1292,181 @@ def _authorization_problems(
     return sorted(set(problems))
 
 
+def _unauth(reason: str) -> Finding:
+    return Finding(INCONSISTENT, reason, "investigate", AUTH_UNDEFINED)
+
+
+def ledger_binding(chain: ChainVerification, ledger: VerifiedLedger) -> list[Finding]:
+    """Bind every security-relevant anchor record to verified ledger evidence.
+
+    The anchored lineage is replayed: an ``accept_restored`` record (canonical
+    migrator semantics: its own recovery receipt at restored head + 1)
+    supersedes the abandoned timeline above the restored head. Then, for every
+    live receipt-producing record at or below the ledger head, the ledger's
+    verified receipt at that sequence must be the anchored receipt and must
+    carry the anchored authorization (finalize) or a verified recovery
+    approval of the anchored action and target (recovery kinds). Every
+    reservation followed by a ledger receipt must be concluded by that
+    receipt or by a verified mark_failed recovery of exactly that release.
+    Every anchored security document must be a verified ledger document.
+    Records above the ledger head (a restored database) are the restore
+    signal handled by the database/register comparison, not authenticated
+    here; a trailing reservation confers nothing and is not required."""
+    out: list[Finding] = []
+    live: dict[int, AnchorRecord] = {}
+    reserves: list[AnchorRecord] = []
+    for r in chain.records:
+        t = r.transition
+        if t.kind == RECOVER_ACCEPT_RESTORED:
+            if t.receipt_digest is None:
+                out.append(_unauth("anchor_recovery_unauthenticated"))
+                continue
+            restored = r.head.sequence - 1
+            for s in [s for s in live if s > restored]:
+                del live[s]
+            reserves = [x for x in reserves if x.head.sequence < restored]
+            live[r.head.sequence] = r
+        elif t.kind == FINALIZE:
+            live[r.head.sequence] = r
+        elif t.kind == RECOVER_MARK_FAILED and t.receipt_digest is not None:
+            live[r.head.sequence] = r
+        elif t.kind == RESERVE:
+            reserves.append(r)
+        elif t.kind == ADVANCE_SECURITY:
+            if t.security_document_digest not in ledger.security_documents:
+                out.append(_unauth("anchor_security_document_unauthenticated"))
+    covered = ledger.head.sequence
+    for seq in sorted(live):
+        if seq > covered:
+            continue
+        r = live[seq]
+        t = r.transition
+        lr = ledger.receipts.get(seq)
+        if lr is None or lr.receipt_digest != t.receipt_digest:
+            out.append(_unauth("anchor_receipt_unauthenticated"))
+            continue
+        if t.kind == FINALIZE:
+            if (lr.release_id, lr.authorization_digest) != (
+                t.release_id,
+                t.authorization_digest,
+            ) or lr.kind == "recovery":
+                out.append(_unauth("anchor_authorization_unauthenticated"))
+            continue
+        rec = ledger.recoveries.get(t.recovery_authorization_digest or "")
+        want = (
+            "mark_failed" if t.kind == RECOVER_MARK_FAILED else "accept_restored_state"
+        )
+        if (
+            rec is None
+            or lr.kind != "recovery"
+            or lr.authorization_digest != t.recovery_authorization_digest
+            or rec.action != want
+            or (
+                want == "mark_failed"
+                and (rec.recovers_release_id, rec.recovers_authorization_digest)
+                != (t.release_id, t.authorization_digest)
+            )
+        ):
+            out.append(_unauth("anchor_recovery_unauthenticated"))
+    for r in reserves:
+        t = r.transition
+        nxt = r.head.sequence + 1
+        if nxt > covered:
+            continue  # trailing reservation: confers nothing
+        lr = ledger.receipts.get(nxt)
+        ok = lr is not None and (
+            (lr.release_id, lr.authorization_digest)
+            == (t.release_id, t.authorization_digest)
+            and lr.kind != "recovery"
+        )
+        if not ok and lr is not None and lr.kind == "recovery":
+            rec = ledger.recoveries.get(lr.authorization_digest)
+            ok = (
+                rec is not None
+                and rec.action == "mark_failed"
+                and (rec.recovers_release_id, rec.recovers_authorization_digest)
+                == (t.release_id, t.authorization_digest)
+            )
+        if not ok:
+            out.append(_unauth("anchor_reservation_unauthenticated"))
+    # one finding per reason (deterministic, order-independent)
+    seen: dict[str, Finding] = {}
+    for x in out:
+        seen.setdefault(x.reason, x)
+    return [seen[k] for k in sorted(seen)]
+
+
+def catch_up_transition(
+    anchored: RegisterHeadIdentity,
+    current: RegisterHeadIdentity,
+    *,
+    anchored_security_documents: frozenset[str],
+    register_security_documents: frozenset[str],
+    ledger: VerifiedLedger,
+) -> Transition | None:
+    """The single contract transition that takes the anchored head to the
+    current register head (the permitted one-transition anchor lag), with its
+    bound documents derived from the register and the VERIFIED ledger. None
+    when it is not exactly one unambiguous transition or a bound document
+    cannot be derived: catch-up never guesses."""
+    kinds = one_step_kinds(anchored, current)
+    if set(kinds) == {FINALIZE, RECOVER_MARK_FAILED}:
+        # same head shape: the verified ledger receipt says which it was
+        lr = ledger.receipts.get(current.sequence)
+        if lr is None:
+            return None
+        kinds = (RECOVER_MARK_FAILED if lr.kind == "recovery" else FINALIZE,)
+    if len(kinds) != 1:
+        return None
+    kind = kinds[0]
+    try:
+        if kind == RESERVE:
+            t = Transition(
+                RESERVE,
+                release_id=current.pending_release_id,
+                authorization_digest=current.pending_authorization_digest,
+            )
+        elif kind == FINALIZE:
+            t = Transition(
+                FINALIZE,
+                release_id=anchored.pending_release_id,
+                authorization_digest=anchored.pending_authorization_digest,
+                receipt_digest=current.receipt_digest,
+            )
+        elif kind == ADVANCE_SECURITY:
+            new = register_security_documents - anchored_security_documents
+            if len(new) != 1:
+                return None
+            t = Transition(ADVANCE_SECURITY, security_document_digest=next(iter(new)))
+        else:
+            lr = ledger.receipts.get(current.sequence)
+            if (
+                lr is None
+                or lr.kind != "recovery"
+                or lr.receipt_digest != current.receipt_digest
+            ):
+                return None
+            if kind == RECOVER_MARK_FAILED:
+                t = Transition(
+                    RECOVER_MARK_FAILED,
+                    release_id=anchored.pending_release_id,
+                    authorization_digest=anchored.pending_authorization_digest,
+                    receipt_digest=current.receipt_digest
+                    if current.sequence != anchored.sequence
+                    else None,
+                    recovery_authorization_digest=lr.authorization_digest,
+                )
+            else:
+                t = Transition(
+                    RECOVER_ACCEPT_RESTORED,
+                    receipt_digest=current.receipt_digest,
+                    recovery_authorization_digest=lr.authorization_digest,
+                )
+    except AnchorEvidenceError:
+        return None
+    return None if transition_refusal(anchored, current, t) else t
+
+
 def assess(inputs: ReconciliationInputs) -> RecoveryAssessment:
     """Deterministic recovery assessment from independently read evidence.
     Pure: performs no I/O and changes nothing."""
@@ -1351,6 +1584,31 @@ def assess(inputs: ReconciliationInputs) -> RecoveryAssessment:
                     AUTH_UNDEFINED,
                 )
             )
+    ledger = inputs.ledger
+    if isinstance(ledger, LedgerEvidenceInvalid):
+        f.append(
+            Finding(
+                EVIDENCE_INVALID,
+                "ledger_evidence_invalid",
+                "investigate",
+                AUTH_UNDEFINED,
+            )
+        )
+    elif isinstance(ledger, AuthorityUnavailable):
+        f.append(
+            Finding(
+                AUTHORITY_UNAVAILABLE,
+                "ledger_evidence_unavailable",
+                "restore_authority_availability",
+            )
+        )
+    elif isinstance(ledger, VerifiedLedger):
+        if chain is not None:
+            f.extend(ledger_binding(chain, ledger))
+    elif inputs.production:
+        f.append(
+            Finding(UNKNOWN, "anchor_authenticity_unverified", "verify_ledger_evidence")
+        )
     if isinstance(db, DatabaseEvidence) and isinstance(reg, RegisterEvidence):
         f.extend(_database_vs_register(db, reg))
 
@@ -1405,6 +1663,11 @@ def assess(inputs: ReconciliationInputs) -> RecoveryAssessment:
     limitations = LIMITATIONS + (
         ("synthetic_provider",) if vclass == "synthetic" else ()
     )
+    if isinstance(ledger, VerifiedLedger):
+        limitations += (
+            "anchor_records_bound_to_verified_ledger_evidence",
+            "execution_attestations_not_retained_in_ledger",
+        )
     return RecoveryAssessment(
         decision=decision,
         findings=tuple(f),

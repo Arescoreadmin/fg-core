@@ -27285,6 +27285,42 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - Request scaling measured. The sequential-read latency ceiling is recorded as an operational blocker before production reliance.
   - Offline `terraform validate` from the reviewed provider cache was refused by session policy and is required before C2.3C.
 
+## 2026-12-10 — feat(release-authority): C2.3B canonical migrator integration and authenticated recovery continuity (FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3)
+
+- **Authorization:** `check_customer_one_roadmap.py --work-item FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001` → AUTHORIZED. The D-4 Stage C2.3 amendment (#984) names C2.3B. The stage label is BLOCKED by design. C2.3C is not authorized.
+- **Change:**
+  - `api/schema_migrator.py`: continuity gate before admission, recovery, reconciliation and bootstrap; every register mutation anchored; register head re-checked under the lock; reconcile anchor catch-up; explicit provider construction.
+  - `api/release_continuity.py` (new): providers, canonical ledger verification, evidence assembly.
+  - `api/release_anchor.py`: ledger binding, catch-up derivation, additive `ledger` input, `accept_restored` correction.
+  - `api/release_anchor_s3.py`: bounded-concurrency exhaustive reads.
+  - Tests: unit suite, integrated PostgreSQL 16/18 suite, concurrency tests; the C2.2 "no wiring" test replaced by the canonical-construction invariant.
+  - `INV-RELEASE-CONTINUITY-INTEGRATION-001`; design doc `docs/security/FG_PRODUCTION_RELEASE_AUTHORITY_001C2_3B.md`.
+- **Defects found and fixed:**
+  - C2.2 `recover_accept_restored` required a strictly lower sequence and refused the migrator's own signed recovery receipt when a restore lost exactly one receipt.
+  - The anchor authenticity gap (C2.3A verdict B) is closed by binding to signed ledger evidence. A forged recovery record that C2.2 alone assessed as CONSISTENT is now refused.
+- **Workflow change (called out):** `.github/workflows/ci.yml` adds `tests/test_release_continuity_postgres.py` to the PostgreSQL 16 and 18 proof lanes (additive). Required because the `migrations-replay` invariant proof needs every enforcing test on both majors.
+- **Local environment note:** the PostgreSQL release-authority suites expect a cluster whose superuser is `fg_user` (as in CI). Against a cluster without that role, `test_runtime_role_cannot_touch_release_authority_or_the_ledger` fails on unmodified main too (22023 instead of 42501). Pre-existing; local campaigns mirror CI.
+- **Not changed:** migrations, contracts, dependencies, deployment. Production NOT_VERIFIED; commercial gate NO_GO; I-4 NOT AUTHORIZED.
+
+- **Addendum (C2.3B mutation and validation):**
+  - Second contract defect: the anchor accepted only v4 release ids, so the executor's uuid5 trust-update id made every governed trust update unanchorable. The anchor now accepts v4 and v5.
+  - Four surviving mutants were real coverage gaps and are now killed by new tests. Two (B15, B22) are documented equivalent mutants.
+  - Pre-existing, registered separately: trust update with an execution attestor fails `execution_attestation_failed` on main `17af865f7`.
+  - Local campaign note: `test_migrations_postgres_replay_safe` needs a fresh cluster per campaign, as in CI.
+
+- **Remediation pass (founder HOLD):**
+  - Fixed D1: trust-update execution attestation (executed-release-id grammar).
+  - Fixed D2: recovery approvals verified under the receipt-bound historical policy.
+  - Fixed D3: distinct, separately assumed writer roles; the Terraform trust bound to session names.
+  - Verified D4: worker lifecycle after the deadline.
+  - Fixed D5: bounded diagnostics.
+  - Fixed D6: SDK transitive closure pinned.
+  - Proven D7: equivalent mutants (exhaustive and implication evidence).
+  - Verified D11: read-only verifier role.
+  - BLOCKED by authority: D8 execution-attestation retention (migration allocation) and D9 migrator image isolation (deployment packaging).
+  - BLOCKED by environment: D10 Terraform validate.
+  - Design doc §14.
+
 ## 2026-12-10 — chore(roadmap): FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 — Stage C2.3B closeout amendment (authority only)
 
 - **Authorization:** founder direction "PR #987 Final Engineering Excellence Closeout" (2026-12-10) authorizes preparing the bounded amendment for D8 and D9 (with D10). `check_customer_one_roadmap.py --work-item FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001` → AUTHORIZED.
@@ -27297,6 +27333,11 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - D9: a dedicated migrator image and SDK profile; not published, deployed or activated; Railway unchanged; the API image loses the SDK at its next build from main.
   - D10: non-mutating Terraform validation only.
   - Plus header comment, program note, Level-2 note, ROADMAP row and bounded-scope test assertions. No new directive; no gap status change.
+- **Update 2026-12-11 (after #987 merged as `49aa822e0`):**
+  - Merged main into this branch (no force-push).
+  - The scope no longer says "PR #987 only". D8 and D9 go into one follow-up bounded draft PR, which also carries the C2.3B §12 corrections.
+  - 0219 re-verified free on main and every open PR.
+  - The ROADMAP row for #987 is marked MERGED.
 - **Containment evidence:**
   - Railway `api` builds the root `Dockerfile` from main (`checkSuites: false`; existing behaviour under incident containment).
   - No Railway service references a migrator Dockerfile.

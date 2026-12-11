@@ -231,12 +231,15 @@ next_sequence:
       Stage C2.3B closeout amendment (founder direction 2026-12-10, "PR #987 Final Engineering
       Excellence Closeout"; effective only on the founder-approved merge of this amendment;
       Freeze Law criteria (1) and (3) as above: durable execution evidence and an isolated
-      migrator are prerequisites of governed production release): implemented in the existing
-      PR #987 only. D8: execution-attestation persistence and historical verification, with the
-      required internal release-ledger contract changes, through ONE additive migration
-      allocated 0219 (next free number, verified 2026-12-10 against main and every open pull
-      request) creating an append-only fg_release_authority.execution_attestations table bound
-      to the receipt chain, with migrator-only write and read-only verifier grants and no
+      migrator are prerequisites of governed production release): PR #987 merged 2026-12-11 as
+      49aa822e0 without D8 or D9, so they are implemented in ONE follow-up bounded draft pull
+      request, never merged automatically, which also carries the C2.3B section 12 corrections
+      (interrupted-bootstrap recovery gating and pre-ledger recovery classification). D8:
+      execution-attestation persistence and historical verification, with the required
+      internal release-ledger contract changes, through ONE additive migration
+      allocated 0219 (next free number, verified 2026-12-10 and again 2026-12-11 against main
+      and every open pull request) creating an append-only
+      fg_release_authority.execution_attestations table bound to the receipt chain, with migrator-only write and read-only verifier grants and no
       runtime access; historical migrations unchanged. D9: a dedicated migrator image (a new
       migrator Dockerfile with the canonical migrator entry point and a migrator-only AWS SDK
       dependency profile reusing the reviewed pins), removal of that SDK from the ordinary API
