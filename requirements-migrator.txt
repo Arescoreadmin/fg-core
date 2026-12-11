@@ -19,9 +19,9 @@
 # tests/test_release_continuity.py::test_migrator_profile_matches_shared_pins).
 #
 # Database and signed-evidence verification
-sqlalchemy==2.1.9
-psycopg[binary]==3.3.9
-psycopg-binary==3.3.9
+sqlalchemy==2.1.10
+psycopg[binary]==3.3.10
+psycopg-binary==3.3.10
 sqlparse==0.6.1
 cryptography==50.0.2
 cffi==2.1.1
