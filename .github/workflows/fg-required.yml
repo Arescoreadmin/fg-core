@@ -99,6 +99,11 @@ jobs:
           .venv/bin/python -m pip_audit \
             -r requirements.txt \
             2>&1 | tee artifacts/fg-required/pip-audit.txt
+          # C2.3B D9: the dedicated migrator image's complete closure
+          # (the only production profile that carries the AWS SDK)
+          .venv/bin/python -m pip_audit \
+            -r requirements-migrator.txt \
+            2>&1 | tee artifacts/fg-required/pip-audit-migrator.txt
 
       - name: Run required-tests gate resolution tests
         shell: bash

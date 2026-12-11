@@ -1,0 +1,104 @@
+# syntax=docker/dockerfile:1
+#
+# Dedicated schema-migrator image (FG-PRODUCTION-RELEASE-AUTHORITY C2.3B
+# closeout, D9).
+#
+# Built and verified locally only. It is NOT published, deployed or
+# activated: no workflow, Make target or Railway service references this
+# file (make docker-build / docker-push build only the root Dockerfile and
+# supervisor-sidecar). Activating it needs its own founder authorization.
+#
+# What it contains:
+#   * the complete, exactly pinned closure in requirements-migrator.txt,
+#     installed with --no-deps and checked with pip check (nothing resolved
+#     at build time; an incomplete closure fails the build);
+#   * only the source files `python -m api.schema_migrator` imports (pinned by
+#     tests/test_migrator_image_spec.py against the static import closure)
+#     and the migration files. No web framework, ASGI server, API routers or
+#     identity worker: this image cannot serve traffic.
+#
+# Runtime: unprivileged fixed UID, no shell login, read-only friendly (no
+# bytecode writes), the canonical migrator as the only entry point, and
+# FG_DB_EXECUTION_MODE=migrator (the API refuses to serve in that mode).
+# All authority configuration (database URL, trust roots, providers) is
+# supplied at run time and validated fail-closed by the migrator itself.
+
+ARG PYTHON_IMAGE=python:3.12-slim@sha256:43e4d702bbfe3bd6d5b743dc571b67c19121302eb172951a9b7b0149783a1c21
+
+FROM ${PYTHON_IMAGE} AS deps
+ENV PIP_DISABLE_PIP_VERSION_CHECK=on \
+    PIP_NO_CACHE_DIR=on \
+    PYTHONDONTWRITEBYTECODE=1
+COPY requirements-migrator.txt /tmp/requirements-migrator.txt
+RUN python -m venv /opt/migrator \
+ && /opt/migrator/bin/pip install --no-deps --only-binary=:all: \
+        -r /tmp/requirements-migrator.txt \
+ && /opt/migrator/bin/pip check
+# neither the migrator environment nor the base interpreter keeps an
+# installer at run time
+RUN /opt/migrator/bin/python -m pip uninstall -y pip
+
+FROM ${PYTHON_IMAGE} AS runtime
+RUN useradd --system --uid 10001 --user-group --no-create-home \
+        --home-dir /nonexistent --shell /usr/sbin/nologin migrator \
+ && python -m pip uninstall -y pip
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
+    PATH=/opt/migrator/bin:/usr/local/bin:/usr/bin:/bin \
+    FG_DB_EXECUTION_MODE=migrator
+COPY --from=deps /opt/migrator /opt/migrator
+WORKDIR /app
+# BEGIN migrator source closure (tests/test_migrator_image_spec.py)
+COPY api/__init__.py api/db.py api/db_migrations.py api/db_models.py \
+     api/db_models_actor_attribution.py api/db_models_ai_vendor_governance.py \
+     api/db_models_alerting.py api/db_models_billing.py api/db_models_cgct.py \
+     api/db_models_clm.py api/db_models_control_effectiveness.py \
+     api/db_models_control_effectiveness_explainability.py \
+     api/db_models_control_registry.py api/db_models_cp_v2.py \
+     api/db_models_drift.py api/db_models_engagement_portal.py \
+     api/db_models_evidence_authority.py \
+     api/db_models_evidence_freshness_authority.py \
+     api/db_models_external_ai_risk.py api/db_models_field_assessment.py \
+     api/db_models_framework_authority.py \
+     api/db_models_freshness_score_history.py \
+     api/db_models_governance_adaptive_intelligence.py \
+     api/db_models_governance_asset_candidates.py \
+     api/db_models_governance_assets.py api/db_models_governance_chain.py \
+     api/db_models_governance_decision.py api/db_models_governance_graph.py \
+     api/db_models_governance_intelligence.py \
+     api/db_models_governance_learning.py \
+     api/db_models_governance_optimization.py \
+     api/db_models_governance_orchestration.py \
+     api/db_models_governance_portal.py api/db_models_governance_promotion.py \
+     api/db_models_governance_report.py api/db_models_governance_reporting.py \
+     api/db_models_governance_workflows.py api/db_models_identity.py \
+     api/db_models_identity_assurance.py api/db_models_monitoring.py \
+     api/db_models_msp.py api/db_models_notifications.py \
+     api/db_models_portal.py api/db_models_portal_remediation.py \
+     api/db_models_principal.py api/db_models_qtb.py \
+     api/db_models_questionnaire.py api/db_models_remediation.py \
+     api/db_models_remediation_authority.py \
+     api/db_models_remediation_effectiveness.py \
+     api/db_models_report_authority.py api/db_models_risk_acceptance.py \
+     api/db_models_risk_governance.py api/db_models_simulation.py \
+     api/db_models_subscriptions.py api/db_models_tim.py \
+     api/db_models_timeline.py api/db_models_timeline_authority.py \
+     api/db_models_trust_arc.py api/db_models_verification_authority.py \
+     api/db_models_verification_bundle.py api/release_anchor.py \
+     api/release_anchor_s3.py api/release_continuity.py api/release_protocol.py \
+     api/release_register_dynamodb.py api/release_state.py \
+     api/schema_authority.py api/schema_migrator.py api/signed_artifacts.py \
+     /app/api/
+COPY api/config/__init__.py api/config/env.py api/config/paths.py \
+     api/config/settings.py \
+     /app/api/config/
+COPY services/framework_authority/__init__.py \
+     services/framework_authority/schemas.py \
+     /app/services/framework_authority/
+# END migrator source closure
+COPY migrations/postgres/ /app/migrations/postgres/
+RUN chmod -R a-w,a+rX /app
+USER 10001:10001
+ENTRYPOINT ["python", "-m", "api.schema_migrator"]
+CMD ["--status"]

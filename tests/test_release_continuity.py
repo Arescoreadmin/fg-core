@@ -808,8 +808,26 @@ def test_identity_worker_never_imports_the_sdk_or_release_providers() -> None:
     assert json.loads(out.stdout.strip().splitlines()[-1]) == []
 
 
-def test_sdk_closure_is_pinned_exactly() -> None:
-    req = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text()
+_SDK = ("boto3", "botocore", "s3transfer", "jmespath", "python-dateutil", "six")
+
+
+def _pins(path: str) -> dict[str, str]:
+    import re
+
+    out: dict[str, str] = {}
+    root = Path(__file__).resolve().parents[1]
+    for line in (root / path).read_text().splitlines():
+        line = line.split("#", 1)[0].strip()
+        m = re.match(r"^([A-Za-z0-9_.-]+)(\[[^\]]*\])?\s*([=<>!~].*)?$", line)
+        if line and not line.startswith("-") and m:
+            out[re.sub(r"[-_.]+", "-", m.group(1)).lower()] = (m.group(3) or "").strip()
+    return out
+
+
+def test_sdk_closure_is_pinned_exactly_in_the_migrator_profile_only() -> None:
+    """D9: the AWS SDK closure is pinned exactly in requirements-migrator.txt
+    and appears in no API or identity-worker runtime profile."""
+    mig = _pins("requirements-migrator.txt")
     for pin in (
         "boto3==1.44.22",
         "botocore==1.44.22",
@@ -818,7 +836,29 @@ def test_sdk_closure_is_pinned_exactly() -> None:
         "python-dateutil==2.9.0.post0",
         "six==1.17.0",
     ):
-        assert f"\n{pin}\n" in f"\n{req}\n", pin
+        name, version = pin.split("==")
+        assert mig[name] == f"=={version}", pin
+    for runtime in (
+        "requirements.txt",
+        "requirements-shared.txt",
+        "admin_gateway/requirements.txt",
+    ):
+        assert not set(_SDK) & set(_pins(runtime)), runtime
+
+
+def test_migrator_profile_is_a_complete_exactly_pinned_closure() -> None:
+    """Every entry is an exact pin (the image installs with --no-deps and
+    runs pip check), and no application-server package is present."""
+    mig = _pins("requirements-migrator.txt")
+    assert mig and all(v.startswith("==") and "," not in v for v in mig.values()), mig
+    assert not {"fastapi", "starlette", "uvicorn", "gunicorn", "httpx"} & set(mig)
+
+
+def test_migrator_profile_matches_shared_pins() -> None:
+    """No drift between the migrator image and the platform pins it shares."""
+    mig, shared = _pins("requirements-migrator.txt"), _pins("requirements-shared.txt")
+    for name in set(mig) & set(shared):
+        assert mig[name] == shared[name], name
 
 
 # -- equivalent-mutant evidence (C2.3B mutation B22, B15) -------------------------

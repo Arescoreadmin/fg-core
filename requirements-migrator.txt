@@ -1,0 +1,45 @@
+# Dedicated migrator dependency profile (FG-PRODUCTION-RELEASE-AUTHORITY
+# C2.3B closeout, D9). Dockerfile.migrator installs it with
+# `pip install --no-deps` followed by `pip check`: this file is the COMPLETE
+# closure, every package pinned exactly, so the image build resolves nothing
+# and an incomplete closure fails the build.
+#
+# Scope: what `python -m api.schema_migrator` imports (static closure of
+# api.schema_migrator, its lazily imported modules and the ORM model modules
+# construct_schema loads with importlib; verified in the built image), and
+# nothing else: no web framework, ASGI server or application runtime
+# packages.
+#
+# The AWS SDK lives ONLY here. The API image (requirements.txt) and the
+# identity-worker image (admin_gateway/requirements.txt) do not install it.
+# Development and CI install this profile through requirements-dev.txt so
+# the provider tests run; the production pip-audit gate audits it.
+#
+# Pins shared with requirements-shared.txt must stay identical (enforced by
+# tests/test_release_continuity.py::test_migrator_profile_matches_shared_pins).
+#
+# Database and signed-evidence verification
+sqlalchemy==2.1.9
+psycopg[binary]==3.3.9
+psycopg-binary==3.3.9
+sqlparse==0.6.1
+cryptography==50.0.2
+cffi==2.1.1
+pycparser==3.12
+typing-extensions==4.16.0
+# ORM model modules imported by construct_schema (services/framework_authority
+# schemas use pydantic models)
+pydantic==2.14.4
+pydantic-core==2.50.5
+annotated-types==0.8.0
+typing-inspection==0.4.5
+# Release-authority providers (api/release_register_dynamodb.py,
+# api/release_anchor_s3.py; imported lazily by their connect() only).
+# Reviewed 2026-12-10: pip-audit clean. The SDK family moves in lockstep.
+boto3==1.44.22
+botocore==1.44.22
+s3transfer==0.19.3
+jmespath==1.1.0
+python-dateutil==2.9.0.post0
+six==1.17.0
+urllib3==2.8.0
