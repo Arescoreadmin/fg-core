@@ -936,6 +936,8 @@
       lane: "fg-fast"
     - test_nodeid: "tests/test_release_continuity.py::test_unreadable_attestation_store_is_never_treated_as_empty"
       lane: "fg-fast"
+    - test_nodeid: "tests/security/test_release_authority.py::test_retain_execution_attestation_is_evidence_retention_only"
+      lane: "fg-fast"
     - test_nodeid: "tests/test_release_continuity_postgres.py::test_successful_execution_retains_a_verified_attestation"
       lane: "migrations-replay"
     - test_nodeid: "tests/test_release_continuity_postgres.py::test_attestation_persistence_failure_is_explicit_and_recoverable"

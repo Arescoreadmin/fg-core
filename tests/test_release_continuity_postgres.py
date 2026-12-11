@@ -1037,6 +1037,34 @@ def _rows(g: AGov) -> list[tuple[Any, ...]]:
         eng.dispose()
 
 
+def _authority_state(g: AGov) -> dict[str, Any]:
+    """Every authority the retain operation must leave untouched."""
+    eng = create_engine(g.cl.su(g.db), poolclass=NullPool, future=True)
+    try:
+        with eng.connect() as c:
+            state: dict[str, Any] = {
+                t: c.execute(
+                    text(
+                        f"SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), ''))"
+                        f" FROM fg_release_authority.{t} x"
+                    )
+                ).scalar()
+                for t in ("releases", "receipts", "revocations", "trust_policies")
+            }
+            state["execution_attestations"] = c.execute(
+                text("SELECT count(*) FROM fg_release_authority.execution_attestations")
+            ).scalar()
+            state["schema_migrations"] = c.execute(
+                text("SELECT count(*) FROM schema_migrations")
+            ).scalar()
+    finally:
+        eng.dispose()
+    state["register_head"] = g.register.head(g.database_id)
+    state["register_security"] = g.register.security_state(g.database_id)
+    state["anchor_records"] = [r.digest for r in g.records()]
+    return state
+
+
 def _retain(g: AGov, doc: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     with g.migrations():
         return run(
@@ -1128,8 +1156,15 @@ def test_attestation_persistence_failure_is_explicit_and_recoverable(
     a = _consistent(agov)  # continuity is unaffected: register and anchor agree
     assert "unattested_ledger_receipts_present" in a.limitations
     doc = ev["execution_attestation"]
+    before = _authority_state(agov)
     code, rv = _retain(agov, doc)
     assert (code, rv["execution_evidence_retention"]) == (0, "retained"), rv
+    # authority boundary: exactly one evidence row; nothing else changes
+    after = _authority_state(agov)
+    assert (
+        after.pop("execution_attestations") == before.pop("execution_attestations") + 1
+    )
+    assert after == before
     code, rv = _retain(agov, doc)  # idempotent
     assert (code, rv["execution_evidence_retention"]) == (0, "already_retained"), rv
     assert [r[0] for r in _rows(agov)] == [1, 2]
