@@ -9864,6 +9864,7 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - Migration 0219: append-only `fg_release_authority.execution_attestations`, bound to its receipt (foreign key, CHECK constraints on signed claims, binding trigger). No runtime access.
 - The migrator retains each verified execution attestation after commit. Partial outcomes are explicit (exit 7, `result=committed`). `--retain-execution-attestation` recovers a lost write after re-verifying the whole ledger. It never signs or back-fills.
 - Historical verification reads retained attestations. A signer revoked at issuance invalidates an attestation; one revoked later is reported. An attestation must be signed within its policy's window of the execution (no back-fill).
+- Revoked key material takes its earliest revocation across every id that listed it. Before this, material aliased under another id kept its latest revocation time and could sign valid-looking history (pre-existing; approvals and attestations).
 - Dedicated migrator image (`Dockerfile.migrator`, `requirements-migrator.txt`). The AWS SDK leaves the API image.
 - Interrupted-bootstrap recovery is gated, and pre-ledger recovery is classified (section 15 corrections).
 - **Workflow change:** `fg-required.yml` pip-audit also audits `requirements-migrator.txt` (fail-closed).

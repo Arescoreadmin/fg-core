@@ -27363,5 +27363,7 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - The SDK leaves `requirements.txt`.
   - The artifact-level run found the ORM models `construct_schema` loads through `importlib` (missed by static import analysis). The image spec test now follows them.
 - **Workflow change:** `fg-required.yml` pip-audit also audits `requirements-migrator.txt`. `make pip-audit` and `make venv` (DEPS_INPUTS) include it.
+- **Mutation C02 finding:** the attestation key-id revocation check survived. Source analysis showed it was not equivalent: revoked key material kept its LATEST revocation time (last write wins in effective-time order), so material aliased under another id and revoked earlier still verified. This is pre-existing and affects approvals as well. Fixed with `revoked_material_times` (earliest revocation). Evidence: PG reproduction that fails before the fix, an exhaustive invariant test, and supplemental mutants.
+- **Mutation:** 57 mutants, 54 detected, 3 survived (B15 and B22 equivalent; C02 led to the fix and is equivalent on the fixed tree).
 - **D10:** not executed. Session policy refused it twice before, so it was not repeated. The provider-cache `h1:` hash matches the lock file; the founder-side procedure is in design §16.4.
 - **Not changed:** API contracts, deployment, Railway, production state. The migrator image is not published.

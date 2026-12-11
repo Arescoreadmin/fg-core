@@ -468,6 +468,19 @@ rules added by the closeout:
   before, and its maximum validity after, the receipt's database-clock
   `finished_at`. A key holder cannot back-fill an old receipt later.
 
+- **Revoked key material takes its earliest revocation** (pre-existing
+  defect, found while evaluating mutation C02; affects approvals and
+  attestations). The fingerprint map kept the *last* revocation read, which in
+  effective-time order is the latest. Material listed under two ids (an
+  alias, or a rotation that relabels a key) and revoked under one id before
+  issuance could sign valid-looking history until its later revocation under
+  the other id. The state is reachable: recording the later-effective
+  revocation first keeps the ledger valid, so the gate admits the backdated
+  one. `revoked_material_times` now keeps the earliest revocation of any id
+  that ever listed the material, so a revoked id always implies revoked
+  material at or before the same time. Both checks are kept (defence in
+  depth).
+
 An unreadable store, a row for an unknown receipt and any verification
 failure make the ledger evidence invalid (fail closed). Each receipt is
 classified `attested` or `unattested`; the assessment lists
@@ -559,3 +572,51 @@ grep h1: "$S/.terraform.lock.hcl"   # the provider hash line, unchanged by init
 Evidence that closes D10: both outputs with exit codes 0, the provider hash
 line, and the commit. No plan, apply, backend or credentials. Until then A17
 is not met and C2.3C stays gated on it.
+
+### 16.5 Mutation assurance (closeout)
+
+Campaign of 57 mutants (the 32 earlier B/R mutants plus C01–C19 and D01–D06)
+on `cc412cefa`, PostgreSQL 16, kill = pytest exit 1 only. Baseline 410
+passed; every mutant applied once; sources restored and hash-checked;
+post-restore 410 passed. **54 detected, 3 survived (B15, B22, C02)**, no
+infrastructure errors.
+
+- **B15, B22:** equivalent, as proven earlier (section 13). Their evidence
+  tests still run in the suite. The recover-gate change (section 15) adds a
+  branch only when the mutated condition is false and always supplies the
+  recovery document, so the B15 implication still applies.
+- **C02** (attestation key-id revocation check removed): **not equivalent on
+  that tree**. With aliased key material and the last-write-wins mapping,
+  only the id check rejected an attestation signed after its material was
+  revoked. That exposed the defect corrected above. On the fixed tree
+  (`d35710a96`) a supplemental run gives: C02 survives; C02b (both checks
+  removed), C21 (fix reverted) and C02+C21 are detected. Source-level
+  argument: the receipt policy is a chain member that lists the signing id,
+  so its material fingerprint is in `revoked_material_times` at or before the
+  id's revocation time; both conditions share one branch and one reason, so
+  removing the id check cannot change any decision. The exhaustive test
+  `test_revoked_id_implies_revoked_material_over_every_chain_shape` (1–3
+  policy chains, aliasing, rotation, relabelling, root reuse, every
+  revocation time and order) fails under the old rule.
+
+Raw detection 54/57 (94.7%). Equivalence-adjusted: 54/56 = 96.4% with C02
+counted as an original-tree survivor that led to a correction, or 54/54 of
+non-equivalent mutants on the fixed tree (B15, B22 and C02 proven
+equivalent there).
+
+### 16.6 Local performance (synthetic)
+
+PostgreSQL 16 on the workstation, in-memory anchor, 30 releases each. Not
+AWS latency.
+
+| Measure | With attestor | Without |
+|---|---|---|
+| apply p50 | 0.281 s | 0.276 s |
+| attestation insert p50 / max | 0.86 / 1.26 ms | n/a |
+| historical verification, 31 receipts | 42.2 ms | 26.2 ms |
+| verification peak memory | 578 KiB | 431 KiB |
+
+Retained document size is about 1.27 KB. Historical verification is linear,
+about +0.52 ms per attested receipt (about +5 s per gate at 10,000
+receipts). No checkpointing exists; adding it would need an evidenced
+requirement and separate authorization.
