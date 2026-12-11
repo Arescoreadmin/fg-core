@@ -25,6 +25,11 @@ authority_file: "docs/plans/customer_one_verified_governance_roadmap_20260910.md
 # specifications) and C2.3B (canonical migrator integration, synthetic end-to-end proof).
 # C2.3C (procurement, provisioning, real-service testing, retention activation) is NOT
 # authorized. Not a new directive; no other entry changes.
+# FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 Stage C2.3B closeout amendment (2026-12-10, founder
+# direction "PR #987 Final Engineering Excellence Closeout", effective on founder-approved merge):
+# the D-4 scope names D8 (execution-attestation retention, migration 0219), D9 (dedicated migrator
+# image and migrator-only SDK profile) and D10 (non-mutating Terraform static validation). No
+# production migration, image deployment, Railway change or AWS provisioning. Not a new directive.
 customer_one_program: "customer_one/customer_one_program.yaml"
 customer_one_gap_register: "customer_one/customer_one_gap_register.json"
 phase: "Identity Platform Completion → First Paying Client"
@@ -223,6 +228,28 @@ next_sequence:
       NOT authorized: AWS procurement or account creation, IAM provisioning, DynamoDB table or
       S3 bucket creation, Terraform apply, real-service testing, retention activation and any
       production execution each need their own founder authorization.
+      Stage C2.3B closeout amendment (founder direction 2026-12-10, "PR #987 Final Engineering
+      Excellence Closeout"; effective only on the founder-approved merge of this amendment;
+      Freeze Law criteria (1) and (3) as above: durable execution evidence and an isolated
+      migrator are prerequisites of governed production release): implemented in the existing
+      PR #987 only. D8: execution-attestation persistence and historical verification, with the
+      required internal release-ledger contract changes, through ONE additive migration
+      allocated 0219 (next free number, verified 2026-12-10 against main and every open pull
+      request) creating an append-only fg_release_authority.execution_attestations table bound
+      to the receipt chain, with migrator-only write and read-only verifier grants and no
+      runtime access; historical migrations unchanged. D9: a dedicated migrator image (a new
+      migrator Dockerfile with the canonical migrator entry point and a migrator-only AWS SDK
+      dependency profile reusing the reviewed pins), removal of that SDK from the ordinary API
+      and identity-worker dependency profiles, reproducible builds, image dependency
+      inventory, vulnerability scanning and local or existing-CI build verification. The
+      migrator image is not published, not deployed and not activated; Railway configuration
+      is unchanged; the API image built from main after merge no longer contains the SDK.
+      D10: non-mutating Terraform static validation only (terraform init -backend=false from a
+      reviewed, lockfile-hash-verified provider source, then terraform validate; no backend,
+      credentials, plan or apply). NOT authorized by this amendment: executing migration 0219
+      or any migration in production, production image deployment or migrator activation,
+      Railway configuration changes, AWS procurement, provisioning or real-service testing
+      (C2.3C stays NOT authorized), production credential or role changes.
     merge_preconditions:
       - "No automatic merge; founder approval required"
       - "Customer-one program and roadmap checks pass"
