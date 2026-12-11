@@ -1147,8 +1147,34 @@ def test_conflicting_or_forged_attestations_are_never_retained(agov: AGov) -> No
         payload,
         issued_at=rp.utc(_parse_ts(payload["issued_at"]) + timedelta(seconds=5)),
     )
-    code, rv = _retain(agov, sign(rp.EXECUTION_ATTESTATION, later, agov.trust.executor))
+    other = sign(rp.EXECUTION_ATTESTATION, later, agov.trust.executor)
+    code, rv = _retain(agov, other)
     assert (code, rv["code"]) == (7, "execution_attestation_conflict"), rv
+    # each layer refuses the conflict on its own: the canonical verifier...
+    eng = create_engine(agov.cl.su(agov.db), poolclass=NullPool, future=True)
+    try:
+        with eng.connect() as c:
+            led = rc.verified_ledger(
+                c,
+                pinned_root_fingerprints=frozenset({agov.trust.root.fingerprint}),
+                environment=agov.trust.environment,
+                candidate_attestations={ev["receipt_digest"]: other},
+            )
+            assert led == ra.LedgerEvidenceInvalid("execution_attestation_conflict")
+            # ...and the insert, which never overwrites a retained document
+            import api.schema_migrator as sm
+
+            with pytest.raises(sm.MigratorRefusal) as exc:
+                sm._insert_attestation(
+                    c,
+                    rp.parse_envelope(other, rp.EXECUTION_ATTESTATION),
+                    other,
+                    ev["receipt_digest"],
+                )
+            assert exc.value.code == "execution_attestation_conflict"
+            c.rollback()
+    finally:
+        eng.dispose()
     # signed long after the execution it claims to witness (a back-fill)
     late = dict(
         payload,
@@ -1428,3 +1454,38 @@ def test_execution_key_revoked_before_issuance_invalidates_the_ledger(
     assert isinstance(led, ra.LedgerEvidenceInvalid), led
     a = agov.assess()
     assert a.decision != ra.CONSISTENT
+
+
+def test_anchor_refusal_decides_the_exit_when_attestation_also_fails(
+    agov: AGov, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finalize anchoring and the attestation both fail after commit: the
+    continuity refusal decides the exit (reconcile is required) and the
+    attestation outcome stays explicit in the evidence."""
+    import api.schema_migrator as sm
+
+    real, calls = sm._anchor_after, []
+
+    def anchor_after(*a: Any, **k: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 2:  # 1: reservation (before execution), 2: finalize
+            raise sm.MigratorRefusal(sm.EXIT_RECOVERY, "anchor_record_failed")
+        return real(*a, **k)
+
+    monkeypatch.setattr(sm, "_anchor_after", anchor_after)
+    with agov.migrations(NEXT):
+        appr, att, _ = agov.release()
+        code, ev = agov.apply(
+            appr,
+            att,
+            auth=agov.auth(
+                attestor=SyntheticExecutionAttestor(agov.trust.executor, fail=True)
+            ),
+        )
+    assert (code, ev["code"], ev["result"]) == (
+        7,
+        "anchor_record_failed",
+        "committed",
+    ), ev
+    assert ev["execution_attestation_code"] == "execution_attestation_failed"
+    assert ev["execution_authentication"] == "failed"

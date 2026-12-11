@@ -180,3 +180,19 @@ def test_nothing_publishes_deploys_or_runs_the_migrator_image() -> None:
                     r"pip_audit|-r requirements-migrator\.txt|DEPS_INPUTS", line
                 ) or line.strip().startswith("#"), (f, line)
                 assert "docker" not in line.lower(), (f, line)
+
+
+def test_dependency_security_gates_audit_the_migrator_profile() -> None:
+    """The SDK left requirements.txt, so the production pip-audit gates must
+    audit the migrator profile explicitly (fail-closed like the others)."""
+    wf = (ROOT / ".github/workflows/fg-required.yml").read_text()
+    assert re.search(r"pip_audit \\\n\s+-r requirements-migrator\.txt", wf), (
+        "fg-required"
+    )
+    mk = (ROOT / "Makefile").read_text()
+    target = mk.split("\npip-audit:", 1)[1].split("\n\n", 1)[0]
+    assert "-r requirements-migrator.txt" in target
+    assert (
+        "requirements-migrator.txt"
+        in mk.split("DEPS_INPUTS :=", 1)[1].split("\n", 1)[0]
+    )
