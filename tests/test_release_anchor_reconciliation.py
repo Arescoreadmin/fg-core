@@ -608,16 +608,21 @@ def test_anchored_security_document_must_remain_in_register(w: World) -> None:
     assert "anchor_security_document_unknown" in a.reasons
 
 
-def test_migrator_does_not_wire_the_anchor_and_no_sdk_is_imported() -> None:
-    """C2.2 adds no runtime path: the migrator neither imports nor constructs
-    an anchor (C2.3 wires it), and importing the module loads no cloud SDK."""
+def test_migrator_wires_the_anchor_only_through_canonical_construction() -> None:
+    """C2.3B wires the anchor into the canonical migrator. Providers are built
+    only by ``release_continuity.construct_providers`` (never by importing a
+    module), and importing the migrator and its continuity layer loads no
+    cloud SDK (C2.2 asserted no wiring at all; C2.3B replaces that)."""
     import subprocess
     import sys
 
-    src = (Path(__file__).parents[1] / "api" / "schema_migrator.py").read_text()
-    assert "release_anchor" not in src
+    root = Path(__file__).parents[1]
+    src = (root / "api" / "schema_migrator.py").read_text()
+    assert "construct_providers(e)" in src
+    assert src.count("connect(") == src.count("ctx.engine.connect(")
+    assert "release_anchor_s3" not in src and "release_register_dynamodb" not in src
     code = (
-        "import sys, api.release_anchor; "
+        "import sys, api.release_anchor, api.release_continuity, api.schema_migrator; "
         "print(sorted(m for m in sys.modules if m.split('.')[0] in "
         "('boto3','botocore','aiobotocore','google','azure')))"
     )
@@ -626,7 +631,7 @@ def test_migrator_does_not_wire_the_anchor_and_no_sdk_is_imported() -> None:
         capture_output=True,
         text=True,
         check=True,
-        cwd=Path(__file__).parents[1],
+        cwd=root,
     )
     assert out.stdout.strip() == "[]"
 

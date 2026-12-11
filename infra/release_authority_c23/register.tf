@@ -54,6 +54,15 @@ data "aws_iam_policy_document" "register_trust" {
       type        = "AWS"
       identifiers = [var.migrator_principal_arn]
     }
+
+    # C2.3B: this role is assumable only under its own purpose-specific
+    # session name (api/release_continuity.py); the migrator assumes the
+    # register writer and the anchor writer as separate sessions
+    condition {
+      test     = "StringEquals"
+      variable = "sts:RoleSessionName"
+      values   = ["fg-release-register-writer"]
+    }
   }
 }
 

@@ -186,6 +186,14 @@ def load_document(path: str | Path) -> dict[str, Any]:
 _UUID = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 )
+# Release ids as the canonical executor records them (receipts, execution
+# attestations, the recovery anchor): a signed approval's RFC 4122 v4 id, or
+# the deterministic v5 id the migrator gives a governed trust update
+# (uuid5(NAMESPACE_URL, "fg-trust-update:" + successor digest)). Signed
+# approvals themselves stay v4-only (``_UUID``).
+EXECUTED_RELEASE_ID = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+)
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -520,7 +528,9 @@ def _validate_payload(kind: str, p: Any) -> dict[str, Any]:
         _str(p["receipt_digest"], "receipt_digest", _DIGEST)
         _int(p["receipt_sequence"], "receipt_sequence", 1, 2**62)
         _str(p["database_id"], "database_id", _DIGEST)
-        _str(p["release_id"], "release_id", _UUID)
+        # C2.3B: a trust update's executed release id is the executor's v5 id
+        # (v4-only made every trust-update execution attestation invalid)
+        _str(p["release_id"], "release_id", EXECUTED_RELEASE_ID)
         _str(p["attempt_id"], "attempt_id", _UUID)
         _opt(p["artifact_digest"], _str, "artifact_digest", _DIGEST)
         ex = _obj(p["executor"], "executor", ("identity", "run_id"))
@@ -1186,6 +1196,13 @@ def verify_receipt_chain(
                         raise _fail("receipt_trust_policy_unknown", f"sequence {i}")
                     if receipt_policy is not None and receipt_policy is not policy:
                         raise _fail("receipt_scope_mismatch", f"policy at {i}")
+                elif kind == RECOVERY_APPROVAL and receipt_policy is not None:
+                    # C2.3B: a recovery approval names no policy version; its
+                    # historical trust context is the policy the migrator
+                    # admitted it under, which the v2 receipt binds. Verifying
+                    # it under the LATEST policy made a legitimate rotation
+                    # turn authentic recovery history into invalid evidence.
+                    policy = receipt_policy
                 verify_signed(
                     env,
                     policy,

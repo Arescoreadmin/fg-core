@@ -129,8 +129,31 @@ def test_digest_is_domain_separated_from_release_protocol_digests() -> None:
 
 def test_patterns_match_release_protocol_grammar() -> None:
     assert ra.DIGEST_RE.pattern == rp._DIGEST.pattern
-    assert ra.UUID_RE.pattern == rp._UUID.pattern
     assert ra.IDENT_RE.pattern == rp._IDENT.pattern
+    assert ra.UUID_RE is rp.EXECUTED_RELEASE_ID  # one definition
+
+
+def test_release_ids_are_those_the_canonical_executor_produces() -> None:
+    """C2.3B: approvals carry v4 ids (release_protocol grammar); a governed
+    trust update uses the executor's deterministic v5 id. Every protocol id
+    is accepted, the v5 trust-update id is accepted, nothing else is."""
+    import uuid as _uuid
+
+    for _ in range(20):
+        v4 = str(_uuid.uuid4())
+        assert rp._UUID.match(v4) and ra.UUID_RE.match(v4)
+    tu = str(
+        _uuid.uuid5(_uuid.NAMESPACE_URL, "fg-trust-update:" + "sha256:" + "a" * 64)
+    )
+    assert ra.UUID_RE.match(tu) and not rp._UUID.match(tu)
+    assert rp.EXECUTED_RELEASE_ID.match(tu)
+    for bad in (
+        str(_uuid.uuid1()),
+        str(_uuid.uuid3(_uuid.NAMESPACE_URL, "x")),
+        "00000000-0000-0000-0000-000000000000",
+        str(_uuid.uuid4()).upper(),
+    ):
+        assert not ra.UUID_RE.match(bad), bad
 
 
 @pytest.mark.parametrize(
