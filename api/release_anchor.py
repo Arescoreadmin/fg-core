@@ -971,6 +971,12 @@ class LedgerReceipt:
     authorization_digest: str
     kind: str
     outcome: str
+    # D8: "attested" when a retained execution_attestation verified against
+    # this receipt under its historical trust policy; "unattested" when the
+    # ledger retains none (pre-0219 executions, failure and recovery receipts,
+    # attestor unavailable); "not_assessed" when the caller did not check.
+    # Historical classification only: never an authorization input.
+    execution_evidence: str = "not_assessed"
 
 
 @dataclass(frozen=True)
@@ -998,6 +1004,9 @@ class VerifiedLedger:
     recoveries: Mapping[str, LedgerRecovery]
     security_documents: frozenset[str]
     verified_by: str
+    # D8: "present" when the ledger's execution_attestations table (0219)
+    # exists and was read; "absent" when the schema predates it
+    attestation_store: str = "absent"
 
 
 @dataclass(frozen=True)
@@ -1677,10 +1686,17 @@ def assess(inputs: ReconciliationInputs) -> RecoveryAssessment:
         ("synthetic_provider",) if vclass == "synthetic" else ()
     )
     if isinstance(ledger, VerifiedLedger):
-        limitations += (
-            "anchor_records_bound_to_verified_ledger_evidence",
-            "execution_attestations_not_retained_in_ledger",
-        )
+        limitations += ("anchor_records_bound_to_verified_ledger_evidence",)
+        if ledger.attestation_store != "present":
+            limitations += ("execution_attestations_not_retained_in_ledger",)
+        else:
+            limitations += ("execution_attestations_verified_historical_only",)
+            if any(
+                r.execution_evidence != "attested" for r in ledger.receipts.values()
+            ):
+                # pre-0219, failure and recovery receipts carry no attestation;
+                # classified, never reported as execution-authenticated
+                limitations += ("unattested_ledger_receipts_present",)
         if chain is not None and any(
             r.transition.kind == RECOVER_MARK_FAILED
             and r.transition.receipt_digest is None

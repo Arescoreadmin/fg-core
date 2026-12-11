@@ -230,15 +230,59 @@ def construct_providers(env: Mapping[str, str]) -> Providers:
 # ---------------------------------------------------------------------------
 
 
+ATTESTATION_TABLE = "fg_release_authority.execution_attestations"
+STORE_PRESENT = "present"
+STORE_ABSENT = "absent"
+STORE_UNREADABLE = "unreadable"
+
+
+def attestation_store(conn: Any) -> str:
+    """Whether the ledger's execution-attestation table (0219) exists and this
+    session can read it. A database that predates 0219 is ``absent``; a
+    table this session cannot read is ``unreadable`` (never treated as
+    empty)."""
+    present = conn.execute(
+        text("SELECT to_regclass(:t) IS NOT NULL"), {"t": ATTESTATION_TABLE}
+    ).scalar()
+    if not present:
+        return STORE_ABSENT
+    readable = conn.execute(
+        text("SELECT has_table_privilege(:t, 'SELECT')"), {"t": ATTESTATION_TABLE}
+    ).scalar()
+    return STORE_PRESENT if readable else STORE_UNREADABLE
+
+
+def retained_attestations(conn: Any) -> dict[str, dict[str, Any]]:
+    """Retained execution attestations by receipt digest (read only)."""
+    return {
+        r[0]: dict(r[1])
+        for r in conn.execute(
+            text(
+                "SELECT receipt_digest, document FROM"
+                " fg_release_authority.execution_attestations"
+                " ORDER BY receipt_sequence"
+            )
+        )
+    }
+
+
 def verified_ledger(
     conn: Any,
     *,
     pinned_root_fingerprints: frozenset[str],
     environment: str,
+    candidate_attestations: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> VerifiedLedger | LedgerEvidenceInvalid:
     """Verify the ledger's signed evidence with the canonical model. Read
     only. Any verification failure is ``LedgerEvidenceInvalid`` (never an
-    exception, never partial evidence)."""
+    exception, never partial evidence).
+
+    D8: every retained execution attestation is verified with the receipt it
+    describes (signature under the receipt's historical trust policy by a
+    dedicated execution key not revoked at issuance; every signed claim equal
+    to the receipt). ``candidate_attestations`` (receipt digest -> document)
+    are verified the same way before the migrator retains them; one that
+    differs from an already retained attestation is a conflict."""
     from api.release_protocol import (
         RECOVERY_APPROVAL,
         REVOCATION,
@@ -283,10 +327,24 @@ def verified_ledger(
         )
     ]
     head = database_chain_head(conn)
+    store = attestation_store(conn)
+    if store == STORE_UNREADABLE:
+        return LedgerEvidenceInvalid("ledger_attestations_unreadable")
+    attestations = retained_attestations(conn) if store == STORE_PRESENT else {}
+    conflict = False
+    for d, doc in (candidate_attestations or {}).items():
+        # a candidate is verified in place of what is retained, so a forged
+        # document is reported as invalid, never as a recovery conflict
+        conflict = conflict or (d in attestations and attestations[d] != dict(doc))
+        attestations[d] = dict(doc)
+    if set(attestations) - {item["receipt_digest"] for item in receipts}:
+        return LedgerEvidenceInvalid("ledger_attestation_orphaned")
     if not policies:
         if receipts or revocations:
             return LedgerEvidenceInvalid("ledger_policy_chain_missing")
-        return VerifiedLedger(ChainHead(0, None), {}, {}, frozenset(), LEDGER_VERIFIER)
+        return VerifiedLedger(
+            ChainHead(0, None), {}, {}, frozenset(), LEDGER_VERIFIER, store
+        )
     documents = {r[0]: (r[1], r[2], dict(r[3])) for r in rows}
     approvals: dict[str, Any] = {}
     for item in receipts:
@@ -304,6 +362,7 @@ def verified_ledger(
             pinned_root_fingerprints=pinned_root_fingerprints,
             approvals=approvals,
             revocations=revocations,
+            attestations=attestations,
             expect_environment=environment,
         )
         chain = chain_policies(policies)
@@ -336,6 +395,7 @@ def verified_ledger(
                 rec["authorization_digest"],
                 kind,
                 rec["outcome"],
+                "attested" if item["receipt_digest"] in attestations else "unattested",
             )
     except ReleaseAuthorityError as exc:
         return LedgerEvidenceInvalid(exc.code)
@@ -343,12 +403,15 @@ def verified_ledger(
         return LedgerEvidenceInvalid("ledger_evidence_malformed")
     if verdict.get("head_digest") != head.receipt_digest:
         return LedgerEvidenceInvalid("ledger_head_mismatch")
+    if conflict:
+        return LedgerEvidenceInvalid("execution_attestation_conflict")
     return VerifiedLedger(
         head,
         out,
         recoveries,
         chain_digests | revocation_digests,
         LEDGER_VERIFIER,
+        store,
     )
 
 

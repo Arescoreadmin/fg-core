@@ -21,6 +21,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -178,13 +179,15 @@ class AGov(Gov):
         return code, ev
 
 
-def anchored_bootstrap(world: dict[str, Any], tmp: Path) -> AGov:
+def anchored_bootstrap(
+    world: dict[str, Any], tmp: Path, *, attest: bool = True
+) -> AGov:
     cl = world["cluster"]
     db = cl.create_db(template=world["t0213"])
     trust = Trust()
     reg = FileReplayRegister(tmp / f"register-{db}.json")
     policy = trust.policy()
-    g = AGov(world, db, trust, reg, tmp, policy)
+    g = AGov(world, db, trust, reg, tmp, policy, attest=attest)
     st = g.status()
     g.db_identity = st["database_id"]
     att = trust.attestation(st["migration_manifest_digest"])
@@ -349,7 +352,12 @@ def test_interrupted_finalize_is_completed_by_reconcile(agov: AGov) -> None:
     assert (code, ev["reconciled"]) == (0, 1), ev
     assert ev["anchor_records"][-1]["kind"] == ra.FINALIZE
     assert ev["recovery_assessments"][-1]["gate"] == "result"
-    _consistent(agov)
+    a = _consistent(agov)
+    # D8: the interrupted execution was never attested; reconcile completes
+    # the transition but never manufactures an attestation
+    led = _ledger(agov)
+    assert led.receipts[2].execution_evidence == "unattested"
+    assert "unattested_ledger_receipts_present" in a.limitations
 
 
 def test_lost_anchor_write_blocks_admission_until_reconcile(agov: AGov) -> None:
@@ -814,16 +822,34 @@ def test_independent_read_only_verifier_role_verifies_but_cannot_write(
         agov.cl.rt(agov.db, verifier, pw), poolclass=NullPool, future=True
     )
     try:
+        # D8: a verifier that cannot read the retained attestations is refused,
+        # never treated as "no attestations" (fail closed)
+        with eng.connect() as c:
+            led = rc.verified_ledger(
+                c, pinned_root_fingerprints=roots, environment=agov.trust.environment
+            )
+            assert led == ra.LedgerEvidenceInvalid("ledger_attestations_unreadable")
+            c.rollback()
+        agov.cl.sql(
+            agov.db,
+            f"GRANT SELECT ON fg_release_authority.execution_attestations TO {verifier}",
+        )
         with eng.connect() as c:
             led = rc.verified_ledger(
                 c, pinned_root_fingerprints=roots, environment=agov.trust.environment
             )
             assert isinstance(led, ra.VerifiedLedger) and len(led.receipts) == 2
+            assert led.attestation_store == "present"
+            assert led.receipts[2].execution_evidence == "attested"
             c.rollback()
         for sql in (
             "UPDATE fg_release_authority.receipts SET receipt_digest = receipt_digest",
             "DELETE FROM fg_release_authority.releases",
             "INSERT INTO fg_release_authority.revocations (revocation_id) VALUES (gen_random_uuid())",
+            "INSERT INTO fg_release_authority.execution_attestations (receipt_digest)"
+            " VALUES ('x')",
+            "UPDATE fg_release_authority.execution_attestations SET evidence_version = 1",
+            "DELETE FROM fg_release_authority.execution_attestations",
         ):
             with eng.connect() as c:
                 with pytest.raises(Exception) as exc:
@@ -966,3 +992,439 @@ def test_interrupted_bootstrap_recovery_refuses_a_tampered_anchor(
     code, ev = _recover_bootstrap(g, docs["rec"], docs["policy"])
     assert (code, ev["code"]) == (6, "recovery_continuity_evidence_invalid"), ev
     assert g.register.snapshot() == before
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# D8: durable execution attestations (migration 0219)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _parse_ts(v: str) -> datetime:
+    return datetime.strptime(v, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
+
+def _ledger(g: AGov, url: str | None = None) -> ra.VerifiedLedger:
+    eng = create_engine(url or g.cl.su(g.db), poolclass=NullPool, future=True)
+    try:
+        with eng.connect() as c:
+            led = rc.verified_ledger(
+                c,
+                pinned_root_fingerprints=frozenset({g.trust.root.fingerprint}),
+                environment=g.trust.environment,
+            )
+            c.rollback()
+    finally:
+        eng.dispose()
+    assert isinstance(led, ra.VerifiedLedger), led
+    return led
+
+
+def _rows(g: AGov) -> list[tuple[Any, ...]]:
+    eng = create_engine(g.cl.su(g.db), poolclass=NullPool, future=True)
+    try:
+        with eng.connect() as c:
+            return list(
+                c.execute(
+                    text(
+                        "SELECT receipt_sequence, receipt_digest, attestation_digest,"
+                        " release_id::text, attempt_id::text, database_id, document"
+                        " FROM fg_release_authority.execution_attestations"
+                        " ORDER BY receipt_sequence"
+                    )
+                )
+            )
+    finally:
+        eng.dispose()
+
+
+def _retain(g: AGov, doc: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    with g.migrations():
+        return run(
+            [
+                "--retain-execution-attestation",
+                "--execution-attestation",
+                g.file("exec-att.json", doc),
+            ],
+            g.env(),
+            g.auth(),
+        )
+
+
+def _export(g: AGov) -> dict[str, Any]:
+    with g.migrations():
+        code, ev = run(["--export-receipts"], g.env(), g.auth())
+    assert code == 0, ev
+    return ev
+
+
+def test_successful_execution_retains_a_verified_attestation(agov: AGov) -> None:
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    assert ev["execution_authentication"] == "attested"
+    assert ev["execution_evidence_retention"] == "retained"
+    doc = ev["execution_attestation"]
+    rows = _rows(agov)
+    assert [r[0] for r in rows] == [1, 2]  # the bootstrap execution too
+    seq, rd, ad, rel, att, dbid, stored = rows[1]
+    assert (rd, rel, att, dbid) == (
+        ev["receipt_digest"],
+        ev["release_id"],
+        ev["attempt_id"],
+        agov.database_id,
+    )
+    assert ad == rp.parse_envelope(doc, rp.EXECUTION_ATTESTATION).digest
+    assert dict(stored) == doc
+    led = _ledger(agov)
+    assert led.attestation_store == "present"
+    assert {r.execution_evidence for r in led.receipts.values()} == {"attested"}
+    a = _consistent(agov)
+    assert "execution_attestations_verified_historical_only" in a.limitations
+    assert "unattested_ledger_receipts_present" not in a.limitations
+    assert "execution_attestations_not_retained_in_ledger" not in a.limitations
+    st = _status(agov)
+    assert st["execution_attestations"] == {
+        "store": "present",
+        "receipts": 2,
+        "retained": 2,
+        "unattested": 0,
+    }
+    # independently verifiable offline from the export alone
+    ex = _export(agov)
+    verdict = rp.verify_receipt_chain(
+        ex["receipts"],
+        policy_chain=[agov.policy],
+        pinned_root_fingerprints=frozenset({agov.trust.root.fingerprint}),
+        attestations=ex["execution_attestations"],
+    )
+    assert verdict["claims"]["execution_authentication"] == "2/2 receipts attested"
+    assert verdict["claims"]["current_authority"].startswith("not_established")
+
+
+def test_attestation_persistence_failure_is_explicit_and_recoverable(
+    agov: AGov, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import api.schema_migrator as sm
+
+    real = sm._insert_attestation
+
+    def lost(*a: Any, **k: Any) -> str:
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(sm, "_insert_attestation", lost)
+    code, ev = agov.release_next()
+    assert (code, ev["code"], ev.get("detail")) == (
+        7,
+        "execution_attestation_not_retained",
+        "persistence_failed",
+    ), ev
+    assert ev["result"] == "committed"
+    assert ev["execution_authentication"] == "attested"
+    assert ev["execution_evidence_retention"] == "failed"
+    agov.applied.append(NEXT)  # the execution committed and was finalized
+    monkeypatch.setattr(sm, "_insert_attestation", real)
+    assert [r[0] for r in _rows(agov)] == [1]
+    led = _ledger(agov)
+    assert led.receipts[2].execution_evidence == "unattested"  # never implied
+    a = _consistent(agov)  # continuity is unaffected: register and anchor agree
+    assert "unattested_ledger_receipts_present" in a.limitations
+    doc = ev["execution_attestation"]
+    code, rv = _retain(agov, doc)
+    assert (code, rv["execution_evidence_retention"]) == (0, "retained"), rv
+    code, rv = _retain(agov, doc)  # idempotent
+    assert (code, rv["execution_evidence_retention"]) == (0, "already_retained"), rv
+    assert [r[0] for r in _rows(agov)] == [1, 2]
+    assert _ledger(agov).receipts[2].execution_evidence == "attested"
+
+
+def test_conflicting_or_forged_attestations_are_never_retained(agov: AGov) -> None:
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    doc = ev["execution_attestation"]
+    before = _rows(agov)
+    payload = dict(doc["payload"])
+    # a second, validly signed attestation for the same receipt: conflict
+    later = dict(
+        payload,
+        issued_at=rp.utc(_parse_ts(payload["issued_at"]) + timedelta(seconds=5)),
+    )
+    code, rv = _retain(agov, sign(rp.EXECUTION_ATTESTATION, later, agov.trust.executor))
+    assert (code, rv["code"]) == (7, "execution_attestation_conflict"), rv
+    # signed long after the execution it claims to witness (a back-fill)
+    late = dict(
+        payload,
+        issued_at=rp.utc(_parse_ts(payload["issued_at"]) + timedelta(days=2)),
+    )
+    code, rv = _retain(agov, sign(rp.EXECUTION_ATTESTATION, late, agov.trust.executor))
+    assert (code, rv["code"]) == (6, "execution_attestation_untimely"), rv
+    # or dated before the execution finished (beyond the policy clock skew)
+    early = dict(
+        payload,
+        issued_at=rp.utc(_parse_ts(payload["issued_at"]) - timedelta(hours=1)),
+    )
+    code, rv = _retain(agov, sign(rp.EXECUTION_ATTESTATION, early, agov.trust.executor))
+    assert (code, rv["code"]) == (6, "execution_attestation_untimely"), rv
+    # signed by a key without the execution_attest purpose
+    code, rv = _retain(
+        agov, sign(rp.EXECUTION_ATTESTATION, payload, agov.trust.approver)
+    )
+    assert code == 6 and rv["code"] in (
+        "signer_purpose_mismatch",
+        "signer_untrusted",
+    ), rv
+    # an execution claim that differs from the ledger receipt
+    lie = dict(payload, outcome="failed")
+    code, rv = _retain(agov, sign(rp.EXECUTION_ATTESTATION, lie, agov.trust.executor))
+    assert (code, rv["code"]) == (6, "execution_attestation_mismatch"), rv
+    # a receipt the ledger does not hold
+    ghost = dict(payload, receipt_digest="sha256:" + "a" * 64)
+    code, rv = _retain(agov, sign(rp.EXECUTION_ATTESTATION, ghost, agov.trust.executor))
+    assert (code, rv["code"]) == (6, "ledger_attestation_orphaned"), rv
+    assert _rows(agov) == before
+    # historical evidence never authorizes a new execution
+    with agov.migrations(NEXT):
+        code, rv = run(
+            [
+                "--apply",
+                "--authorization",
+                agov.file("x.json", doc),
+                "--attestation",
+                agov.file("y.json", doc),
+            ],
+            agov.env(),
+            agov.auth(),
+        )
+    assert code != 0 and rv["result"] == "refused", rv
+
+
+def test_unavailable_attestor_is_classified_unattested(agov: AGov) -> None:
+    agov.attest = False
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    assert ev["execution_authentication"] == "unsigned"
+    assert "execution_evidence_retention" not in ev
+    led = _ledger(agov)
+    assert led.receipts[1].execution_evidence == "attested"
+    assert led.receipts[2].execution_evidence == "unattested"
+    assert "unattested_ledger_receipts_present" in _consistent(agov).limitations
+    assert _status(agov)["execution_attestations"]["unattested"] == 1
+
+
+@contextlib.contextmanager
+def _artifact_without_0219(world: dict[str, Any]) -> Iterator[None]:
+    mig: Path = world["mig"]
+    f = next(mig.glob("0219_*.sql"))
+    held = world["base"] / "held-0219"
+    held.mkdir(exist_ok=True)
+    f.rename(held / f.name)
+    try:
+        yield
+    finally:
+        (held / f.name).rename(mig / f.name)
+
+
+def test_history_before_0219_stays_classified_after_upgrade(world, tmp_path) -> None:
+    with _artifact_without_0219(world):
+        g = anchored_bootstrap(world, tmp_path, attest=False)
+        led = _ledger(g)
+        assert led.attestation_store == "absent"
+        assert (
+            "execution_attestations_not_retained_in_ledger"
+            in _consistent(g).limitations
+        )
+        assert _status(g)["execution_attestations"]["store"] == "absent"
+        # a valid attestation cannot be retained before 0219 exists: refused,
+        # never silently dropped
+        ex = _export(g)
+        assert ex["execution_attestation_store"] == "absent"
+        r1 = ex["receipts"][0]
+        doc = sign(
+            rp.EXECUTION_ATTESTATION,
+            rp.execution_attestation_payload(
+                r1["receipt"],
+                r1["receipt_digest"],
+                executor={"identity": "synthetic-migrator", "run_id": "run-1"},
+                issued_at=_parse_ts(r1["receipt"]["finished_at"]),
+            ),
+            g.trust.executor,
+        )
+        code, rv = _retain(g, doc)
+        assert (code, rv["code"], rv.get("detail")) == (
+            6,
+            "execution_attestation_not_retained",
+            "store_absent",
+        ), rv
+    # the next governed release applies 0219 and retains its own attestation;
+    # the earlier execution keeps no attestation and is never back-filled
+    g.attest = True
+    code, ev = g.release_next()
+    assert code == 0 and "0219" in ev["applied"], ev
+    assert ev["execution_evidence_retention"] == "retained"
+    led = _ledger(g)
+    assert led.attestation_store == "present"
+    assert led.receipts[1].execution_evidence == "unattested"
+    assert led.receipts[2].execution_evidence == "attested"
+    assert "unattested_ledger_receipts_present" in _consistent(g).limitations
+
+
+def test_execution_key_revoked_after_issuance_keeps_history_authentic(
+    agov: AGov,
+) -> None:
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    time.sleep(2)  # the revocation takes effect strictly after the attestation
+    t = rp.utc(
+        _parse_ts(ev["execution_attestation"]["payload"]["issued_at"])
+        + timedelta(seconds=1)
+    )
+    with agov.migrations():
+        code, rv = agov.revoke(
+            agov.trust.revocation(
+                kind="signer",
+                subject=agov.trust.executor.key_id,
+                database_id=agov.database_id,
+                issued_at=t,
+                effective_at=t,
+            )
+        )
+    assert code == 0, rv
+    led = _ledger(agov)  # was LedgerEvidenceInvalid before the D8 correction
+    assert led.receipts[2].execution_evidence == "attested"
+    ex = _export(agov)
+    with agov.migrations():
+        st = agov.status()
+    assert st["receipt_head"]["sequence"] == 2
+    eng = create_engine(agov.cl.su(agov.db), poolclass=NullPool, future=True)
+    try:
+        with eng.connect() as c:
+            revs = [
+                dict(r[0])
+                for r in c.execute(
+                    text("SELECT document FROM fg_release_authority.revocations")
+                )
+            ]
+    finally:
+        eng.dispose()
+    verdict = rp.verify_receipt_chain(
+        ex["receipts"],
+        policy_chain=[agov.policy],
+        pinned_root_fingerprints=frozenset({agov.trust.root.fingerprint}),
+        revocations=revs,
+        attestations=ex["execution_attestations"],
+    )
+    assert any(
+        s.endswith(":execution_attest")
+        for s in verdict["claims"]["signers_revoked_since_issuance"]
+    ), verdict["claims"]
+
+
+def test_execution_key_rotated_out_keeps_history_authentic(agov: AGov) -> None:
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    with agov.migrations():
+        code, ev = _rotate(
+            agov, drop="executor-1", add=("executor-2", "execution_attest")
+        )
+    # the rotation commits; its own receipt binds policy 2, which no longer
+    # lists the attestor's key, so that attestation fails explicitly
+    assert (code, ev["code"], ev["result"]) == (
+        7,
+        "execution_attestation_failed",
+        "committed",
+    ), ev
+    assert ev["execution_authentication"] == "failed"
+    # history attested under policy 1 stays authentic after the rotation
+    led = _ledger(agov)
+    assert [led.receipts[i].execution_evidence for i in (1, 2, 3)] == [
+        "attested",
+        "attested",
+        "unattested",
+    ]
+    assert "unattested_ledger_receipts_present" in _consistent(agov).limitations
+
+
+def test_ledger_rejects_unbound_or_mutated_attestation_rows(agov: AGov) -> None:
+    rows = _rows(agov)
+    assert len(rows) == 1
+    doc = dict(rows[0][6])
+    other = str(uuid.uuid4())
+    doc["payload"] = dict(doc["payload"], attempt_id=other)
+    eng = create_engine(agov.cl.su(agov.db), poolclass=NullPool, future=True)
+    try:
+        for sql, params, state in (
+            (  # describes a different attempt than the receipt it references
+                "INSERT INTO fg_release_authority.execution_attestations"
+                " (receipt_digest, receipt_sequence, release_id, attempt_id,"
+                " database_id, attestation_digest, evidence_version, document)"
+                " VALUES (:d, 1, CAST(:r AS uuid), CAST(:a AS uuid), :db, :ad, 1,"
+                " CAST(:doc AS jsonb))",
+                {
+                    "d": rows[0][1],
+                    "r": rows[0][3],
+                    "a": other,
+                    "db": rows[0][5],
+                    "ad": "sha256:" + "b" * 64,
+                    "doc": json.dumps(doc),
+                },
+                "23514",
+            ),
+            (
+                "UPDATE fg_release_authority.execution_attestations SET evidence_version = 1",
+                {},
+                "42501",
+            ),
+            ("DELETE FROM fg_release_authority.execution_attestations", {}, "42501"),
+            ("TRUNCATE fg_release_authority.execution_attestations", {}, "42501"),
+        ):
+            with eng.connect() as c:  # even the owning superuser is refused
+                with pytest.raises(Exception) as exc:
+                    c.execute(text(sql), params)
+                assert getattr(exc.value.orig, "sqlstate", None) == state, sql  # type: ignore[attr-defined]
+    finally:
+        eng.dispose()
+    rt = create_engine(agov.cl.rt(agov.db), poolclass=NullPool, future=True)
+    try:
+        with rt.connect() as c, pytest.raises(Exception) as exc:
+            c.exec_driver_sql(
+                "SELECT 1 FROM fg_release_authority.execution_attestations"
+            )
+        assert getattr(exc.value.orig, "sqlstate", None) == "42501"  # type: ignore[attr-defined]
+    finally:
+        rt.dispose()
+    assert _rows(agov) == rows
+
+
+def test_execution_key_revoked_before_issuance_invalidates_the_ledger(
+    agov: AGov,
+) -> None:
+    """The historical rule's other side: an attestation signed by a key that
+    was already revoked when it signed is invalid evidence (fail closed)."""
+    code, ev = agov.release_next()
+    assert code == 0, ev
+    t = rp.utc(
+        _parse_ts(ev["execution_attestation"]["payload"]["issued_at"])
+        - timedelta(seconds=30)
+    )
+    with agov.migrations():
+        code, rv = agov.revoke(
+            agov.trust.revocation(
+                kind="signer",
+                subject=agov.trust.executor.key_id,
+                database_id=agov.database_id,
+                issued_at=t,
+                effective_at=t,
+            )
+        )
+    assert code == 0, rv
+    eng = create_engine(agov.cl.su(agov.db), poolclass=NullPool, future=True)
+    try:
+        with eng.connect() as c:
+            led = rc.verified_ledger(
+                c,
+                pinned_root_fingerprints=frozenset({agov.trust.root.fingerprint}),
+                environment=agov.trust.environment,
+            )
+    finally:
+        eng.dispose()
+    assert isinstance(led, ra.LedgerEvidenceInvalid), led
+    a = agov.assess()
+    assert a.decision != ra.CONSISTENT

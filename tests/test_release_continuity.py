@@ -288,6 +288,141 @@ def test_verified_ledger_is_reported_in_limitations(w: World) -> None:
     assert "execution_attestations_not_retained_in_ledger" in a.limitations
 
 
+def _assess_with(w: World, ledger: ra.VerifiedLedger) -> ra.RecoveryAssessment:
+    return ra.assess(
+        ra.ReconciliationInputs(
+            scope=w.scope,
+            production=False,
+            expected_retention_policy_id="synthetic-no-retention",
+            anchor_provider=w.anchor.provider_identity(),
+            anchor=ra.read_records(w.anchor, w.scope, 1000),
+            database=w.database_evidence(),
+            register=w.register_evidence(),
+            ledger=ledger,
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "evidence,expected,absent",
+    [
+        (
+            "attested",
+            {"execution_attestations_verified_historical_only"},
+            {
+                "unattested_ledger_receipts_present",
+                "execution_attestations_not_retained_in_ledger",
+            },
+        ),
+        (
+            "unattested",
+            {
+                "execution_attestations_verified_historical_only",
+                "unattested_ledger_receipts_present",
+            },
+            {"execution_attestations_not_retained_in_ledger"},
+        ),
+    ],
+)
+def test_retained_attestations_are_classified_not_authorizing(
+    w: World, evidence: str, expected: set[str], absent: set[str]
+) -> None:
+    """D8: a present attestation store reports per-receipt classification as
+    a limitation only; the decision is the same with or without it."""
+    base = _ledger_from(w)
+    ledger = dataclasses.replace(
+        base,
+        attestation_store="present",
+        receipts={
+            k: dataclasses.replace(r, execution_evidence=evidence)
+            for k, r in base.receipts.items()
+        },
+    )
+    a = _assess_with(w, ledger)
+    assert a.decision == _assess_with(w, base).decision == ra.CONSISTENT
+    assert expected <= set(a.limitations)
+    assert not absent & set(a.limitations)
+
+
+class _FakeEngine:
+    def __init__(self) -> None:
+        self.entered = 0
+
+    def begin(self) -> Any:
+        import contextlib
+
+        @contextlib.contextmanager
+        def cm() -> Any:
+            self.entered += 1
+            yield object()
+
+        return cm()
+
+
+@pytest.mark.parametrize(
+    "outcome,code,detail,retention",
+    [
+        (
+            "store_absent",
+            "execution_attestation_not_retained",
+            "store_absent",
+            "store_absent",
+        ),
+        (
+            RuntimeError("lost"),
+            "execution_attestation_not_retained",
+            "persistence_failed",
+            "failed",
+        ),
+        ("retained", None, None, "retained"),
+        ("already_retained", None, None, "already_retained"),
+    ],
+)
+def test_attestation_retention_outcomes_are_explicit(
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: Any,
+    code: Any,
+    detail: Any,
+    retention: str,
+) -> None:
+    import api.schema_migrator as sm
+
+    def insert(*_a: Any) -> str:
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(sm, "_insert_attestation", insert)
+    ctx = sm.Ctx({}, None, sm.Authorities(), {"result": "ok"}, engine=_FakeEngine())  # type: ignore[arg-type]
+    if code is None:
+        sm._retain_after_commit(ctx, None, {}, "sha256:" + "0" * 64)
+        assert ctx.evidence["result"] == "ok"
+    else:
+        with pytest.raises(sm.MigratorRefusal) as exc:
+            sm._retain_after_commit(ctx, None, {}, "sha256:" + "0" * 64)
+        assert (exc.value.exit_code, exc.value.code, exc.value.detail) == (
+            sm.EXIT_RECOVERY,
+            code,
+            detail,
+        )
+        assert ctx.evidence["result"] == "committed"
+    assert ctx.evidence["execution_evidence_retention"] == retention
+
+
+def test_unreadable_attestation_store_is_never_treated_as_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import api.schema_migrator as sm
+
+    monkeypatch.setattr(rc, "attestation_store", lambda _c: rc.STORE_UNREADABLE)
+    with pytest.raises(sm.MigratorRefusal) as exc:
+        sm._insert_attestation(object(), None, {}, "sha256:" + "0" * 64)
+    assert (exc.value.code, exc.value.detail) == (
+        "execution_attestation_not_retained",
+        "store_unreadable",
+    )
+
+
 # -- catch-up derivation --------------------------------------------------------
 
 

@@ -39,10 +39,11 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import re
 import uuid
 import weakref
 from dataclasses import dataclass
-from typing import Any, Iterator, Protocol
+from typing import Any, Iterator, Protocol, Sequence
 
 from sqlalchemy import text
 
@@ -609,21 +610,33 @@ def _conformance_rows(conn: Any, schema: str, owner: str) -> list[str]:
     )
 
 
-def authority_conformance(conn: Any, migration_sql: str) -> list[str]:
+# Migrations that define objects in the authority schema, in order. A
+# database's reference schema is built from the ones it has applied.
+AUTHORITY_MIGRATIONS = ("0214", "0219")
+
+
+def authority_conformance(conn: Any, migration_sql: str | Sequence[str]) -> list[str]:
     """Compare an existing (empty) authority schema with a reference built
-    from the verified 0214 bytes on the same server, in a savepoint that is
-    rolled back. Objects, columns, defaults, constraints, indexes, triggers
+    from the verified authority migration bytes on the same server (0214, and
+    0219 once applied: D8), in a savepoint that is rolled back. Objects, columns, defaults, constraints, indexes, triggers
     (and their enabled state), function bodies and settings, ownership (must
     be the migration identity), grants and default privileges must be
     identical. Returns the sanitized kinds of the differences (empty: OK)."""
     from api.db_migrations import _apply_sql
 
-    authority_sql = migration_sql.split(
-        "CREATE TABLE IF NOT EXISTS public.schema_compatibility", 1
-    )[0]
+    sqls = [migration_sql] if isinstance(migration_sql, str) else list(migration_sql)
     owner = str(conn.execute(text("SELECT current_user")).scalar())
     with conn.begin_nested() as sp:
-        _apply_sql(conn, authority_sql.replace(AUTHORITY_SCHEMA, _REFERENCE_SCHEMA))
+        for sql in sqls:
+            # only the authority-schema objects: everything before the
+            # migration's public.schema_compatibility declaration
+            authority_sql = re.split(
+                r"CREATE TABLE IF NOT EXISTS public\.schema_compatibility"
+                r"|INSERT INTO public\.schema_compatibility",
+                sql,
+                maxsplit=1,
+            )[0]
+            _apply_sql(conn, authority_sql.replace(AUTHORITY_SCHEMA, _REFERENCE_SCHEMA))
         reference = _conformance_rows(conn, _REFERENCE_SCHEMA, owner)
         sp.rollback()
     actual = _conformance_rows(conn, AUTHORITY_SCHEMA, owner)
