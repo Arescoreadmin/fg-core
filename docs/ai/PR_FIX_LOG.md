@@ -27320,3 +27320,27 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - BLOCKED by authority: D8 execution-attestation retention (migration allocation) and D9 migrator image isolation (deployment packaging).
   - BLOCKED by environment: D10 Terraform validate.
   - Design doc §14.
+
+## 2026-12-10 — chore(roadmap): FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 — Stage C2.3B closeout amendment (authority only)
+
+- **Authorization:** founder direction "PR #987 Final Engineering Excellence Closeout" (2026-12-10) authorizes preparing the bounded amendment for D8 and D9 (with D10). `check_customer_one_roadmap.py --work-item FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001` → AUTHORIZED.
+- **Why:** PR #987's engineering review (9.60, BLOCKED) found three deficiencies that the D-4 Stage C2.3 amendment does not cover:
+  - execution-attestation retention needs a migration (none allocated);
+  - migrator image isolation changes deployment packaging;
+  - Terraform validation was not explicitly named.
+- **Change:** the existing D-4 entry's scope gains the C2.3B closeout amendment:
+  - D8: one additive migration, 0219 (verified free on main and all open PRs).
+  - D9: a dedicated migrator image and SDK profile; not published, deployed or activated; Railway unchanged; the API image loses the SDK at its next build from main.
+  - D10: non-mutating Terraform validation only.
+  - Plus header comment, program note, Level-2 note, ROADMAP row and bounded-scope test assertions. No new directive; no gap status change.
+- **Update 2026-12-11 (after #987 merged as `49aa822e0`):**
+  - Merged main into this branch (no force-push).
+  - The scope no longer says "PR #987 only". D8 and D9 go into one follow-up bounded draft PR, which also carries the C2.3B §12 corrections.
+  - 0219 re-verified free on main and every open PR.
+  - The ROADMAP row for #987 is marked MERGED.
+- **Containment evidence:**
+  - Railway `api` builds the root `Dockerfile` from main (`checkSuites: false`; existing behaviour under incident containment).
+  - No Railway service references a migrator Dockerfile.
+  - `release-images.yml` publishes only `frostgate-core` and the supervisor sidecar.
+- **Not changed:** runtime code, migrations, contracts, dependencies, workflows. Effective only on the founder-approved merge. Commercial gate NO_GO; production NOT_VERIFIED; I-4 NOT AUTHORIZED.
+

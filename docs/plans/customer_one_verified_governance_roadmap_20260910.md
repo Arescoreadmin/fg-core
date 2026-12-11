@@ -467,3 +467,19 @@ The commercial gate stays NO_GO. Production stays NOT_VERIFIED.
 - No gap changes status. C1-GAP-0013 and C1-GAP-0014 stay P0 security blockers. I-4 stays NOT AUTHORIZED.
 
 The commercial gate stays NO_GO. Production stays NOT_VERIFIED.
+
+**Reconciled 2026-12-10 (HEAD 17af865f7 — FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 Stage C2.3B closeout amendment).** Effective only on the founder-approved merge. Authority-only change: no runtime, migration, contract, dependency or workflow change.
+
+- The C2.3B engineering review of PR #987 (weighted score 9.60, disposition BLOCKED) found three deficiencies outside the existing scope:
+  - **D8:** execution attestations are not retained in the ledger.
+  - **D9:** the AWS SDK ships in the image shared by the API and the migrator.
+  - **D10:** Terraform is not statically validated.
+- The founder direction of 2026-12-10 is recorded as an amendment to the existing D-4 entry. PR #987 merged on 2026-12-11 as `49aa822e0` without D8 or D9, so both are implemented in one follow-up bounded draft PR. That PR also carries the C2.3B §12 corrections (interrupted-bootstrap recovery gating and pre-ledger recovery classification):
+  - **D8:** one additive migration, allocated 0219 (verified free on main and in every open pull request on 2026-12-10 and again on 2026-12-11), creating an append-only `fg_release_authority.execution_attestations`, plus historical verification. Historical migrations are unchanged.
+  - **D9:** a dedicated migrator image and migrator-only SDK profile, built and verified but not published, deployed or activated. Railway configuration is unchanged. The API image built from main after merge no longer contains the SDK.
+  - **D10:** non-mutating Terraform static validation only.
+- Not authorized: executing 0219 or any migration in production, production image deployment or migrator activation, Railway configuration changes, AWS provisioning or real-service testing (C2.3C), and credential or role changes.
+- No gap changes status. C1-GAP-0013 and C1-GAP-0014 stay P0 security blockers. I-4 stays NOT AUTHORIZED.
+
+The commercial gate stays NO_GO. Production stays NOT_VERIFIED.
+

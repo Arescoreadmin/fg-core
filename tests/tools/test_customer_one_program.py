@@ -415,6 +415,27 @@ def test_production_operations_authorization_is_bounded() -> None:
         "Does NOT authorize any other proposed C1 directive or I-4",
     ):
         assert required in scope, required
+    # Stage C2.3B closeout amendment (2026-12-10): D8/D9/D10 engineering only;
+    # no production migration, deployment, Railway change or provisioning.
+    for required in (
+        "Stage C2.3B closeout amendment",
+        "effective only on the founder-approved merge of this amendment",
+        "ONE additive migration",
+        "allocated 0219",
+        "PR #987 merged 2026-12-11",
+        "ONE follow-up bounded draft pull",
+        "section 12 corrections",
+        "historical migrations unchanged",
+        "a dedicated migrator image",
+        "not published, not deployed and not activated",
+        "Railway configuration",
+        "is unchanged",
+        "non-mutating Terraform static validation only",
+        "NOT authorized by this amendment",
+        "executing migration 0219",
+        "C2.3C stays NOT authorized",
+    ):
+        assert required in scope, required
     # Stage C2.3 amendment (2026-12-10): engineering for C2.3A/C2.3B only;
     # C2.3C provisioning and real-service testing stay unauthorized.
     for required in (
