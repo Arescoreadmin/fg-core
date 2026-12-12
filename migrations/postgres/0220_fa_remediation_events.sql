@@ -135,11 +135,13 @@ CREATE TABLE IF NOT EXISTS fa_remediation_events (
 );
 
 -- Constraints are added idempotently so a table built by create_all gains them.
+-- The lookup is scoped to this table (conrelid), never to the name alone.
 DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conname = 'fk_fa_remediation_events_task'
+          AND conrelid = 'fa_remediation_events'::regclass
     ) THEN
         ALTER TABLE fa_remediation_events
             ADD CONSTRAINT fk_fa_remediation_events_task
@@ -148,6 +150,7 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conname = 'ck_fa_remediation_events_shape'
+          AND conrelid = 'fa_remediation_events'::regclass
     ) THEN
         ALTER TABLE fa_remediation_events
             ADD CONSTRAINT ck_fa_remediation_events_shape CHECK (

@@ -579,3 +579,26 @@ def test_one_remediation_per_finding_is_a_database_identity(release):
         db.rollback()
     finally:
         db.close()
+
+
+def test_operator_routes_refuse_portal_origin_in_the_handler():
+    """Defense in depth below the disclosure gate: an operator remediation
+    handler refuses a portal-origin request itself."""
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from api.field_assessment_remediation import _operator_tenant
+
+    req = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/x",
+            "headers": [(b"x-portal-source", b"client-portal")],
+            "query_string": b"",
+        }
+    )
+    with pytest.raises(HTTPException) as exc:
+        _operator_tenant(req, SimpleNamespace(tenant_id="t"), None, "e")
+    assert exc.value.status_code == 403
+    assert exc.value.detail["code"] == "OPERATOR_ROUTE"

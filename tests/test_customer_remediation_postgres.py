@@ -866,6 +866,9 @@ def test_ledger_is_append_only_and_tamper_evident(pg: SimpleNamespace) -> None:
     assert detail["ledger_integrity"] == "FAILED" and detail["ledger_problems"]
     st = _op(verifier, e, rid, "verification/start")
     assert st.status_code == 409 and _code(st) == "REMEDIATION_LEDGER_INTEGRITY"
+    # Customer writes verify the chain too (before any state rule).
+    cw = _post(m, fid, "progress", {"note": "after tamper"})
+    assert cw.status_code == 409 and _code(cw) == "REMEDIATION_LEDGER_INTEGRITY"
 
 
 def test_database_refuses_structurally_inconsistent_customer_events(
@@ -927,6 +930,32 @@ def test_database_refuses_structurally_inconsistent_customer_events(
             h=h,
             k="forged-manifest-1",
         )
+    # A verifier cannot record a closure, nor a customer-kind event (shape CHECK).
+    with pytest.raises(DBAPIError):
+        pg.runtime_sql(
+            sql.replace(
+                "'PROGRESS_RECORDED', 'customer_member'",
+                "'REMEDIATION_CLOSED', 'verifier'",
+            ),
+            tenant=pg.tenants["A"],
+            **{**base, "rep": None, "ver": None},
+            u=VERIFIER,
+            m=None,
+            mh=None,
+            h=h,
+            k="forged-closure-1",
+        )
+    with pytest.raises(DBAPIError):
+        pg.runtime_sql(
+            sql.replace("'customer_member'", "'verifier'"),
+            tenant=pg.tenants["A"],
+            **{**base, "rep": None, "ver": None},
+            u=VERIFIER,
+            m=None,
+            mh=None,
+            h=h,
+            k="forged-verifier-progress-1",
+        )
     # Customer kind cannot record a verification decision (shape CHECK).
     with pytest.raises(DBAPIError):
         pg.runtime_sql(
@@ -957,3 +986,259 @@ def test_customer_projection_excludes_operator_fields(pg: SimpleNamespace) -> No
     ):
         assert forbidden not in text_body, forbidden
     assert r.headers.get("cache-control") == "no-store"
+
+
+# ── closure and decision preconditions (mutation-driven) ────────────────────
+
+
+def test_verified_decision_must_cite_evidence(pg: SimpleNamespace) -> None:
+    e, m, fid, rid = _ready_for_review(pg)
+    verifier = _operator(pg, "A", VERIFIER)
+    assert _op(verifier, e, rid, "verification/start").status_code == 200
+    r = _op(
+        verifier,
+        e,
+        rid,
+        "verification/decision",
+        {"outcome": "VERIFIED", "method": "RETEST", "rationale": "looks fine"},
+    )
+    assert r.status_code == 422 and _code(r) == "VERIFICATION_EVIDENCE_REQUIRED"
+    ((state,),) = pg.owner_sql(
+        "SELECT task_state FROM fa_rem_task WHERE id = :t", t=rid
+    )
+    assert state == "VERIFYING"
+
+
+def test_closure_refuses_a_tampered_state_without_a_verified_decision(
+    pg: SimpleNamespace,
+) -> None:
+    """Out-of-band state tamper: the task claims APPROVED (or the verifier's
+    decision exists only as a rejection); closure still requires the ledger's
+    VERIFIED decision and refuses with the governed reason."""
+    e, m, fid, rid = _ready_for_review(pg)
+    closer = _operator(pg, "A", CLOSER)
+    with pg.su.begin() as conn:
+        conn.execute(
+            text("UPDATE fa_rem_task SET task_state = 'APPROVED' WHERE id = :t"),
+            {"t": rid},
+        )
+    r = _op(closer, e, rid, "close", {"decision_reason": "forged approval"})
+    assert r.status_code == 409 and _code(r) == "REMEDIATION_NOT_VERIFIED"
+    ((fstatus,),) = pg.owner_sql(
+        "SELECT status FROM fa_normalized_findings WHERE id = :f", f=fid
+    )
+    assert fstatus != "remediated"
+
+
+def test_closure_requires_the_approved_state(pg: SimpleNamespace) -> None:
+    """A VERIFIED decision in the ledger is not enough when the task is not
+    APPROVED (for example after an out-of-band state change)."""
+    e, m, fid, rid = _ready_for_review(pg)
+    verifier = _operator(pg, "A", VERIFIER)
+    assert _op(verifier, e, rid, "verification/start").status_code == 200
+    ok = _op(
+        verifier,
+        e,
+        rid,
+        "verification/decision",
+        {
+            "outcome": "VERIFIED",
+            "method": "RETEST",
+            "rationale": "Retest passed.",
+            "evidence_event_ids": _evidence_ids(pg, rid),
+        },
+    )
+    assert ok.status_code == 200
+    with pg.su.begin() as conn:
+        conn.execute(
+            text("UPDATE fa_rem_task SET task_state = 'VERIFYING' WHERE id = :t"),
+            {"t": rid},
+        )
+    r = _op(_operator(pg, "A", CLOSER), e, rid, "close", {"decision_reason": "x"})
+    assert r.status_code == 409 and _code(r) == "REMEDIATION_NOT_VERIFIED"
+
+
+def test_terminal_findings_are_neither_opened_nor_closed(pg: SimpleNamespace) -> None:
+    # A finding the assessor already accepted as a risk cannot be opened.
+    e = _released(pg)
+    m = _member(pg, e)
+    f0, f1 = _finding_ids(pg, e)[:2]
+    closer = _operator(pg, "A", CLOSER)
+    acc = closer.patch(
+        f"{BASE}/{e['eid']}/findings/{f0}",
+        json={
+            "status": "accepted",
+            "notes": "risk accepted",
+            "owner_email": "o@example.test",
+        },
+    )
+    assert acc.status_code == 200, acc.text
+    r = _post(m, f0, "owner", {})
+    assert r.status_code == 409 and _code(r) == "FINDING_NOT_REMEDIABLE"
+    # A verified remediation whose finding became terminal meanwhile is not closed.
+    assert _post(m, f1, "owner", {}).status_code == 200
+    assert _post(m, f1, "evidence", _evidence()).status_code == 200
+    assert _post(m, f1, "verification-request", {}).status_code == 200
+    rid = _queue_item(pg, e, f1)
+    verifier = _operator(pg, "A", VERIFIER)
+    assert _op(verifier, e, rid, "verification/start").status_code == 200
+    assert (
+        _op(
+            verifier,
+            e,
+            rid,
+            "verification/decision",
+            {
+                "outcome": "VERIFIED",
+                "method": "RETEST",
+                "rationale": "ok",
+                "evidence_event_ids": _evidence_ids(pg, rid),
+            },
+        ).status_code
+        == 200
+    )
+    fp = closer.patch(
+        f"{BASE}/{e['eid']}/findings/{f1}",
+        json={
+            "status": "false_positive",
+            "notes": "fp",
+            "owner_email": "o@example.test",
+        },
+    )
+    assert fp.status_code == 200, fp.text
+    r = _op(closer, e, rid, "close", {"decision_reason": "x"})
+    assert r.status_code == 409 and _code(r) == "FINDING_ALREADY_RESOLVED"
+
+
+def test_customer_draft_review_never_qualifies_for_remediation(
+    pg: SimpleNamespace,
+) -> None:
+    """An engagement that opts customers into draft review shows draft findings,
+    but remediation acts on the canonical RELEASED snapshot only."""
+    from tests.pg_runtime_support import released_engagement
+
+    e = released_engagement(pg, "A")
+    with pg.su.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE fa_engagements SET engagement_metadata = CAST(:m AS json)"
+                " WHERE id = :e"
+            ),
+            {
+                "m": json.dumps(
+                    {"report_access_policy": {"customer_draft_review": True}}
+                ),
+                "e": e["eid"],
+            },
+        )
+    m = _member(pg, e)
+    findings = m["client"].get(f"{BASE}/{e['eid']}/findings")
+    assert findings.status_code == 200, findings.text
+    assert findings.json()["disclosure"]["state"] == "DRAFT_REVIEW"
+    fid = findings.json()["items"][0]["finding_id"]
+    lst = m["client"].get(f"{BASE}/{e['eid']}/remediation")
+    assert lst.status_code == 200 and lst.json()["items"] == []
+    assert lst.json()["disclosure"]["state"] != "RELEASED"
+    r = _post(m, fid, "owner", {})
+    assert r.status_code == 404
+    assert m["client"].get(f"{BASE}/{e['eid']}/remediation/{fid}").status_code == 404
+
+
+def test_remediation_ids_are_bound_to_their_engagement(pg: SimpleNamespace) -> None:
+    e, m, fid, rid = _ready_for_review(pg)
+    other = _released(pg)
+    verifier = _operator(pg, "A", VERIFIER)
+    assert (
+        verifier.get(f"{BASE}/{other['eid']}/remediation-queue/{rid}").status_code
+        == 404
+    )
+    r = _op(verifier, other, rid, "verification/start")
+    assert r.status_code == 404
+    ((state,),) = pg.owner_sql(
+        "SELECT task_state FROM fa_rem_task WHERE id = :t", t=rid
+    )
+    assert state == "READY_FOR_REVIEW"
+
+
+def test_migration_0220_alone_states_the_full_protection(pg: SimpleNamespace) -> None:
+    """Migrations-only construction path: applying 0220 by itself (no ORM
+    create_all, no earlier fa_* loop) yields FORCE RLS, both policies, the
+    table-scoped foreign key and shape CHECK, the identities and the
+    append-only triggers."""
+    from pathlib import Path
+
+    schema = f"i4_mig_{uuid.uuid4().hex[:8]}"
+    sql = (
+        Path(__file__).resolve().parents[1]
+        / "migrations"
+        / "postgres"
+        / "0220_fa_remediation_events.sql"
+    ).read_text()
+    with pg.su.begin() as conn:
+        conn.exec_driver_sql(f"CREATE SCHEMA {schema}")
+        conn.exec_driver_sql(f"SET LOCAL search_path TO {schema}, public")
+        # The existing-table drift check reads public; give the new schema its
+        # own empty copy so only the 0220 DDL defines its protection.
+        conn.exec_driver_sql(
+            sql.replace(
+                "public.fa_remediation_events", f"{schema}.fa_remediation_events"
+            )
+        )
+    try:
+        table = f"{schema}.fa_remediation_events"
+        ((enabled, forced),) = pg.owner_sql(
+            "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = CAST(:t AS regclass)",
+            t=table,
+        )
+        assert enabled is True and forced is True
+        policies = {
+            r[0]
+            for r in pg.owner_sql(
+                "SELECT policyname FROM pg_policies WHERE schemaname = :s"
+                " AND tablename = 'fa_remediation_events'",
+                s=schema,
+            )
+        }
+        assert policies == {
+            "fa_remediation_events_tenant_isolation",
+            "fa_remediation_events_tenant_fail_closed",
+        }
+        names = (
+            {
+                r[0]
+                for r in pg.owner_sql(
+                    "SELECT tgname FROM pg_trigger WHERE tgrelid = CAST(:t AS regclass) AND NOT tgisinternal",
+                    t=table,
+                )
+            }
+            | {
+                r[0]
+                for r in pg.owner_sql(
+                    "SELECT conname FROM pg_constraint WHERE conrelid = CAST(:t AS regclass)",
+                    t=table,
+                )
+            }
+            | {
+                r[0]
+                for r in pg.owner_sql(
+                    "SELECT indexname FROM pg_indexes WHERE schemaname = :s AND tablename = 'fa_remediation_events'",
+                    s=schema,
+                )
+            }
+        )
+        assert {
+            "fa_remediation_events_no_update",
+            "fa_remediation_events_no_delete",
+            "fk_fa_remediation_events_task",
+            "ck_fa_remediation_events_shape",
+            "uq_fa_remediation_events_sequence",
+            "uq_fa_remediation_events_idempotency",
+            "uq_fa_remediation_events_opened",
+        } <= names
+    finally:
+        _owner_exec(pg, f"DROP SCHEMA {schema} CASCADE")
+
+
+def _owner_exec(pg: SimpleNamespace, sql: str, **params: Any) -> None:
+    with pg.su.begin() as conn:
+        conn.execute(text(sql), params)
