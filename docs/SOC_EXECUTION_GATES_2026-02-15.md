@@ -9881,3 +9881,23 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - Triggers do not bind a deliberate superuser or table owner.
 
 **Not changed:** API/OpenAPI contracts (the internal release-ledger changes are additive or tightened, design §16.2), deployment, production state (NOT_VERIFIED), commercial gate (NO_GO).
+
+## 2026-12-12 - feat(field-assessment): I-4 customer remediation loop and governed verification (FG-C1-CUSTOMER-REMEDIATION-LOOP-001, C1-GAP-0005)
+
+**Change:**
+- Customer routes on the canonical RELEASED snapshot for the caller's own named membership (`evidence_submitter` writes): owner, progress, evidence, verification request. Operator routes: remediation queue, verification start and decision (`evidence.review`, named human), closure (`finding.close`, a different named human).
+- Migration 0220: append-only, release-bound, hash-chained `fa_remediation_events` (FORCE RLS, parent-checked restrictive policy, event/actor shape CHECK).
+- The canonical Remediation Authority task, state machine, timeline and verification records are reused; generic remediation-authority mutations and direct finding status writes cannot bypass the loop.
+- The portal's dead customer status control is removed; the console gains the verification queue; both BFFs forward a validated `Idempotency-Key`.
+- **Workflow change:** `ci.yml` PostgreSQL 16 and 18 proof steps run `tests/test_customer_remediation_postgres.py`.
+- **Contract change:** six customer and five operator routes (regenerated contracts and route inventory). New invariant `INV-CUSTOMER-REMEDIATION-001`.
+
+**Security effect:**
+- No customer path can verify or close a finding; customer assertions are never verification. Verification and closure require named humans with distinct permissions and identities.
+- Every remediation decision is retained, attributed and tamper-evident; unreleased findings stay unreachable.
+
+**Limits:**
+- Synthetic and local evidence only; production is NOT_VERIFIED and the production BFF credential's permissions are unverified.
+- Browser named-user acceptance is V-2. Evidence is structured text and references; no file upload.
+
+**Not changed:** release, QA, disclosure or delivery authority; deployment; production state; commercial gate (NO_GO).
