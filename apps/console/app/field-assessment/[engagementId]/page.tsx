@@ -35,6 +35,7 @@ import { ReportExportBar } from '@/components/field-assessment/ReportExportBar';
 import { VerificationBundlePanel } from '@/components/field-assessment/VerificationBundlePanel';
 import { ControlGapMatrix } from '@/components/field-assessment/ControlGapMatrix';
 import { QuestionnairePanel } from '@/components/field-assessment/QuestionnairePanel';
+import { RemediationQueuePanel } from '@/components/field-assessment/RemediationQueuePanel';
 import { ConsoleTopNav } from '@/components/ConsoleTopNav';
 import {
   fieldAssessmentApi,
@@ -574,6 +575,7 @@ function EngagementWorkspaceContent() {
                 <TabsTrigger value="interviews">Interviews</TabsTrigger>
                 <TabsTrigger value="evidence">Evidence Links ({evidenceLinks.length})</TabsTrigger>
                 <TabsTrigger value="findings">Findings</TabsTrigger>
+                <TabsTrigger value="remediation">Remediation</TabsTrigger>
                 <TabsTrigger value="questionnaire">Questionnaire</TabsTrigger>
                 <TabsTrigger value="history">History</TabsTrigger>
                 <TabsTrigger value="reports">Reports</TabsTrigger>
@@ -1152,6 +1154,21 @@ function EngagementWorkspaceContent() {
               </TabsContent>
 
               {/* Findings */}
+              {/* Governed customer remediation (FG-C1-CUSTOMER-REMEDIATION-LOOP-001) */}
+              <TabsContent value="remediation">
+                <Card className="border-border">
+                  <CardHeader className="pb-2 pt-4 px-4">
+                    <CardTitle className="text-sm">Remediation Verification Queue</CardTitle>
+                    <p className="text-xs text-muted mt-0.5">
+                      Customer remediation of released findings: review evidence, verify independently and close.
+                    </p>
+                  </CardHeader>
+                  <CardContent className="px-4 pb-4">
+                    <RemediationQueuePanel engagementId={engagementId} />
+                  </CardContent>
+                </Card>
+              </TabsContent>
+
               <TabsContent value="findings">
                 <Card className="border-border">
                   <CardHeader className="pb-2 pt-4 px-4">
