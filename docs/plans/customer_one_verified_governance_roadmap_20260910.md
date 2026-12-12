@@ -483,3 +483,22 @@ The commercial gate stays NO_GO. Production stays NOT_VERIFIED.
 
 The commercial gate stays NO_GO. Production stays NOT_VERIFIED.
 
+
+**Reconciled 2026-12-12 (HEAD 56056c8cf — FG-C1-D10-CLOSEOUT-PARALLEL-AUTHORITY-001).** Effective only on the founder-approved merge. Authority-only change: no runtime, migration, contract, dependency, workflow or production configuration change.
+
+- **C2.3B:** the closeout merged as #989 (`56056c8cf`, tree equal to the reviewed candidate).
+  - **D10 closed.** The founder ran the static validation offline on that commit: `init` and `validate` both exit 0, and the provider lock was unchanged. This proves the provider package's integrity against the committed lock, not publisher signature authenticity. A17 PASS. This is not AWS verification.
+  - **Engineering disposition: 9.655, FAIL against 9.7.** D10 was never a scored deduction. There is no veto and no open defect. The remaining deductions are residual design limitations; correcting them needs a separate founder authorization (`docs/security/FG_PRODUCTION_RELEASE_AUTHORITY_001C2_3B.md` §16.7).
+- **Execution lanes** (`roadmap_authority.yaml` `execution_lanes`):
+  - Lane A: production recovery (C1-01, D-4).
+  - Lane B: Customer One engineering on isolated synthetic environments.
+  - The lanes run in parallel. The planning preference is 70% Lane B and 30% Lane A, and production security incidents take priority over both. Speculative infrastructure expansion is frozen.
+- **I-4 FG-C1-CUSTOMER-REMEDIATION-LOOP-001** (C1-GAP-0005) enters `next_sequence` for **local synthetic implementation only**.
+  - The program's selection rule still treats it as dependency-blocked, because C1-GAP-0002 is not independently accepted. Its merge therefore waits on that acceptance decision; the gate is not waived.
+  - Production activation waits on Lane A, the production BFF credential check and V-2/C1-09.
+- **Ledger reconciliation:**
+  - I-2 (#966) and I-3 (#970, #974) are merged and recorded as INDEPENDENT_VALIDATION_PENDING; none is closed.
+  - #970 and #974 merged while their merge precondition A33 was recorded unresolved. This merge-process deviation is recorded, not waived. Every later implementation PR must evidence its merge preconditions before merge.
+- No other proposed directive is authorized. C1-GAP-0013 and C1-GAP-0014 stay P0 security blockers. C2.3C stays NOT AUTHORIZED.
+
+The commercial gate stays NO_GO. Production stays NOT_VERIFIED. Provider operational acceptance stays NOT_VERIFIED.

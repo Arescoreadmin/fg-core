@@ -105,6 +105,9 @@ C1-03 ─▶ C1-07 Ops/recovery ─────┘                C1-01 ──�
 | 2026-12-03 | Authorize FG-C1-PORTAL-RELEASE-BOUNDARY-001 (C1-GAP-0002, P0) as the first engineering directive | Founder directive §7; effective on merge | `roadmap_authority.yaml` `next_sequence` |
 | 2026-12-03 | Full north star remains the destination; reduced offering is an option only by D-1; pricing not locked; ACCEPT-001 vs OFFER A unresolved (D-2), stricter rule governs | Founder directive §3, §5 | program `commercial_scope`, `planning_reconciliation` |
 | 2026-12-03 | Register C1-GAP-0027 (domain assessment methods, P1) and proposed I-11 | Engineering (R-5, from audit evidence) | gap register |
+| 2026-12-12 | Establish parallel execution lanes: A (production recovery, C1-01) and B (Customer One engineering, isolated synthetic environments); 70/30 planning preference; infrastructure freeze | Founder directive "Final C2.3B acceptance and Customer One reactivation" §5, §8; effective on merge | `roadmap_authority.yaml` `execution_lanes` |
+| 2026-12-12 | Authorize I-4 FG-C1-CUSTOMER-REMEDIATION-LOOP-001 for local synthetic implementation; merge waits on the C1-GAP-0002 independent acceptance decision | Founder directive §6; effective on merge | `roadmap_authority.yaml` `next_sequence` |
+| 2026-12-12 | Record the #970/#974 merge-process deviation (merged with A33 unresolved); not waived; merge preconditions must be evidenced in each PR before merge | Engineering reconciliation | gap register C1-GAP-0003 |
 
 ## 6. Handoff
 

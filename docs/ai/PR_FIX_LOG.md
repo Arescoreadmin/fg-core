@@ -27367,3 +27367,20 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **Mutation:** 57 mutants, 54 detected, 3 survived (B15 and B22 equivalent; C02 led to the fix and is equivalent on the fixed tree).
 - **D10:** not executed. Session policy refused it twice before, so it was not repeated. The provider-cache `h1:` hash matches the lock file; the founder-side procedure is in design §16.4.
 - **Not changed:** API contracts, deployment, Railway, production state. The migrator image is not published.
+
+## 2026-12-12 — docs(governance): close D10 verification and authorize parallel Customer One engineering
+
+- **D10:** the founder-executed static validation on merged main `56056c8cf` was inspected and verified:
+  - offline `init` and `validate` both exit 0;
+  - the lock was unchanged, and the cached provider recomputes to the committed `h1:`;
+  - #989 did not touch `infra/`.
+  This proves integrity, not publisher authenticity: the local `-plugin-dir` install is unauthenticated. A signature-verified install is recorded as a C2.3C prerequisite. A17 PASS. This is not AWS verification.
+- **C2.3B disposition:** 9.655, unchanged (D10 was never a scored deduction). FAIL against 9.7, with no veto and no open defect. The residual deductions and the smallest corrective scope are in design §16.7. That work is not started.
+- **Authority:**
+  - `execution_lanes`: Lane A production recovery, Lane B Customer One engineering on isolated synthetic environments, 70/30, infrastructure freeze.
+  - I-4 enters `next_sequence` for local synthetic implementation only. Its merge waits on the C1-GAP-0002 independent acceptance decision.
+- **Ledger reconciliation:**
+  - C1-GAP-0001/0010 (#966) and C1-GAP-0003 (#970, #974) move to INDEPENDENT_VALIDATION_PENDING.
+  - The #970/#974 merge with A33 unresolved is recorded as a merge-process deviation (not waived).
+  - Stale ROADMAP rows #966, #968, #970, #974 and #989 marked merged.
+- **Not changed:** runtime code, migrations, contracts, dependencies, workflows, production configuration. Effective only on the founder-approved merge. Commercial gate NO_GO; production NOT_VERIFIED.
