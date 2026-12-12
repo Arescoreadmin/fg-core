@@ -587,7 +587,7 @@ def test_operator_routes_refuse_portal_origin_in_the_handler():
     from fastapi import HTTPException
     from starlette.requests import Request
 
-    from api.field_assessment_remediation import _operator_tenant
+    from api.field_assessment_remediation import _refuse_portal_origin
 
     req = Request(
         {
@@ -599,6 +599,49 @@ def test_operator_routes_refuse_portal_origin_in_the_handler():
         }
     )
     with pytest.raises(HTTPException) as exc:
-        _operator_tenant(req, SimpleNamespace(tenant_id="t"), None, "e")
+        _refuse_portal_origin(req)
     assert exc.value.status_code == 403
     assert exc.value.detail["code"] == "OPERATOR_ROUTE"
+
+
+def test_every_route_binds_its_tenant_in_the_handler():
+    """Each route resolves the caller tenant through the canonical resolver in
+    its own body (plane-registry tenant binding); every operator route refuses
+    a portal origin BEFORE resolving the tenant."""
+    import ast
+    import inspect
+
+    import api.field_assessment_remediation as mod
+
+    tree = ast.parse(inspect.getsource(mod))
+    routes = [
+        n
+        for n in tree.body
+        if isinstance(n, ast.FunctionDef)
+        and any(
+            isinstance(d, ast.Call)
+            and isinstance(d.func, ast.Attribute)
+            and d.func.attr in {"get", "post"}
+            for d in n.decorator_list
+        )
+    ]
+    assert len(routes) == 11
+
+    def calls(fn: ast.FunctionDef) -> list[tuple[int, str]]:
+        out = []
+        for c in ast.walk(fn):
+            if isinstance(c, ast.Call):
+                f = c.func
+                name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+                out.append((c.lineno, name))
+        return sorted(out)
+
+    operator_permissions = {"finding.read", "evidence.review", "finding.close"}
+    for fn in routes:
+        names = calls(fn)
+        resolve = [ln for ln, n in names if n == "_resolve_caller_tenant"]
+        assert len(resolve) == 1, fn.name
+        src = ast.unparse(fn)
+        if any(p in src for p in operator_permissions):
+            refuse = [ln for ln, n in names if n == "_refuse_portal_origin"]
+            assert refuse and refuse[0] < resolve[0], fn.name

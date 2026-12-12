@@ -235,12 +235,13 @@ def _customer_ctx(
     request: Request,
     db: Session,
     actor_ctx: ActorContext,
+    tenant_id: str,
     engagement_id: str,
     *,
     lock: bool,
 ) -> _CustomerCtx:
+    """Customer context for a tenant the ROUTE already resolved and bound."""
     fa = _fa()
-    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
     engagement = fa._portal_engagement(
         db, engagement_id=engagement_id, tenant_id=tenant_id
     )
@@ -373,6 +374,7 @@ def _customer_write(
     request: Request,
     db: Session,
     actor_ctx: ActorContext,
+    tenant_id: str,
     engagement_id: str,
     finding_id: str,
     op: Any,
@@ -380,7 +382,7 @@ def _customer_write(
     from services.field_assessment import customer_disclosure as _cdm  # noqa: PLC0415
 
     fa = _fa()
-    ctx = _customer_ctx(request, db, actor_ctx, engagement_id, lock=True)
+    ctx = _customer_ctx(request, db, actor_ctx, tenant_id, engagement_id, lock=True)
     finding = _snapshot_finding(ctx, finding_id)
     if finding is None or ctx.binding is None:
         raise _not_found()
@@ -451,7 +453,8 @@ def list_customer_remediation_route(
     from services.field_assessment import customer_disclosure as _cdm  # noqa: PLC0415
 
     fa = _fa()
-    ctx = _customer_ctx(request, db, actor_ctx, engagement_id, lock=False)
+    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
+    ctx = _customer_ctx(request, db, actor_ctx, tenant_id, engagement_id, lock=False)
     findings = (
         _cdm.project_findings(ctx.decision.record, engagement_id=engagement_id)
         if ctx.binding is not None
@@ -513,7 +516,8 @@ def get_customer_remediation_route(
     from services.field_assessment import customer_disclosure as _cdm  # noqa: PLC0415
 
     fa = _fa()
-    ctx = _customer_ctx(request, db, actor_ctx, engagement_id, lock=False)
+    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
+    ctx = _customer_ctx(request, db, actor_ctx, tenant_id, engagement_id, lock=False)
     finding = _snapshot_finding(ctx, finding_id)
     if finding is None:
         return fa._customer_disclosure_response(
@@ -608,7 +612,11 @@ def assign_customer_remediation_owner_route(
             correlation_id=correlation_id,
         )
 
-    return _customer_write(request, db, actor_ctx, engagement_id, finding_id, op)
+    fa = _fa()
+    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
+    return _customer_write(
+        request, db, actor_ctx, tenant_id, engagement_id, finding_id, op
+    )
 
 
 @router.post(
@@ -640,7 +648,11 @@ def record_customer_remediation_progress_route(
             correlation_id=correlation_id,
         )
 
-    return _customer_write(request, db, actor_ctx, engagement_id, finding_id, op)
+    fa = _fa()
+    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
+    return _customer_write(
+        request, db, actor_ctx, tenant_id, engagement_id, finding_id, op
+    )
 
 
 @router.post(
@@ -671,7 +683,11 @@ def submit_customer_remediation_evidence_route(
             correlation_id=correlation_id,
         )
 
-    return _customer_write(request, db, actor_ctx, engagement_id, finding_id, op)
+    fa = _fa()
+    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
+    return _customer_write(
+        request, db, actor_ctx, tenant_id, engagement_id, finding_id, op
+    )
 
 
 @router.post(
@@ -702,15 +718,18 @@ def request_customer_remediation_verification_route(
             correlation_id=correlation_id,
         )
 
-    return _customer_write(request, db, actor_ctx, engagement_id, finding_id, op)
+    fa = _fa()
+    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
+    return _customer_write(
+        request, db, actor_ctx, tenant_id, engagement_id, finding_id, op
+    )
 
 
 # ── operator routes ─────────────────────────────────────────────────────────
 
 
-def _operator_tenant(
-    request: Request, actor_ctx: ActorContext, db: Session, eid: str
-) -> str:
+def _refuse_portal_origin(request: Request) -> None:
+    """Operator routes are never reachable from the client portal."""
     fa = _fa()
     if fa._is_portal_origin(request):
         raise HTTPException(
@@ -720,9 +739,11 @@ def _operator_tenant(
                 "This operation is not available in the client portal.",
             ),
         )
-    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
-    fa._portal_engagement(db, engagement_id=eid, tenant_id=tenant_id)
-    return tenant_id
+
+
+def _operator_engagement(db: Session, tenant_id: str, eid: str) -> None:
+    """The engagement must belong to the tenant the route resolved."""
+    _fa()._portal_engagement(db, engagement_id=eid, tenant_id=tenant_id)
 
 
 def _operator_actor(actor_ctx: ActorContext) -> CR.OperatorActor:
@@ -775,7 +796,10 @@ def remediation_queue_route(
     db: Session = Depends(auth_ctx_db_session),
 ) -> Any:
     """Assessor remediation queue for one engagement (paginated in SQL)."""
-    tenant_id = _operator_tenant(request, actor_ctx, db, engagement_id)
+    _refuse_portal_origin(request)
+    fa = _fa()
+    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
+    _operator_engagement(db, tenant_id, engagement_id)
     rows, total = CR.queue_page(
         db,
         tenant_id=tenant_id,
@@ -820,7 +844,10 @@ def remediation_queue_detail_route(
     db: Session = Depends(auth_ctx_db_session),
 ) -> Any:
     """Full decision history, evidence and ledger integrity for assessors."""
-    tenant_id = _operator_tenant(request, actor_ctx, db, engagement_id)
+    _refuse_portal_origin(request)
+    fa = _fa()
+    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
+    _operator_engagement(db, tenant_id, engagement_id)
     task, events = _engagement_task(
         db,
         tenant_id=tenant_id,
@@ -837,11 +864,12 @@ def _operator_write(
     request: Request,
     db: Session,
     actor_ctx: ActorContext,
+    tenant_id: str,
     engagement_id: str,
     remediation_id: str,
     op: Any,
 ) -> Any:
-    tenant_id = _operator_tenant(request, actor_ctx, db, engagement_id)
+    _operator_engagement(db, tenant_id, engagement_id)
     task, _events = _engagement_task(
         db,
         tenant_id=tenant_id,
@@ -932,10 +960,14 @@ def start_remediation_verification_route(
     db: Session = Depends(auth_ctx_db_session),
 ) -> Any:
     """A named human verifier takes up a requested verification."""
+    _refuse_portal_origin(request)
+    fa = _fa()
+    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
     return _operator_write(
         request,
         db,
         actor_ctx,
+        tenant_id,
         engagement_id,
         remediation_id,
         lambda tenant_id, task, actor, cid: CR.start_verification(
@@ -963,10 +995,14 @@ def decide_remediation_verification_route(
     db: Session = Depends(auth_ctx_db_session),
 ) -> Any:
     """Record the verification outcome, method, rationale and limitations."""
+    _refuse_portal_origin(request)
+    fa = _fa()
+    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
     return _operator_write(
         request,
         db,
         actor_ctx,
+        tenant_id,
         engagement_id,
         remediation_id,
         lambda tenant_id, task, actor, cid: CR.decide_verification(
@@ -1000,10 +1036,14 @@ def close_remediation_route(
     db: Session = Depends(auth_ctx_db_session),
 ) -> Any:
     """Governed closure of an independently verified remediation."""
+    _refuse_portal_origin(request)
+    fa = _fa()
+    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
     return _operator_write(
         request,
         db,
         actor_ctx,
+        tenant_id,
         engagement_id,
         remediation_id,
         lambda tenant_id, task, actor, cid: CR.close_remediation(

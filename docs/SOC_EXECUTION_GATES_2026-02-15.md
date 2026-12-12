@@ -9891,6 +9891,7 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - The portal's dead customer status control is removed; the console gains the verification queue; both BFFs forward a validated `Idempotency-Key`.
 - **Workflow change:** `ci.yml` PostgreSQL 16 and 18 proof steps run `tests/test_customer_remediation_postgres.py`.
 - **Contract change:** six customer and five operator routes (regenerated contracts and route inventory). New invariant `INV-CUSTOMER-REMEDIATION-001`.
+- **Plane registry (CI repair):** every one of the 11 routes now resolves the caller tenant through the canonical `_resolve_caller_tenant` in its own handler (operator routes refuse a portal origin first), so the plane registry records them `tenant_bound: true`; route inventory, plane registry snapshot and topology hash regenerated. No exception was added.
 
 **Security effect:**
 - No customer path can verify or close a finding; customer assertions are never verification. Verification and closure require named humans with distinct permissions and identities.

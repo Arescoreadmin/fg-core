@@ -11408,7 +11408,8 @@
     },
     {
       "dependency_categories": [
-        "auth"
+        "auth",
+        "tenant"
       ],
       "file": "api/field_assessment_remediation.py",
       "method": "GET",
@@ -11420,11 +11421,12 @@
         "governance:read"
       ],
       "source": "runtime-ast",
-      "tenant_bound": false
+      "tenant_bound": true
     },
     {
       "dependency_categories": [
-        "auth"
+        "auth",
+        "tenant"
       ],
       "file": "api/field_assessment_remediation.py",
       "method": "GET",
@@ -11436,11 +11438,12 @@
         "governance:read"
       ],
       "source": "runtime-ast",
-      "tenant_bound": false
+      "tenant_bound": true
     },
     {
       "dependency_categories": [
-        "auth"
+        "auth",
+        "tenant"
       ],
       "file": "api/field_assessment_remediation.py",
       "method": "GET",
@@ -11452,11 +11455,12 @@
         "governance:read"
       ],
       "source": "runtime-ast",
-      "tenant_bound": false
+      "tenant_bound": true
     },
     {
       "dependency_categories": [
-        "auth"
+        "auth",
+        "tenant"
       ],
       "file": "api/field_assessment_remediation.py",
       "method": "POST",
@@ -11468,11 +11472,12 @@
         "governance:write"
       ],
       "source": "runtime-ast",
-      "tenant_bound": false
+      "tenant_bound": true
     },
     {
       "dependency_categories": [
-        "auth"
+        "auth",
+        "tenant"
       ],
       "file": "api/field_assessment_remediation.py",
       "method": "POST",
@@ -11484,11 +11489,12 @@
         "governance:write"
       ],
       "source": "runtime-ast",
-      "tenant_bound": false
+      "tenant_bound": true
     },
     {
       "dependency_categories": [
-        "auth"
+        "auth",
+        "tenant"
       ],
       "file": "api/field_assessment_remediation.py",
       "method": "POST",
@@ -11500,7 +11506,7 @@
         "governance:write"
       ],
       "source": "runtime-ast",
-      "tenant_bound": false
+      "tenant_bound": true
     },
     {
       "dependency_categories": [
@@ -11521,7 +11527,8 @@
     },
     {
       "dependency_categories": [
-        "auth"
+        "auth",
+        "tenant"
       ],
       "file": "api/field_assessment_remediation.py",
       "method": "GET",
@@ -11533,11 +11540,12 @@
         "governance:read"
       ],
       "source": "runtime-ast",
-      "tenant_bound": false
+      "tenant_bound": true
     },
     {
       "dependency_categories": [
-        "auth"
+        "auth",
+        "tenant"
       ],
       "file": "api/field_assessment_remediation.py",
       "method": "POST",
@@ -11549,11 +11557,12 @@
         "governance:read"
       ],
       "source": "runtime-ast",
-      "tenant_bound": false
+      "tenant_bound": true
     },
     {
       "dependency_categories": [
-        "auth"
+        "auth",
+        "tenant"
       ],
       "file": "api/field_assessment_remediation.py",
       "method": "POST",
@@ -11565,11 +11574,12 @@
         "governance:read"
       ],
       "source": "runtime-ast",
-      "tenant_bound": false
+      "tenant_bound": true
     },
     {
       "dependency_categories": [
-        "auth"
+        "auth",
+        "tenant"
       ],
       "file": "api/field_assessment_remediation.py",
       "method": "POST",
@@ -11581,11 +11591,12 @@
         "governance:read"
       ],
       "source": "runtime-ast",
-      "tenant_bound": false
+      "tenant_bound": true
     },
     {
       "dependency_categories": [
-        "auth"
+        "auth",
+        "tenant"
       ],
       "file": "api/field_assessment_remediation.py",
       "method": "POST",
@@ -11597,7 +11608,7 @@
         "governance:read"
       ],
       "source": "runtime-ast",
-      "tenant_bound": false
+      "tenant_bound": true
     },
     {
       "dependency_categories": [
@@ -22466,7 +22477,7 @@
       "tenant_bound": true
     }
   ],
-  "generated_at": "2026-12-12T02:08:18.137163+00:00",
+  "generated_at": "2026-12-12T15:11:35.254898+00:00",
   "generated_by": "tools/ci/check_route_inventory.py",
   "schema_version": "v1"
 }
