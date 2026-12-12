@@ -378,8 +378,8 @@
     {
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-CUSTOMER-REMEDIATION-LOOP-001",
-      "assigned_pr": null,
-      "status": "IMPLEMENTING",
+      "assigned_pr": "#992",
+      "status": "PR_OPEN",
       "independent_acceptance_status": "NOT_STARTED",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
