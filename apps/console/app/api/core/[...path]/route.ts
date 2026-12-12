@@ -902,6 +902,13 @@ async function proxyToCore(
     headers.set('Content-Type', contentType);
   }
 
+  // FG-C1-CUSTOMER-REMEDIATION-LOOP-001: governed remediation decisions carry
+  // an idempotency key; only a well-formed key is forwarded (core re-validates).
+  const idempotencyKey = request.headers.get('idempotency-key');
+  if (request.method === 'POST' && idempotencyKey && /^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) {
+    headers.set('Idempotency-Key', idempotencyKey);
+  }
+
   const init: RequestInit = { method: request.method, headers, cache: 'no-store' };
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     // Invitation accept POST carries no body — the API endpoint explicitly rejects

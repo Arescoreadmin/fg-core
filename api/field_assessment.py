@@ -2952,6 +2952,26 @@ def patch_finding_status_route(
             ),
         )
 
+    # FG-C1-CUSTOMER-REMEDIATION-LOOP-001: a finding under governed customer
+    # remediation becomes "remediated" only through independent verification
+    # and governed closure, never by a direct status write.
+    if body.status == "remediated":
+        from services.field_assessment.customer_remediation import (  # noqa: PLC0415
+            is_governed_finding,
+        )
+
+        if is_governed_finding(
+            db, tenant_id=tenant_id, engagement_id=engagement_id, finding_id=finding_id
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=api_error(
+                    "GOVERNED_REMEDIATION_ACTIVE",
+                    "This finding is under governed remediation; it closes only "
+                    "through independent verification and governed closure.",
+                ),
+            )
+
     # 1 — Create evidence observation.
     observation = create_observation(
         db,

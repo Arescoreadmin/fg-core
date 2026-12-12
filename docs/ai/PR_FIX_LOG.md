@@ -27384,3 +27384,18 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - The #970/#974 merge with A33 unresolved is recorded as a merge-process deviation (not waived).
   - Stale ROADMAP rows #966, #968, #970, #974 and #989 marked merged.
 - **Not changed:** runtime code, migrations, contracts, dependencies, workflows, production configuration. Effective only on the founder-approved merge. Commercial gate NO_GO; production NOT_VERIFIED.
+
+## 2026-12-12 — feat(field-assessment): I-4 customer remediation loop and governed verification
+
+- **Authorization:** `FG-C1-CUSTOMER-REMEDIATION-LOOP-001` in `next_sequence` (#991, `f2011ad43`); `check_customer_one_roadmap.py --work-item FG-C1-CUSTOMER-REMEDIATION-LOOP-001` → AUTHORIZED. Local synthetic implementation only; merge waits on the C1-GAP-0002 independent acceptance decision.
+- **Gap closed in code (not accepted):** C1-GAP-0005. The portal "Mark as resolved" control called the operator finding-status PATCH (`finding.close`) and always failed with 403; named-user sessions were denied the legacy `/portal/remediation` workspace.
+- **Design:**
+  - Reuses the canonical Remediation Authority task, state machine, timeline, verification records and evidence links. No second remediation authority.
+  - Customer routes are registered in the disclosure registry: released snapshot only, the caller's own named membership, `evidence_submitter` writes.
+  - Operator routes stay operator-only. Verification needs `evidence.review` and closure needs `finding.close`, each by a named human, and the two must be different people.
+  - Migration 0220 adds `fa_remediation_events`: append-only, release-bound, hash-chained, with FORCE RLS and a restrictive policy that checks the parent rows.
+- **Defects found and corrected during implementation:**
+  - With tampered evidence, the release decision's evidence re-verification was refused by forced RLS and the route answered 500. The decision now runs in a savepoint that is always rolled back, and a database failure denies (the I-3.1 pattern).
+  - The generic `/remediation-authority/*` routes could have moved a governed task to APPROVED or COMPLETED. They now refuse.
+  - The operator finding-status PATCH could have marked a governed finding remediated without verification. It now refuses.
+- **Not changed:** release, QA, disclosure and delivery authority; deployment; production state. Commercial gate NO_GO; production NOT_VERIFIED.

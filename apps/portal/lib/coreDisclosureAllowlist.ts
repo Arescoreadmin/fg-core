@@ -31,6 +31,13 @@ export const ENGAGEMENT_DISCLOSURE_ALLOWLIST: ReadonlyArray<{ method: string; te
   { method: 'GET', template: 'field-assessment/engagements/{engagement_id}/deliveries' },
   { method: 'GET', template: 'field-assessment/engagements/{engagement_id}/deliveries/{delivery_id}/artifact' },
   { method: 'POST', template: 'field-assessment/engagements/{engagement_id}/deliveries/{delivery_id}/receipt' },
+  // FG-C1-CUSTOMER-REMEDIATION-LOOP-001: governed remediation (verification and closure are operator-only).
+  { method: 'GET', template: 'field-assessment/engagements/{engagement_id}/remediation' },
+  { method: 'GET', template: 'field-assessment/engagements/{engagement_id}/remediation/{finding_id}' },
+  { method: 'POST', template: 'field-assessment/engagements/{engagement_id}/remediation/{finding_id}/owner' },
+  { method: 'POST', template: 'field-assessment/engagements/{engagement_id}/remediation/{finding_id}/progress' },
+  { method: 'POST', template: 'field-assessment/engagements/{engagement_id}/remediation/{finding_id}/evidence' },
+  { method: 'POST', template: 'field-assessment/engagements/{engagement_id}/remediation/{finding_id}/verification-request' },
 ];
 
 const SEGMENT = /^[A-Za-z0-9_-]{1,128}$/;

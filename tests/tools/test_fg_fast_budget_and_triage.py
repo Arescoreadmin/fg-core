@@ -305,12 +305,16 @@ def test_fg_fast_test_count_not_reduced() -> None:
             "-q",
             "--no-header",
         ]
+    # Hang guard only, not a performance budget. Nested collection takes ~13s
+    # locally but 51-60s inside a loaded fg-full shard on GitHub runners
+    # (shard 4: 59.11s pass on 2026-12-12, then 60.05s timeouts twice), so a
+    # 60s limit failed on runner variance alone.
     result = subprocess.run(
         cmd,
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=180,
         env=_fg_fast_collection_env(),
     )
     assert result.returncode == 0, (

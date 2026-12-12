@@ -113,18 +113,20 @@ def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
     by_status: dict[str, set[str]] = {}
     for g in register["gaps"]:
         by_status.setdefault(g["status"], set()).add(g["id"])
+    # ACCEPTED only by recorded founder/independent decision (#993, C1-GAP-0002).
     assert set(by_status) <= {
+        "ACCEPTED",
         "TRIAGED",
         "AUTHORIZED",
         "PR_OPEN",
         "INDEPENDENT_VALIDATION_PENDING",
         "DISCOVERED",
     }
-    # FG-C1-PORTAL-GOVERNED-DELIVERY-001: the founder authorized I-3 (C1-GAP-0003).
     # FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 (D-4, 2026-12-08): the production
     # operations gaps C1-GAP-0013/0014 and the incident gaps C1-GAP-0035..0039.
+    # I-3 (C1-GAP-0003) merged and #991 reconciled it to independent validation;
+    # I-4 (C1-GAP-0005) is PR_OPEN on its draft pull request (#992).
     assert by_status.get("AUTHORIZED", set()) == {
-        "C1-GAP-0003",
         "C1-GAP-0013",
         "C1-GAP-0014",
         "C1-GAP-0035",
@@ -136,15 +138,21 @@ def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
     # FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001: #965 merged (b0d39bea8) and
     # its independent technical campaign ran without a closeout record, so
     # C1-GAP-0028/0029 are INDEPENDENT_VALIDATION_PENDING (never ACCEPTED);
-    # C1-GAP-0001/0010 are in review on #966; C1-GAP-0034 is DISCOVERED (I-9).
+    # C1-GAP-0001/0010 (#966) and C1-GAP-0003 (#970, #974) merged and were
+    # reconciled by #991 to independent validation (never ACCEPTED);
+    # C1-GAP-0034 is DISCOVERED (I-9).
+    # #993 recorded the scoped founder acceptance of C1-GAP-0002 (the only
+    # ACCEPTED gap; FDR-C1-GAP-0002-I1).
+    assert by_status.get("ACCEPTED") == {"C1-GAP-0002"}
     assert by_status.get("INDEPENDENT_VALIDATION_PENDING") == {
-        "C1-GAP-0002",
+        "C1-GAP-0001",
+        "C1-GAP-0003",
+        "C1-GAP-0010",
         "C1-GAP-0028",
         "C1-GAP-0029",
     }
     assert by_status.get("PR_OPEN", set()) == {
-        "C1-GAP-0001",
-        "C1-GAP-0010",
+        "C1-GAP-0005",
         "C1-GAP-0023",
     }
     assert by_status.get("DISCOVERED", set()) == {
@@ -157,16 +165,27 @@ def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
     assert by_id["C1-GAP-0029"]["assigned_pr"] == "#965"
     assert by_id["C1-GAP-0001"]["assigned_pr"] == "#966"
     assert by_id["C1-GAP-0010"]["assigned_pr"] == "#966"
-    assert by_id["C1-GAP-0002"]["independent_acceptance_status"] == "PENDING"
+    assert by_id["C1-GAP-0002"]["independent_acceptance_status"] == "ACCEPTED"
     assert by_id["C1-GAP-0002"]["assigned_pr"] == "#961"
-    pending = {"C1-GAP-0002", "C1-GAP-0028", "C1-GAP-0029"}
+    # #991 reconciled I-2 (C1-GAP-0001/0010) to independent acceptance PENDING.
+    pending = {
+        "C1-GAP-0001",
+        "C1-GAP-0010",
+        "C1-GAP-0028",
+        "C1-GAP-0029",
+    }
     assert all(by_id[i]["independent_acceptance_status"] == "PENDING" for i in pending)
     assert all(
         g["independent_acceptance_status"] == "NOT_STARTED"
         for g in register["gaps"]
-        if g["id"] not in pending
+        if g["id"] not in pending | {"C1-GAP-0002"}
     )
-    assert all(g["status"] not in ("ACCEPTED", "MERGED") for g in register["gaps"])
+    # Only C1-GAP-0002 is ACCEPTED (#993); no gap is ever marked MERGED.
+    assert all(
+        g["status"] not in ("ACCEPTED", "MERGED")
+        for g in register["gaps"]
+        if g["id"] != "C1-GAP-0002"
+    )
     cov = register["coverage"]
     assert [len(cov[k]) for k in sorted(cov)] == [25, 20, 7]
     assert program["readiness_reporting"]["status"] != "NOT_ASSESSED"
@@ -266,6 +285,8 @@ def test_merged_next_items_are_reconciled_without_claiming_acceptance() -> None:
         "CUSTOMER-ZERO-RUN3-HUMAN-COST-REVIEW-001",
         "L14",
         "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
+        "FG-C1-CUSTOMER-REMEDIATION-LOOP-001",
+        "FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001",
         "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
     ]
     completed = {e["id"]: e for e in authority["completed"]}
@@ -292,7 +313,8 @@ def test_first_engineering_authorization_is_bounded() -> None:
     )
     assert entry["prs"] == ["#961"]
     assert entry["merged_sha"].startswith("c90ffe0db")
-    assert entry["independent_acceptance"].startswith("CONDITIONAL")
+    # Scoped founder acceptance recorded by #993 (FDR-C1-GAP-0002-I1).
+    assert entry["independent_acceptance"].startswith("ACCEPTED")
     assert entry["production_acceptance"] == "NOT_VERIFIED"
     assert entry["source_gaps"] == ["C1-GAP-0002"] and entry["milestone"] == "C1-05"
     assert entry["priority"].startswith("P0")
@@ -308,14 +330,18 @@ def test_first_engineering_authorization_is_bounded() -> None:
     ):
         assert kept in entry["scope"]
     assert "Does NOT authorize portal" in entry["scope"]
-    # Exactly one proposed directive is authorized through next_sequence: I-3,
-    # by founder decision (FG-C1-PORTAL-GOVERNED-DELIVERY-001). I-12 runs as
+    # Exactly three proposed directives are authorized through next_sequence:
+    # I-3 (FG-C1-PORTAL-GOVERNED-DELIVERY-001), I-4 by #991
+    # (FG-C1-CUSTOMER-REMEDIATION-LOOP-001) and I-14 by #993
+    # (FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001). I-12 runs as
     # REPAIR-class defect repair; I-1 is completed.
     proposed = {
         d["id"] for d in program["implementation_roadmap"]["proposed_directives"]
     }
     assert proposed & {e["id"] for e in authority["next_sequence"]} == {
-        "FG-C1-PORTAL-GOVERNED-DELIVERY-001"
+        "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
+        "FG-C1-CUSTOMER-REMEDIATION-LOOP-001",
+        "FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001",
     }
     assert proposed & {e["id"] for e in authority["completed"]} == {
         "FG-C1-PORTAL-RELEASE-BOUNDARY-001"
@@ -354,10 +380,13 @@ def test_portal_governed_delivery_authorization_is_bounded() -> None:
         d["ref"]: d for d in program["implementation_roadmap"]["proposed_directives"]
     }
     assert roadmap["I-3"]["status"] == "AUTHORIZED"
-    for ref in ("I-4", "I-5", "I-6", "I-7", "I-10", "V-1", "V-2"):
+    # I-4 is authorized separately (#991); everything else stays proposed.
+    assert roadmap["I-4"]["status"] == "AUTHORIZED"
+    for ref in ("I-5", "I-6", "I-7", "I-10", "V-1", "V-2"):
         assert roadmap[ref]["status"] == "PROPOSED", ref
+    # Merged and reconciled by #991: awaiting independent validation, not accepted.
     gap = next(g for g in register["gaps"] if g["id"] == "C1-GAP-0003")
-    assert gap["status"] == "AUTHORIZED"
+    assert gap["status"] == "INDEPENDENT_VALIDATION_PENDING"
     assert gap["independent_acceptance_status"] == "NOT_STARTED"
     assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
 
@@ -468,7 +497,8 @@ def test_production_operations_authorization_is_bounded() -> None:
     roadmap = {
         d["ref"]: d for d in program["implementation_roadmap"]["proposed_directives"]
     }
-    assert roadmap["I-4"]["status"] == "PROPOSED"
+    # I-4 was authorized by #991 (Lane B), not by D-4 or this amendment.
+    assert roadmap["I-4"]["status"] == "AUTHORIZED"
     assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
 
 

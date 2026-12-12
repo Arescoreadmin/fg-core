@@ -208,6 +208,20 @@ class RemediationAuthorityEngine:
     # Health
     # ------------------------------------------------------------------
 
+    def _refuse_if_governed(self, task_id: str) -> None:
+        """FG-C1-CUSTOMER-REMEDIATION-LOOP-001: a task owned by the governed
+        customer remediation loop changes only through its own verification
+        and closure routes, so generic mutations cannot bypass them."""
+        from services.field_assessment.customer_remediation import (  # noqa: PLC0415
+            is_governed_task,
+        )
+
+        if is_governed_task(self._db, tenant_id=self._tenant_id, task_id=task_id):
+            raise RemediationImmutableState(
+                f"Task {task_id!r} is governed by the engagement remediation loop; "
+                "use the governed verification and closure routes"
+            )
+
     def health(self) -> HealthResponse:
         try:
             self._db.execute(sa_text("SELECT 1"))
@@ -393,6 +407,7 @@ class RemediationAuthorityEngine:
     def update_task(
         self, task_id: str, req: UpdateTaskRequest, *, actor_id: str
     ) -> TaskResponse:
+        self._refuse_if_governed(task_id)
         row = self._repo.get_task(task_id)
         if row is None:
             raise RemediationNotFound(
@@ -450,6 +465,7 @@ class RemediationAuthorityEngine:
     def transition_task(
         self, task_id: str, req: TransitionTaskRequest, *, actor_id: str
     ) -> TaskResponse:
+        self._refuse_if_governed(task_id)
         row = self._repo.get_task(task_id)
         if row is None:
             raise RemediationNotFound(
@@ -543,6 +559,7 @@ class RemediationAuthorityEngine:
     def create_assignment(
         self, req: CreateAssignmentRequest, *, actor_id: str
     ) -> AssignmentResponse:
+        self._refuse_if_governed(req.task_id)
         task = self._repo.get_task(req.task_id)
         if task is None:
             raise RemediationNotFound(
@@ -720,6 +737,7 @@ class RemediationAuthorityEngine:
     def create_verification(
         self, req: CreateVerificationRequest, *, actor_id: str
     ) -> VerificationResponse:
+        self._refuse_if_governed(req.task_id)
         task = self._repo.get_task(req.task_id)
         if task is None:
             raise RemediationNotFound(

@@ -794,6 +794,71 @@ export class FieldAssessmentApiError extends Error {
   }
 }
 
+
+// ---------------------------------------------------------------------------
+// Governed remediation queue (FG-C1-CUSTOMER-REMEDIATION-LOOP-001)
+// ---------------------------------------------------------------------------
+
+export interface RemediationQueueItem {
+  remediation_id: string;
+  finding_id: string;
+  title: string;
+  priority: string;
+  task_state: string;
+  owner_id: string | null;
+  reviewer_id: string | null;
+  opened_at: string;
+  updated_at: string;
+  report_version_at_open: number | null;
+}
+
+export interface RemediationQueuePage {
+  engagement_id: string;
+  items: RemediationQueueItem[];
+  total_count: number;
+  limit: number;
+  offset: number;
+}
+
+export interface RemediationLedgerEvent {
+  event_id: string;
+  sequence: number;
+  event_type: string;
+  actor_kind: string;
+  actor_id: string;
+  from_state: string | null;
+  to_state: string | null;
+  report_version: number | null;
+  payload: Record<string, unknown>;
+  internal_payload: Record<string, unknown> | null;
+  content_sha256: string;
+  event_sha256: string;
+  recorded_at: string;
+}
+
+export interface RemediationDetail {
+  remediation_id: string;
+  engagement_id: string | null;
+  finding_id: string;
+  task_state: string;
+  owner_id: string | null;
+  reviewer_id: string | null;
+  approver_id: string | null;
+  finding_at_open: Record<string, unknown> | null;
+  ledger_integrity: 'VERIFIED' | 'FAILED';
+  ledger_problems: string[];
+  events: RemediationLedgerEvent[];
+}
+
+export interface RemediationDecisionInput {
+  outcome: 'VERIFIED' | 'INSUFFICIENT_EVIDENCE' | 'NOT_REMEDIATED';
+  method: 'EVIDENCE_REVIEW' | 'CONFIGURATION_INSPECTION' | 'RETEST' | 'INTERVIEW' | 'TECHNICAL_SCAN';
+  rationale: string;
+  limitations: string[];
+  evidence_event_ids: string[];
+  internal_notes?: string;
+}
+
 async function request<T>(
   path: string,
   init?: RequestInit,
@@ -954,6 +1019,45 @@ export const fieldAssessmentApi = {
     if (params?.status) q.set('status', params.status);
     const qs = q.toString() ? `?${q}` : '';
     return request(`/engagements/${engagementId}/findings${qs}`);
+  },
+
+  // Governed remediation queue: verification needs evidence.review and closure
+  // needs finding.close (a different named human); core enforces both.
+  listRemediationQueue(engagementId: string, params?: { state?: string; limit?: number; offset?: number }): Promise<RemediationQueuePage> {
+    const q = new URLSearchParams();
+    if (params?.state) q.set('state', params.state);
+    if (params?.limit != null) q.set('limit', String(params.limit));
+    if (params?.offset != null) q.set('offset', String(params.offset));
+    const qs = q.toString() ? `?${q}` : '';
+    return request(`/engagements/${engagementId}/remediation-queue${qs}`);
+  },
+
+  getRemediation(engagementId: string, remediationId: string): Promise<RemediationDetail> {
+    return request(`/engagements/${engagementId}/remediation-queue/${remediationId}`);
+  },
+
+  startRemediationVerification(engagementId: string, remediationId: string, idempotencyKey: string): Promise<RemediationDetail> {
+    return request(`/engagements/${engagementId}/remediation-queue/${remediationId}/verification/start`, {
+      method: 'POST',
+      body: '{}',
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+  },
+
+  decideRemediationVerification(engagementId: string, remediationId: string, body: RemediationDecisionInput, idempotencyKey: string): Promise<RemediationDetail> {
+    return request(`/engagements/${engagementId}/remediation-queue/${remediationId}/verification/decision`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+  },
+
+  closeRemediation(engagementId: string, remediationId: string, decisionReason: string, idempotencyKey: string): Promise<RemediationDetail> {
+    return request(`/engagements/${engagementId}/remediation-queue/${remediationId}/close`, {
+      method: 'POST',
+      body: JSON.stringify({ decision_reason: decisionReason }),
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
   },
 
   getFinding(engagementId: string, findingId: string): Promise<Finding> {

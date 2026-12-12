@@ -1277,15 +1277,22 @@ def test_unavailable_attestor_is_classified_unattested(agov: AGov) -> None:
 
 @contextlib.contextmanager
 def _artifact_without_0219(world: dict[str, Any]) -> Iterator[None]:
+    """An artifact whose migration head is 0218: 0219 and every later
+    migration are held back, so the upgrade below applies them in order."""
     mig: Path = world["mig"]
-    f = next(mig.glob("0219_*.sql"))
+    later = sorted(
+        f for f in mig.glob("*.sql") if f.name[:4].isdigit() and f.name[:4] >= "0219"
+    )
+    assert later and later[0].name.startswith("0219_")
     held = world["base"] / "held-0219"
     held.mkdir(exist_ok=True)
-    f.rename(held / f.name)
+    for f in later:
+        f.rename(held / f.name)
     try:
         yield
     finally:
-        (held / f.name).rename(mig / f.name)
+        for f in later:
+            (held / f.name).rename(mig / f.name)
 
 
 def test_history_before_0219_stays_classified_after_upgrade(world, tmp_path) -> None:
