@@ -178,15 +178,17 @@
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-PORTAL-RELEASE-BOUNDARY-001",
       "assigned_pr": "#961",
-      "status": "INDEPENDENT_VALIDATION_PENDING",
-      "independent_acceptance_status": "PENDING",
+      "status": "ACCEPTED",
+      "independent_acceptance_status": "ACCEPTED",
       "independent_acceptance_evidence": [
-        "~/Projects/frostgate-audits/POST-961-INDEPENDENT-ACCEPTANCE/20261205T013903Z (221 files, SHA256SUMS verified 2026-12-05 by FG-C1-PG-RUNTIME-INTEGRITY-001): validated commit c90ffe0db3f8d5e0a2fe18856e10e875a08939a6, tree 7bf6174bab59faf246076ed0ae34a516e365970f; technical execution COMPLETE; recommendation CONDITIONAL (not ACCEPTED); AC-03 PARTIAL (signed-body attribution review); production acceptance NOT_VERIFIED; commercial gate NO_GO"
+        "~/Projects/frostgate-audits/POST-961-INDEPENDENT-ACCEPTANCE/20261205T013903Z (221 files, SHA256SUMS verified 2026-12-05 by FG-C1-PG-RUNTIME-INTEGRITY-001): validated commit c90ffe0db3f8d5e0a2fe18856e10e875a08939a6, tree 7bf6174bab59faf246076ed0ae34a516e365970f; technical execution COMPLETE; recommendation CONDITIONAL (not ACCEPTED); AC-03 PARTIAL (signed-body attribution review); production acceptance NOT_VERIFIED; commercial gate NO_GO",
+        "~/Projects/frostgate-audits/FG-C1-I1-INDEPENDENT-ACCEPTANCE-CLOSEOUT/20261212T151102Z (25-criteria PASS; 215 tests 0 failures; ACCEPTANCE.json SHA256SUMS verified; commit f2011ad434e686926b6bbc783c62b251d37313ca, tree 6ee834e96c9f9dccea12cbaf2820a3c9a76181a8; AC-03 RESOLVED; non-engagement governance authorization RESOLVED; A33 deviation RECORDED_NOT_WAIVED; I-4 prerequisites SATISFIED; production NOT_VERIFIED; commercial gate NO_GO)",
+        "~/Projects/frostgate-audits/FG-C1-I1-INDEPENDENT-ACCEPTANCE-CLOSEOUT/20261212T151102Z-SUPPLEMENT (51 tests 0 failures; Item A verified; asset_id classified CROSS_REFERENCE; RF-001 upgraded LOW->MEDIUM; frontend evidence captured; SHA256SUMS verified; founder decision FDR-C1-GAP-0002-I1 2026-12-12)"
       ],
       "production_evidence": [],
       "owner": "Engineering (founder authorizes)",
       "scope_disposition": "IN_SCOPE",
-      "founder_decision_ref": null,
+      "founder_decision_ref": "FDR-C1-GAP-0002-I1",
       "id": "C1-GAP-0002",
       "audit_stream": "A04",
       "secondary_streams": [
@@ -237,13 +239,15 @@
       "production_acceptance_status": "NOT_STARTED",
       "remaining_limitations": [
         "Production BFF credential must be re-issued with the portal-bound scope portal:bff (without it the production BFF key keeps operator-capable access when the portal origin header is absent); production BFF credential permissions are NOT_VERIFIED (see C1-GAP-0005)",
-        "Author validation only; independent acceptance PENDING; production acceptance not established; gap not closed",
+        "Independent acceptance ACCEPTED 2026-12-12 (FDR-C1-GAP-0002-I1); production acceptance NOT_STARTED; gap not closed",
         "No canonical post-approval release withdrawal; containment is grant/session revocation (C1-GAP-0031)",
         "Positive FINAL paths use the test qualification helper (C1-GAP-0012); no live signed qualification in synthetic runs",
         "Pre-existing PostgreSQL defects proposed separately: report_json json/jsonb drift breaks QA approval on construct_schema databases (C1-GAP-0028); 15 operator write routes still refresh without tenant re-binding (C1-GAP-0029); legacy grant sessions do not validate on PostgreSQL (C1-GAP-0030)",
         "Observations, scan results, evidence and questionnaires are withheld from portal origin pending reviewed projections (I-7)",
         "Non-engagement portal surfaces (portal/*, governance/assets/*) are BFF prefix-forwarded outside the engagement disclosure registry; the hardening probe found no finding or report data in them before release",
-        "Merged as #961 (c90ffe0db). Independent review recommendation CONDITIONAL: AC-03 signed-body attribution PARTIAL; populated non-engagement governance read authorization unverified; production BFF credential transition, deployment containment and real OIDC browser acceptance outstanding; release withdrawal missing (C1-GAP-0031)",
+        "RF-001 (MEDIUM): governance assets created_by_email and owner_email visible to portal customers; asset_id in report_json.normalized_findings provides direct cross-reference path; governed by governance assets own authority (customer_disclosure_authority.md §15); corrective: FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001; blocks production activation",
+        "RF-002 (PROCESS): A33 deviation — PR #970/#974 merged while A33 was open; recorded not waived per PR #991; outstanding: #966 (FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001) independent acceptance, #967 (FG-MYPY-GATE-TOOLCHAIN-RECOVERY-001) independent PostgreSQL execution verification; reconciliation required for C1-GAP-0003 independent acceptance",
+        "Merged as #961 (c90ffe0db). Current closeout at commit f2011ad43 (tree 6ee834e96) verifies boundary continuity through #991",
         "The PostgreSQL disclosure proof aligned report_json to JSONB in its fixture; FG-C1-PG-RUNTIME-INTEGRITY-001 (C1-GAP-0028) removes the alignment and asserts JSONB (pending merge)"
       ],
       "implementation_evidence": [
