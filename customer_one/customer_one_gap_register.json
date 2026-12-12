@@ -102,8 +102,8 @@
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001",
       "assigned_pr": "#966",
-      "status": "PR_OPEN",
-      "independent_acceptance_status": "NOT_STARTED",
+      "status": "INDEPENDENT_VALIDATION_PENDING",
+      "independent_acceptance_status": "PENDING",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
       "owner": "Engineering (founder authorizes)",
@@ -163,7 +163,8 @@
         "No control evaluation method exists (I-11): no domain or control can be PASS; framework relationships are RELATED_FINDING, never compliance",
         "Microsoft Graph findings map only through exact canonical registry entries; others are REVIEW_REQUIRED",
         "Grounded-claim wording unchanged (I-6)",
-        "Framework catalog content incomplete (C1-GAP-0034, I-9)"
+        "Framework catalog content incomplete (C1-GAP-0034, I-9)",
+        "Merged as #966 (e8b338050) on 2026-12-06 (REPAIR class); independent acceptance not recorded (reconciled 2026-12-12); gap not closed"
       ],
       "implementation_evidence": [
         "services/field_assessment/assessment_intelligence.py (versioned taxonomy, mapping rules, validated framework relationships, severity-only posture, truthful coverage/completeness, fingerprint)",
@@ -257,8 +258,8 @@
     {
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
-      "assigned_pr": null,
-      "status": "AUTHORIZED",
+      "assigned_pr": "#970, #974",
+      "status": "INDEPENDENT_VALIDATION_PENDING",
       "independent_acceptance_status": "NOT_STARTED",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
@@ -310,7 +311,9 @@
         "Delivery and receipt records from a synthetic run"
       ],
       "production_acceptance_status": "NOT_STARTED",
-      "remaining_limitations": []
+      "remaining_limitations": [
+        "Merged as #970 (0ddf576be, 2026-12-07) and repaired by I-3.1 #974 (5c5c7a778, 2026-12-08) while the authorization merge precondition A33 (#966 independent acceptance, #967 independent PostgreSQL execution) was recorded unresolved: merge-process deviation recorded 2026-12-12, not waived; independent acceptance must reconcile it; gap not closed"
+      ]
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
@@ -376,7 +379,7 @@
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-CUSTOMER-REMEDIATION-LOOP-001",
       "assigned_pr": null,
-      "status": "TRIAGED",
+      "status": "AUTHORIZED",
       "independent_acceptance_status": "NOT_STARTED",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
@@ -432,7 +435,8 @@
       ],
       "production_acceptance_status": "NOT_STARTED",
       "remaining_limitations": [
-        "Production BFF credential role NOT_VERIFIED"
+        "Production BFF credential role NOT_VERIFIED",
+        "Founder-authorized 2026-12-12 for local synthetic implementation only (execution Lane B); merge waits on the C1-GAP-0002 independent acceptance decision; production activation waits on Lane A (C1-01) and the production BFF credential check"
       ]
     },
     {
@@ -654,8 +658,8 @@
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-FINDING-DOMAIN-MAPPING-AUTHORITY-001",
       "assigned_pr": "#966",
-      "status": "PR_OPEN",
-      "independent_acceptance_status": "NOT_STARTED",
+      "status": "INDEPENDENT_VALIDATION_PENDING",
+      "independent_acceptance_status": "PENDING",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
       "owner": "Engineering (founder authorizes)",
@@ -700,7 +704,8 @@
       "production_acceptance_status": "NOT_APPLICABLE",
       "remaining_limitations": [
         "Author evidence only; independent acceptance NOT_STARTED",
-        "Historical reports keep their original confidence keys (deserializer reads both)"
+        "Historical reports keep their original confidence keys (deserializer reads both)",
+        "Merged as #966 (e8b338050) on 2026-12-06 (REPAIR class); independent acceptance not recorded (reconciled 2026-12-12); gap not closed"
       ],
       "implementation_evidence": [
         "api/field_assessment.py + assessment_intelligence.confidence_section (ratios published under real names; completeness/coverage NOT_DETERMINABLE)",

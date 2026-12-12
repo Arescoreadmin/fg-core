@@ -262,10 +262,11 @@ Actual separation: NOT_VERIFIED.
 
 ## 10. Terraform
 
-Not validated. `terraform init`/`validate` stay refused in this session,
-including offline from the reviewed provider cache. This is a **mandatory
-C2.3C prerequisite**; the exact procedure and its verified prerequisites are
-in section 16.4. Formatting is not validation.
+Statically validated (section 16.7): the founder ran the section 16.4
+procedure on merged main `56056c8cf`; `init -backend=false` and `validate`
+both exit 0. This is static validation only. No `plan`, `apply`, backend,
+credential or AWS access took place, and nothing here verifies the AWS
+services. A reviewed `plan` remains a C2.3C prerequisite (section 12).
 
 ## 11. Cost
 
@@ -341,7 +342,7 @@ The final-tree campaign is recorded in the evidence archive.
 | D7 | equivalent mutants B15, B22 | Asserted, not proven. | Exhaustive head-shape enumeration (46,656 pairs) for B22. Implication test over recovery states × bound and mismatched documents for B15; the residual reconcile-action case is refused earlier by the migrator's security-continuity precheck (existing PG test). | new | **proven**; `test_b22_*`, `test_b15_*` |
 | D8 | execution-attestation durability | Attestations emitted in migrator evidence only; not in the ledger. | Historical execution-authentication claims are explicitly refused (`execution_attestations_not_retained_in_ledger` on every ledger-bound assessment). Persistence needs an append-only ledger table. | inherited gap | **resolved in the closeout** (section 16.2, migration 0219) |
 | D9 | image isolation | The SDK is installed in the single application image (API and migrator share it). | Import isolation tested for the API and the identity worker; providers only in migrator mode. | inherited packaging | **resolved in the closeout** (section 16.3); image built and verified, not published or activated |
-| D10 | Terraform validation | `fmt` only. | Unchanged: `init`/`validate` are refused by this session's policy, including offline from the reviewed cache. | environment | **BLOCKED (environment)**: founder-side procedure (16.4; provider cache hash verified) |
+| D10 | Terraform validation | `fmt` only. | The founder ran the section 16.4 procedure on merged main `56056c8cf` (tree `5fbeeb28`): offline `init` and `validate` both exit 0, provider lock unchanged (section 16.7). | environment | **closed (static validation only)**; no plan, apply, backend, credentials or AWS access |
 | D11 | restricted roles | Proofs used the Stage A superuser migration identity. | A read-only evidence-verifier role (SELECT on the authority tables; 5 since 0219) verifies the full history and is refused every write (42501). The restricted runtime role is refused even reading the evidence. A non-superuser *migrator* is not the Stage A architecture (residual risk recorded there). | new | **verified**; PG `test_independent_read_only_verifier_role_verifies_but_cannot_write` |
 
 ### 14.2 Writer authority: software-enforced vs infrastructure
@@ -620,3 +621,65 @@ Retained document size is about 1.27 KB. Historical verification is linear,
 about +0.52 ms per attested receipt (about +5 s per gate at 10,000
 receipts). No checkpointing exists; adding it would need an evidenced
 requirement and separate authorization.
+
+### 16.7 D10 result and engineering acceptance disposition (2026-12-12)
+
+**D10 evidence.** The founder ran the section 16.4 procedure outside the
+agent session. The private evidence (five files, held outside the
+repository) was inspected and is unchanged:
+
+| Check | Result |
+|---|---|
+| Source identity | commit `56056c8cf696345973e50d6aa052dd52572cc52e`, tree `5fbeeb28d39a8dd31f3bf21a80d1db0bf8c5bc9a`: the #989 merge commit and main at reconciliation; its tree equals the #989 candidate tree |
+| Toolchain | Terraform 1.17.1; provider `hashicorp/aws` 5.100.0 (constraint `~> 5.64`) |
+| `init -backend=false` (offline, `-plugin-dir`) | exit 0 |
+| `validate` | exit 0, "The configuration is valid" |
+| Lock file | before and after byte-identical; equal to the provider block of the committed `infra/.terraform.lock.hcl` at `56056c8cf`; `h1:edXOJWE4ORX8Fm+dpVpICzMZJat4AX0VRCAy/xkcOc0=` |
+| Provider package | the cached package recomputes to the same `h1:` value (independent recomputation over its two files) |
+| Applicability | `infra/release_authority_c23` last changed in #987; #989 did not touch `infra/`, so the validated configuration is the final C2.3B specification |
+| Protected audit | checksum verified |
+
+**Integrity versus authenticity.** Terraform reported the provider as
+"(unauthenticated)". Installing from a local `-plugin-dir` skips the
+publisher-signature check. What this run proves is integrity: the
+installed package matches the hash recorded in the reviewed, committed lock
+file. It does not prove publisher authenticity. The lock's `zh:` entries came
+from an earlier registry installation; no signature verification evidence
+from that installation is retained. A signature-verified provider
+installation is therefore a C2.3C prerequisite, alongside the reviewed
+`plan`. The Terraform update notice (1.17.3 available) is not a defect, and
+no upgrade was made.
+
+**A17: PASS (static validation).** It is not AWS verification. Provider
+operational acceptance stays NOT_VERIFIED.
+
+**Engineering reassessment.** The closeout scorecard recorded D10 under
+testing and verification as "not deducted here: environment-blocked, tracked
+as A17". The D10 evidence therefore changes no scored deduction. The weights,
+floors and method are unchanged. **Weighted score: 9.655, unchanged; required
+9.700; A29 NOT_MET.**
+
+One other unscored deduction is now resolved: the "remote CI not yet
+observed" deduction. CI on the candidate and on main `56056c8cf` completed
+green, except `prod-auth-smoke`. That check fails because the production API
+is down (FG-PRODUCTION-DEPLOYMENT-INCIDENT-001), and it fails the same way
+on every main commit since 2026-12-05. Even if this resolution were credited,
+the score could not reach 9.700: the shortfall (0.045 weighted) sits in
+dimensions scored at their floors. Those are architecture 9.5 (the API image
+still carries migrator source, the ORM-model closure coupling and the manual
+COPY list), performance 9.5 (linear historical verification without
+checkpoints) and maintainability 9.5 (`api/schema_migrator.py`, about 2,950
+lines).
+
+**Disposition: FAIL against the 9.7 standard.** There is no veto, every floor
+is met, and no substantive correctness or security defect is outstanding.
+The remaining deductions are residual design limitations, not defects. The
+smallest corrective work that could reach 9.7 would be a bounded,
+behaviour-preserving refactor:
+- exclude migrator-only sources from the API image;
+- extract the attestation and retention commands from
+  `api/schema_migrator.py`.
+
+That is new scope and needs founder authorization. Checkpointing is
+infrastructure expansion and is frozen.
+

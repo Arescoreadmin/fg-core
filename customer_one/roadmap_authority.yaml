@@ -30,6 +30,13 @@ authority_file: "docs/plans/customer_one_verified_governance_roadmap_20260910.md
 # the D-4 scope names D8 (execution-attestation retention, migration 0219), D9 (dedicated migrator
 # image and migrator-only SDK profile) and D10 (non-mutating Terraform static validation). No
 # production migration, image deployment, Railway change or AWS provisioning. Not a new directive.
+# FG-C1-D10-CLOSEOUT-PARALLEL-AUTHORITY-001 (2026-12-12, founder directive "Final C2.3B
+# acceptance and Customer One reactivation", effective on founder-approved merge): D10 closed by
+# founder-executed static validation (A17 PASS; no AWS verification); C2.3B engineering
+# disposition recorded (9.655, FAIL vs 9.7, no veto). Adds execution_lanes (Lane A production
+# recovery, Lane B Customer One engineering in isolated synthetic environments) and
+# founder-authorizes I-4 FG-C1-CUSTOMER-REMEDIATION-LOOP-001 for LOCAL SYNTHETIC implementation
+# only. No other proposed directive is authorized; no production activation.
 customer_one_program: "customer_one/customer_one_program.yaml"
 customer_one_gap_register: "customer_one/customer_one_gap_register.json"
 phase: "Identity Platform Completion → First Paying Client"
@@ -171,6 +178,78 @@ next_sequence:
       Required after merge. Merging does not close C1-GAP-0003; it moves to
       independent validation and needs independent acceptance evidence.
 
+  - id: "FG-C1-CUSTOMER-REMEDIATION-LOOP-001"
+    title: "FG-C1-CUSTOMER-REMEDIATION-LOOP-001 — Customer remediation loop: named-user remediation proposals and evidence with assessor-verified closure (program FG-CUSTOMER-ONE-001, phase C1-05)"
+    work_class: "FOUNDER_AUTHORIZED"
+    status: NEXT
+    execution_lane: "B"
+    priority: "P1 (commercial blocker)"
+    program: "FG-CUSTOMER-ONE-001"
+    milestone: "C1-05"
+    proposal_ref: "I-4 (customer_one/customer_one_program.yaml implementation_roadmap)"
+    source_gaps: ["C1-GAP-0005"]
+    depends_on: ["FG-C1-PORTAL-RELEASE-BOUNDARY-001"]
+    baseline: "main 56056c8cf696345973e50d6aa052dd52572cc52e (tree 5fbeeb28d39a8dd31f3bf21a80d1db0bf8c5bc9a)"
+    authorized_by: >
+      Founder (Jason; directive "Final C2.3B acceptance and Customer One reactivation",
+      2026-12-12, sections 5 and 6). Effective only on the founder-approved merge of this
+      entry; preparing it is not authorization.
+    freeze_law_basis: >
+      Criterion (1): closes a Customer-One blocker with evidence. C1-GAP-0005 (P1,
+      commercial_blocker, CONFIRMED_DEFECT) was found by the C1-02 audit (stream A02): the
+      portal Remediation page's status update is denied with 403 PERMISSION_DENIED
+      (finding.close) for the portal credential, and named-user sessions are denied the
+      /portal/remediation task workspace by portal_scope, so OFFER A's "remediation roadmap
+      and tracking" does not work for a customer. Criterion (2) is NOT claimed. This entry is
+      not evidence of operational acceptance or production readiness.
+    architecture_declaration: >
+      This subsystem is NOT standalone. It is a tenant-scoped component of the
+      Field Assessment Engagement Substrate.
+    scope: >
+      LOCAL SYNTHETIC IMPLEMENTATION ONLY (execution Lane B): isolated worktree and virtual
+      environment, disposable PostgreSQL 16 and 18 databases, synthetic tenants, users and
+      findings. Customer remediation permissions for authenticated, active named portal
+      users (pnu1 sessions): propose a remediation status, comment, and submit remediation
+      evidence for findings released to them under the canonical disclosure decision;
+      closure of a finding only by a separate assessor verification step (no portal
+      credential or customer session can close a finding directly); remediation task
+      history visible to the customer; removal of the dead portal control that calls the
+      operator close path; portal_scope and BFF allowlist entries that match core exactly.
+      At most one additive PostgreSQL migration with FORCE RLS for any new table (next free
+      number at authorization is 0220, re-verified at implementation and again before merge).
+      Excludes: legacy portal_grant sessions (fail-closed pending D-9, C1-GAP-0030);
+      unreleased findings; notifications, email or external providers; report withdrawal
+      (C1-GAP-0031); customer input workflows (I-7); deliverable package (I-10); any change to
+      result truth, QA, disclosure, release or governed delivery authority. Does NOT authorize
+      any other proposed C1 directive, production deployment or migration, production
+      database or credential access, production BFF credential changes, real customer data,
+      live engagements, spending or commercial activation.
+    prerequisites_before_local_implementation:
+      - "This entry merged by the founder; check_customer_one_roadmap.py --work-item FG-C1-CUSTOMER-REMEDIATION-LOOP-001 exits 0 on main (NOT MET until merge)"
+      - "FG-C1-PORTAL-RELEASE-BOUNDARY-001 implementation on main (#961, c90ffe0db): named-user sessions, portal_scope and the customer disclosure registry exist (MET)"
+      - "Migration number re-verified free against main and every open pull request (0220 free at authorization)"
+    merge_preconditions:
+      - "C1-GAP-0002 (I-1) independent acceptance decision recorded (AC-03 signed-body attribution and populated non-engagement governance read authorization resolved). The program selection rule treats C1-GAP-0005 as dependency-blocked until then; this entry permits local implementation only and does not waive that gate"
+      - "Every merge precondition is evidenced in the pull request before the founder merges (control added after the #970 and #974 merge-process deviation)"
+      - "Merges touching api/field_assessment.py are serialized with other Lane B work; rebased and re-verified on current main"
+      - "No automatic merge; founder approval required"
+    production_activation_prerequisites:
+      - "Lane A: C1-01 complete (C1-GAP-0013 and C1-GAP-0014 closed with production evidence; Stage C active) before any production migration or deployment of this work"
+      - "Production BFF credential re-issued with portal scope portal:bff and verified (read-only) to hold no finding.close or other operator-capable permission"
+      - "Named-user OIDC browser acceptance (V-2, C1-GAP-0018) and C1-09 independent acceptance"
+    acceptance:
+      - "A named-user customer can propose a remediation status and attach evidence for a finding released to them; the finding closes only after a separate assessor verification, with both events attributed and audited"
+      - "No portal credential, BFF path or customer session can close a finding directly (privilege tests at core and BFF)"
+      - "Remediation task history is visible to the customer for their own engagement only; cross-tenant, cross-engagement and unreleased-finding access is denied without enumeration"
+      - "Legacy portal_grant sessions stay fail-closed; operator workflows are unchanged"
+      - "New routes match exactly between core and the BFF allowlist; any new table has FORCE RLS tests under a non-owner, non-BYPASSRLS role on PostgreSQL 16 and 18 in required CI; an audit event for every mutation"
+      - "Critical enforcement mutations are killed; existing disclosure, release, QA, delivery and named-user session tests pass unweakened; browser walkthrough recorded on synthetic data"
+    estimated_effort: "M, 4-6 engineer-days (audit estimate; medium confidence)"
+    independent_acceptance_requirement: >
+      Required after merge. Merging does not close C1-GAP-0005; it moves to independent
+      validation and needs independent acceptance evidence. Production acceptance needs
+      production evidence after Lane A completes.
+
   - id: "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
     title: "Customer One production acceptance operations (phase C1-01): deployment containment, production schema reconciliation, release authority Stage C, runtime credential separation, availability monitoring and current restore proof"
     work_class: "FOUNDER_AUTHORIZED"
@@ -265,6 +344,43 @@ next_sequence:
     independent_acceptance_requirement: >
       Required. Merging authorizes engineering; it does not close C1-GAP-0013/0014/0035..0039,
       which need independent and production acceptance evidence.
+
+execution_lanes:
+  established_by: >
+    Founder directive "Final C2.3B acceptance and Customer One reactivation", 2026-12-12,
+    sections 5 and 8. Effective only on the founder-approved merge.
+  rule: >
+    Customer One engineering is no longer serialized behind production recovery work that it
+    does not depend on. Lanes run in parallel. Each still needs its own next_sequence
+    authority, and no acceptance gate is weakened. Material production security incidents
+    pre-empt both lanes.
+  lanes:
+    - id: "A"
+      name: "Production recovery and operational verification"
+      items: ["FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"]
+      allocation: "30% planning preference"
+      boundary: >
+        Every production activation keeps its own founder authorization (unchanged D-4 rule).
+        C2.3C stays NOT authorized.
+    - id: "B"
+      name: "Customer One engineering in isolated synthetic environments"
+      items: ["FG-C1-CUSTOMER-REMEDIATION-LOOP-001"]
+      allocation: "70% planning preference"
+      boundary: >
+        The work uses isolated worktrees and environments, disposable databases and
+        synthetic data only. It never uses production credentials, production databases,
+        real customer data or live engagements. A merge to main is not a production
+        activation, and production stays contained by the release-authority boot refusal
+        until Stage C is active. No Lane B migration is applied to production except
+        through Lane A governed release. Each further proposed directive (I-5 to I-11,
+        V-1 to V-3) needs its own founder-approved next_sequence entry (D-5).
+  convergence: >
+    Lane B output reaches a customer only after Lane A completes C1-01, then C1-08
+    Internal Customer Zero, C1-09 independent acceptance and C1-10 (L14).
+  infrastructure_freeze: >
+    Speculative infrastructure expansion is frozen. Infrastructure work is authorized only
+    for demonstrated security defects, mandatory operational recovery or mandatory
+    customer-delivery requirements.
 
 blocked:
   - id: "CUSTOMER-ZERO-TRUST-001"
