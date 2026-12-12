@@ -6,7 +6,7 @@
 |---|---|
 | Program / item | FG-CUSTOMER-ONE-001 · I-1 · milestone C1-05 |
 | Gap | C1-GAP-0002 (P0, security blocker) |
-| Status | Implemented in a draft PR. Independent acceptance is PENDING. Production acceptance is not established. The gap is **not closed**. |
+| Status | Implemented. Independent acceptance ACCEPTED (scoped, 2026-12-12, FDR-C1-GAP-0002-I1). Production acceptance NOT_STARTED. The gap is **not closed**. RF-001 (MEDIUM) outstanding; production activation blocked pending FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001 (I-14). |
 | Authority | `services/field_assessment/customer_disclosure.py` |
 
 This document is the architecture record, threat model, route disclosure
