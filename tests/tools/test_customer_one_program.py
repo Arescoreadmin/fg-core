@@ -20,6 +20,13 @@ sys.path.insert(0, str(REPO))
 
 from tools.ci import check_customer_one_program as cp  # noqa: E402
 
+# FG-C1-POST-I4-MERGE-RECONCILIATION-001 (FDR-C1-POST-I4-RECON D-8): the program
+# authority tests are contract tests, so the required fg-fast PR gate
+# (-m "smoke or contract or security") runs them. Before this they ran only in the
+# full suite, which pull requests trigger only for tools/testing/policy/**, and the
+# authority changes of #991 and #993 merged with these tests failing.
+pytestmark = pytest.mark.contract
+
 
 def _load() -> tuple[dict, dict, dict]:
     return cp._load(REPO)
@@ -125,7 +132,8 @@ def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
     # FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 (D-4, 2026-12-08): the production
     # operations gaps C1-GAP-0013/0014 and the incident gaps C1-GAP-0035..0039.
     # I-3 (C1-GAP-0003) merged and #991 reconciled it to independent validation;
-    # I-4 (C1-GAP-0005) is PR_OPEN on its draft pull request (#992).
+    # I-4 (C1-GAP-0005) merged as #992 (35aba28ef) and moved to independent validation
+    # (acceptance NOT_STARTED); its engineering acceptance is NOT MET (9.640 < 9.700).
     assert by_status.get("AUTHORIZED", set()) == {
         "C1-GAP-0013",
         "C1-GAP-0014",
@@ -147,14 +155,12 @@ def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
     assert by_status.get("INDEPENDENT_VALIDATION_PENDING") == {
         "C1-GAP-0001",
         "C1-GAP-0003",
+        "C1-GAP-0005",
         "C1-GAP-0010",
         "C1-GAP-0028",
         "C1-GAP-0029",
     }
-    assert by_status.get("PR_OPEN", set()) == {
-        "C1-GAP-0005",
-        "C1-GAP-0023",
-    }
+    assert by_status.get("PR_OPEN", set()) == {"C1-GAP-0023"}
     assert by_status.get("DISCOVERED", set()) == {
         "C1-GAP-0032",
         "C1-GAP-0033",
@@ -286,6 +292,7 @@ def test_merged_next_items_are_reconciled_without_claiming_acceptance() -> None:
         "L14",
         "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
         "FG-C1-CUSTOMER-REMEDIATION-LOOP-001",
+        "FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001",
         "FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001",
         "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
     ]
@@ -341,6 +348,7 @@ def test_first_engineering_authorization_is_bounded() -> None:
     assert proposed & {e["id"] for e in authority["next_sequence"]} == {
         "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
         "FG-C1-CUSTOMER-REMEDIATION-LOOP-001",
+        "FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001",
         "FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001",
     }
     assert proposed & {e["id"] for e in authority["completed"]} == {
@@ -945,3 +953,110 @@ def test_program_yaml_is_plain_yaml() -> None:
         yaml.safe_load((REPO / "customer_one/customer_one_program.yaml").read_text()),
         dict,
     )
+
+
+def test_i4_merge_is_recorded_without_claiming_acceptance() -> None:
+    """FG-C1-POST-I4-MERGE-RECONCILIATION-001: #992 is recorded as merged, its
+    engineering acceptance stays NOT MET, the below-threshold merge is a recorded
+    (not ratified) deviation, and nothing is accepted or activated."""
+    program, register, authority = _load()
+    gap = next(g for g in register["gaps"] if g["id"] == "C1-GAP-0005")
+    assert gap["status"] == "INDEPENDENT_VALIDATION_PENDING"
+    assert gap["assigned_pr"] == "#992"
+    assert gap["merged_sha"].startswith("35aba28ef")
+    assert gap["independent_acceptance_status"] == "NOT_STARTED"
+    assert gap["production_acceptance_status"] == "NOT_STARTED"
+    entry = next(
+        e
+        for e in authority["next_sequence"]
+        if e["id"] == "FG-C1-CUSTOMER-REMEDIATION-LOOP-001"
+    )
+    assert entry["merge_record"]["merged_sha"].startswith("35aba28ef")
+    assert entry["engineering_acceptance"].startswith("NOT MET")
+    kinds = {d["kind"] for d in entry["governance_deviations"]}
+    assert kinds == {
+        "BELOW_THRESHOLD_MERGE",
+        "MERGE_PRECONDITION_EVIDENCE",
+        "AUTOMATED_FRONTEND_PRODUCTION_BUILD",
+    }
+    assert all(
+        "not ratified" in " ".join(d["record"].split())
+        or "Not an authorized" in d["record"]
+        or "was not met" in d["record"]
+        for d in entry["governance_deviations"]
+    )
+    assert "RF-002" in entry["separate_matters"] and "A33" in entry["separate_matters"]
+    assert len(entry["production_activation_prerequisites"]) == 3
+    assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
+
+
+def test_i4_closeout_authorization_is_bounded_and_not_implemented() -> None:
+    """FDR-C1-POST-I4-RECON D-6/D-7: I-4.1 is authorized for local synthetic work only,
+    with exactly migration 0221 and FORCE RLS on fa_artifacts only; authorization is not
+    implementation, and no checklist item is claimed."""
+    program, register, authority = _load()
+    entry = next(
+        e
+        for e in authority["next_sequence"]
+        if e["id"] == "FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001"
+    )
+    assert entry["work_class"] == "FOUNDER_AUTHORIZED" and entry["status"] == "NEXT"
+    assert entry["execution_lane"] == "B"
+    assert entry["depends_on"] == ["FG-C1-CUSTOMER-REMEDIATION-LOOP-001"]
+    assert entry["source_gaps"] == ["C1-GAP-0005"]
+    assert "Effective only on" in entry["authorized_by"]
+    assert "Authorization is not implementation" in " ".join(
+        entry["authorized_by"].split()
+    )
+    scope = " ".join(entry["scope"].split())
+    for required in (
+        "LOCAL SYNTHETIC IMPLEMENTATION ONLY",
+        "existing canonical artifact authority",
+        "allocated 0221",
+        "FORCE ROW LEVEL SECURITY to fa_artifacts only",
+        "not a database-wide RLS campaign",
+        "reusable by V-2, which it does not complete",
+        "never pass through the operator evidence-upload route",
+        "durable production artifact storage",
+        "I-14",
+    ):
+        assert required in scope, required
+    checklist = entry["completion_checklist"]
+    assert len(checklist) == 16
+    assert checklist[0] == "Canonical I-4.1 authorization effective"
+    assert checklist[-2:] == [
+        "Independent acceptance completed",
+        "Founder-approved merge and reconciliation",
+    ]
+    assert entry["checklist_status"].startswith("NONE MET")
+    assert any("9.700" in p for p in entry["merge_preconditions"])
+    lanes = {lane["id"]: lane for lane in authority["execution_lanes"]["lanes"]}
+    assert "FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001" in lanes["B"]["items"]
+    roadmap = {
+        d["ref"]: d for d in program["implementation_roadmap"]["proposed_directives"]
+    }
+    assert roadmap["I-4.1"]["status"] == "AUTHORIZED"
+    assert roadmap["I-4.1"]["depends_on"] == ["I-4"]
+    gap = next(g for g in register["gaps"] if g["id"] == "C1-GAP-0005")
+    assert gap["status"] == "INDEPENDENT_VALIDATION_PENDING"
+    assert gap["independent_acceptance_status"] == "NOT_STARTED"
+
+
+def test_open_blockers_are_recorded_not_closed() -> None:
+    _, _, authority = _load()
+    entry = next(
+        e
+        for e in authority["next_sequence"]
+        if e["id"] == "FG-C1-CUSTOMER-REMEDIATION-LOOP-001"
+    )
+    text = " ".join(entry["open_blockers_and_verification_limitations"])
+    for required in (
+        "9.640",
+        "9.655",
+        "Production frontend promotion",
+        "Durable artifact storage",
+        "full-suite status NOT_VERIFIED",
+        "Railway development migration 0220 state unknown",
+        "commercial acceptance outstanding",
+    ):
+        assert required in text, required

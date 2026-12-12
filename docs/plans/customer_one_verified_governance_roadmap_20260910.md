@@ -502,3 +502,27 @@ The commercial gate stays NO_GO. Production stays NOT_VERIFIED.
 - No other proposed directive is authorized. C1-GAP-0013 and C1-GAP-0014 stay P0 security blockers. C2.3C stays NOT AUTHORIZED.
 
 The commercial gate stays NO_GO. Production stays NOT_VERIFIED. Provider operational acceptance stays NOT_VERIFIED.
+
+**Reconciled 2026-12-12 (HEAD 35aba28ef — FG-C1-POST-I4-MERGE-RECONCILIATION-001).** Effective only on the founder-approved merge. Authority-only change: no runtime, migration, contract, dependency, workflow or production configuration change.
+
+- **Merged:** #993 (`f5881ee7c`) recorded the scoped C1-GAP-0002 acceptance (FDR-C1-GAP-0002-I1) and authorized I-14. #992 (`35aba28ef`, tree equal to its CI-verified head) merged I-4 on the founder's instruction.
+- **C1-GAP-0005:** PR_OPEN → INDEPENDENT_VALIDATION_PENDING, an existing lifecycle state, as the I-4 authority entry and the I-1, I-2 and I-3 precedent require. Independent acceptance is NOT_STARTED and is not expected to begin before the I-4 engineering closeout meets 9.700.
+- **Engineering acceptance NOT MET:** 9.640 against the mandatory 9.700; the functional and testing floors are not met (no customer evidence file attachment, no recorded synthetic browser walkthrough).
+- **Deviations recorded, none ratified:**
+  - FG-C1-I4-MERGE-DEVIATION-001: merge below the engineering acceptance bar with no recorded exception (as with C2.3B at 9.655).
+  - FG-C1-I4-MERGE-DEVIATION-002: the #992 description was not updated to evidence its merge precondition before the merge.
+  - FG-C1-I4-MERGE-DEVIATION-003: the merge auto-built the portal and console to Vercel production. The remediation panels are live; their core routes are in no recorded production core deployment, so they fail closed. The Lane B statement that a merge is not a production activation holds for core but not for the Vercel frontends.
+- RF-002 and the A33 deviation stay separate historical matters, preserved and not waived.
+- Production activation prerequisites for I-4 are unchanged: Lane A C1-01, the production BFF credential check, I-14 (RF-001) and V-2/C1-09.
+- **Founder decisions (FDR-C1-POST-I4-RECON):** D-1 approved (C1-GAP-0005 to INDEPENDENT_VALIDATION_PENDING). D-2: the 9.640 merge stays a recorded deviation; no exception to the 9.700 standard. D-3: deviations 002 and 003 acknowledged, not ratified, remediated or closed. D-4 and D-5: a read-only frontend deployment review and a read-only Railway development migration check are prepared separately; no Vercel or Railway change is authorized. D-6 and D-7: I-4.1 authorized. D-8: program test coverage correction.
+- **I-4.1 FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001** enters `next_sequence` (Lane B, local synthetic only): customer evidence file attachments through the canonical artifact authority, verifier access, migration 0221 with FORCE RLS on `fa_artifacts` only, panel verification and a reusable browser harness (V-2 not complete). Authorized, not implemented; it closes only on the founder's 16-item completion checklist.
+- **Program test coverage:** `tests/tools/test_customer_one_program.py` is classified `contract`, so the program authority tests run in the required fg-fast PR gate. Before this, they ran only in the full suite, which pull requests trigger only for `tools/testing/policy/**`; #991 and #993 therefore merged with them failing.
+- **Open blockers and verification limitations (not closed by this reconciliation):**
+  - I-4 engineering acceptance 9.640 and C2.3B 9.655, both below 9.700.
+  - Production frontend promotion: Vercel builds production on merge; governance coverage incomplete.
+  - Durable artifact storage: SYSTEM.md says S3 in production, the implementation writes to the local filesystem.
+  - Main full-suite status NOT_VERIFIED for `35aba28ef`; targeted passes do not establish a clean full suite.
+  - Railway development migration 0220 state unknown.
+  - Independent and commercial acceptance outstanding.
+
+The commercial gate stays NO_GO. Production stays NOT_VERIFIED.
