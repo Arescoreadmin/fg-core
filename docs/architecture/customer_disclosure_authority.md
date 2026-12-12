@@ -792,3 +792,83 @@ technical deliverables, reassessments, remediation evidence, partner-managed
 (MSP) delivery and procurement verification packages, each as a new
 registered artifact type and route, under the same release and recipient
 authorities. Receipts are exportable records owned by the customer's tenant.
+
+## 18. Governed customer remediation (FG-C1-CUSTOMER-REMEDIATION-LOOP-001, I-4)
+
+This subsystem is NOT standalone. It is a tenant-scoped component of the
+Field Assessment Engagement Substrate. Invariant: `INV-CUSTOMER-REMEDIATION-001`.
+Gap: C1-GAP-0005.
+
+### 18.1 Authority ownership (no second remediation authority)
+
+| Concern | Authority (reused) | I-4 addition |
+|---|---|---|
+| Remediation identity and state | Remediation Authority task `fa_rem_task` (0144) and `validate_transition` | `owner_id` = `portal_membership:<id>`, `reviewer_id` = verifier, `approver_id` = closure authority |
+| Transitions | `fa_rem_timeline` (append-only) | `governed: true` metadata linking the ledger event |
+| Verification records | `fa_rem_verification` (IN_REVIEW, APPROVED, REJECTED) | none |
+| Evidence-to-task links | `fa_rem_evidence_link` | the ledger event id |
+| Finding identity | `fa_normalized_findings`; customer view from the RELEASED snapshot (`choose_disclosure_snapshot`, release only) | none |
+| Audit | `emit_engagement_audit_event` | `remediation.<event_type>` events |
+| Closure decision | `governance_decision_svc.record_decision` (`finding_closed`) | evidence refs and ledger head |
+| Decision and evidence history | — | `fa_remediation_events` (0220) |
+
+The generic `/remediation-authority/*` routes refuse to update, transition,
+assign or verify a task owned by the loop (`RemediationImmutableState`, 409).
+The operator `PATCH /findings/{id}` refuses `status = remediated` for a
+finding under governed remediation (`GOVERNED_REMEDIATION_ACTIVE`).
+
+### 18.2 Lifecycle and responsibilities
+
+| Step | Actor (server-derived) | Task state |
+|---|---|---|
+| Open (first action) | customer member, `evidence_submitter` | -> OPEN |
+| Assign owner | member; only the current owner may hand over | OPEN -> ASSIGNED |
+| Record progress | member, owner assigned | ASSIGNED -> IN_PROGRESS |
+| Submit evidence | member, owner assigned; ASSIGNED or IN_PROGRESS only | -> IN_PROGRESS |
+| Request verification | the owner; new evidence since the last rejection | IN_PROGRESS -> READY_FOR_REVIEW |
+| Start verification | named human with `evidence.review`, never portal origin | -> VERIFYING |
+| Decide | same permission; VERIFIED cites current pre-request evidence whose digests re-verify | -> APPROVED or back to IN_PROGRESS |
+| Close | named human with `finding.close`, not the verifier | APPROVED -> COMPLETED; live finding `remediated` |
+
+Viewers read; the canonical portal role `assessor` is a customer role and
+never verifies. Service credentials (API keys) never decide. Bodies never
+name an actor, a state or a role (`extra="forbid"`).
+
+### 18.3 Ledger
+
+`fa_remediation_events`: one row per material decision, with the event
+type and actor kind, the state before and after, the disclosed report id,
+version and manifest hash for customer events, the submitted document and its
+server-computed SHA-256, internal verifier notes in a separate never-projected
+column, and a per-remediation chain (`prev_event_sha256`, `event_sha256`).
+ENABLE + FORCE RLS; the restrictive policy binds the parent task and finding
+and, for customer events, the active membership held by the actor and the
+exact disclosed report. A shape CHECK pairs events with actor kinds. UPDATE and
+DELETE are refused. One remediation per finding (unique REMEDIATION_OPENED);
+one event per sequence; one event per idempotency key. Every write takes the
+task row lock, verifies the chain and rejects a reused key with different
+content.
+
+### 18.4 Release and history
+
+Customer actions require the finding in the canonical RELEASED snapshot;
+draft review never qualifies. The decision is evaluated side-effect free in
+a savepoint, and a gate that fails at the database denies (404) rather than
+answering 500. A release that lapses stops customer writes and keeps the
+history. Closure changes the live finding only: issued reports, the snapshot
+and the original severity are unchanged. Remediation is new lifecycle
+evidence, machine-readable as the operator `assurance_record`.
+
+### 18.5 Limits
+
+- Evidence is structured text with customer-declared references and hashes.
+  No file upload: referenced files are not inspected by the platform, and a
+  declared hash is unverified until a verifier reviews it.
+- Structural, not actor, provenance at the database (as 0217): a compromised
+  runtime holding the tenant binding could insert a structurally consistent
+  event.
+- Named-user browser acceptance (OIDC, mobile, accessibility) is V-2
+  (C1-GAP-0018); this change is verified over HTTP on PostgreSQL 16 and 18
+  and by portal and console checks.
+- The production BFF credential's permissions are NOT_VERIFIED (C1-GAP-0002,
+  C1-GAP-0005): it must hold no `finding.close` before production activation.

@@ -11411,9 +11411,196 @@
         "auth",
         "tenant"
       ],
+      "file": "api/field_assessment_remediation.py",
+      "method": "GET",
+      "path": "/field-assessment/engagements/{engagement_id}/remediation",
+      "plane": "control",
+      "plane_id": "control",
+      "scoped": true,
+      "scopes": [
+        "governance:read"
+      ],
+      "source": "runtime-ast",
+      "tenant_bound": true
+    },
+    {
+      "dependency_categories": [
+        "auth",
+        "tenant"
+      ],
+      "file": "api/field_assessment_remediation.py",
+      "method": "GET",
+      "path": "/field-assessment/engagements/{engagement_id}/remediation-queue",
+      "plane": "control",
+      "plane_id": "control",
+      "scoped": true,
+      "scopes": [
+        "governance:read"
+      ],
+      "source": "runtime-ast",
+      "tenant_bound": true
+    },
+    {
+      "dependency_categories": [
+        "auth",
+        "tenant"
+      ],
+      "file": "api/field_assessment_remediation.py",
+      "method": "GET",
+      "path": "/field-assessment/engagements/{engagement_id}/remediation-queue/{remediation_id}",
+      "plane": "control",
+      "plane_id": "control",
+      "scoped": true,
+      "scopes": [
+        "governance:read"
+      ],
+      "source": "runtime-ast",
+      "tenant_bound": true
+    },
+    {
+      "dependency_categories": [
+        "auth",
+        "tenant"
+      ],
+      "file": "api/field_assessment_remediation.py",
+      "method": "POST",
+      "path": "/field-assessment/engagements/{engagement_id}/remediation-queue/{remediation_id}/close",
+      "plane": "control",
+      "plane_id": "control",
+      "scoped": true,
+      "scopes": [
+        "governance:write"
+      ],
+      "source": "runtime-ast",
+      "tenant_bound": true
+    },
+    {
+      "dependency_categories": [
+        "auth",
+        "tenant"
+      ],
+      "file": "api/field_assessment_remediation.py",
+      "method": "POST",
+      "path": "/field-assessment/engagements/{engagement_id}/remediation-queue/{remediation_id}/verification/decision",
+      "plane": "control",
+      "plane_id": "control",
+      "scoped": true,
+      "scopes": [
+        "governance:write"
+      ],
+      "source": "runtime-ast",
+      "tenant_bound": true
+    },
+    {
+      "dependency_categories": [
+        "auth",
+        "tenant"
+      ],
+      "file": "api/field_assessment_remediation.py",
+      "method": "POST",
+      "path": "/field-assessment/engagements/{engagement_id}/remediation-queue/{remediation_id}/verification/start",
+      "plane": "control",
+      "plane_id": "control",
+      "scoped": true,
+      "scopes": [
+        "governance:write"
+      ],
+      "source": "runtime-ast",
+      "tenant_bound": true
+    },
+    {
+      "dependency_categories": [
+        "auth",
+        "tenant"
+      ],
       "file": "api/field_assessment.py",
       "method": "GET",
       "path": "/field-assessment/engagements/{engagement_id}/remediation-roadmap",
+      "plane": "control",
+      "plane_id": "control",
+      "scoped": true,
+      "scopes": [
+        "governance:read"
+      ],
+      "source": "runtime-ast",
+      "tenant_bound": true
+    },
+    {
+      "dependency_categories": [
+        "auth",
+        "tenant"
+      ],
+      "file": "api/field_assessment_remediation.py",
+      "method": "GET",
+      "path": "/field-assessment/engagements/{engagement_id}/remediation/{finding_id}",
+      "plane": "control",
+      "plane_id": "control",
+      "scoped": true,
+      "scopes": [
+        "governance:read"
+      ],
+      "source": "runtime-ast",
+      "tenant_bound": true
+    },
+    {
+      "dependency_categories": [
+        "auth",
+        "tenant"
+      ],
+      "file": "api/field_assessment_remediation.py",
+      "method": "POST",
+      "path": "/field-assessment/engagements/{engagement_id}/remediation/{finding_id}/evidence",
+      "plane": "control",
+      "plane_id": "control",
+      "scoped": true,
+      "scopes": [
+        "governance:read"
+      ],
+      "source": "runtime-ast",
+      "tenant_bound": true
+    },
+    {
+      "dependency_categories": [
+        "auth",
+        "tenant"
+      ],
+      "file": "api/field_assessment_remediation.py",
+      "method": "POST",
+      "path": "/field-assessment/engagements/{engagement_id}/remediation/{finding_id}/owner",
+      "plane": "control",
+      "plane_id": "control",
+      "scoped": true,
+      "scopes": [
+        "governance:read"
+      ],
+      "source": "runtime-ast",
+      "tenant_bound": true
+    },
+    {
+      "dependency_categories": [
+        "auth",
+        "tenant"
+      ],
+      "file": "api/field_assessment_remediation.py",
+      "method": "POST",
+      "path": "/field-assessment/engagements/{engagement_id}/remediation/{finding_id}/progress",
+      "plane": "control",
+      "plane_id": "control",
+      "scoped": true,
+      "scopes": [
+        "governance:read"
+      ],
+      "source": "runtime-ast",
+      "tenant_bound": true
+    },
+    {
+      "dependency_categories": [
+        "auth",
+        "tenant"
+      ],
+      "file": "api/field_assessment_remediation.py",
+      "method": "POST",
+      "path": "/field-assessment/engagements/{engagement_id}/remediation/{finding_id}/verification-request",
       "plane": "control",
       "plane_id": "control",
       "scoped": true,
@@ -22290,7 +22477,7 @@
       "tenant_bound": true
     }
   ],
-  "generated_at": "2026-12-07T00:37:27.585548+00:00",
+  "generated_at": "2026-12-12T15:11:35.254898+00:00",
   "generated_by": "tools/ci/check_route_inventory.py",
   "schema_version": "v1"
 }

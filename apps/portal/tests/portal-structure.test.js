@@ -36,23 +36,26 @@ test('portalApi exposes all required methods for portal pages', () => {
     'listContinuityGaps',
     'listQuestionnaires',
     'getRemediationRoadmap',
-    'updateFindingStatus',
+    'getRemediation',
+    'remediationAction',
   ];
   for (const method of required) {
     assert.match(api, new RegExp(`${method}\\(`), `missing method: ${method}`);
   }
 });
 
-test('portalApi updateFindingStatus sends PATCH with JSON body', () => {
+test('portalApi has no customer finding status write (FG-C1-CUSTOMER-REMEDIATION-LOOP-001)', () => {
   const api = read('lib/portalApi.ts');
-  assert.match(api, /method: 'PATCH'/);
-  assert.match(api, /body: JSON\.stringify\(payload\)/);
-  assert.match(api, /findings\/\$\{findingId\}/);
+  assert.doesNotMatch(api, /updateFindingStatus/);
+  assert.doesNotMatch(api, /method: 'PATCH'/);
+  assert.doesNotMatch(api, /FindingStatusPatch/);
 });
 
-test('portalApi FindingStatusPatch only allows terminal status values', () => {
+test('portalApi governed remediation writes always carry an Idempotency-Key', () => {
   const api = read('lib/portalApi.ts');
-  assert.match(api, /remediated.*accepted.*false_positive/s);
+  assert.match(api, /remediation\/\$\{findingId\}\/\$\{action\}/);
+  assert.match(api, /'Idempotency-Key': idempotencyKey/);
+  assert.match(api, /'owner' \| 'progress' \| 'evidence' \| 'verification-request'/);
 });
 
 // ---------------------------------------------------------------------------
@@ -129,17 +132,18 @@ test('findings page falls back gracefully when explanation is unavailable', () =
 // Remediation page — closed-loop controls (PR 32)
 // ---------------------------------------------------------------------------
 
-test('remediation page has StatusControl component for marking findings resolved', () => {
+test('remediation page uses the governed panel and offers no customer resolution', () => {
   const page = read('app/remediation/page.tsx');
-  assert.match(page, /StatusControl/);
-  assert.match(page, /updateFindingStatus/);
-});
-
-test('remediation page StatusControl only allows terminal status values', () => {
-  const page = read('app/remediation/page.tsx');
-  assert.match(page, /remediated/);
-  assert.match(page, /accepted/);
-  assert.match(page, /false_positive/);
+  const panel = read('app/remediation/GovernedRemediationPanel.tsx');
+  assert.match(page, /GovernedRemediationPanel/);
+  assert.doesNotMatch(page, /StatusControl|Mark as resolved|updateFindingStatus/);
+  // Customers request verification; they never verify, close or resolve.
+  assert.match(panel, /Request independent verification/);
+  assert.doesNotMatch(panel, /Mark as resolved|false_positive|'accepted'/);
+  assert.doesNotMatch(panel, /verification\/decision|remediation-queue|\/close/);
+  // Retries reuse the same key until success; refusals re-read Core.
+  assert.match(panel, /keyFor\(action\)/);
+  assert.match(panel, /finally \{[\s\S]*load\(\);/);
 });
 
 test('remediation page refreshes roadmap after resolution via refreshKey', () => {

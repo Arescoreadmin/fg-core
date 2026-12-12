@@ -47,6 +47,7 @@ Tables:
   fa_governed_delivery_requests  — GOV-DELIVERY-001: governed delivery request records (append-only)
   fa_governed_delivery_authorizations — GOV-DELIVERY-001: governed delivery authorization records (append-only)
   fa_governed_delivery_attempts  — GOV-DELIVERY-TRANSPORT-001: transport attempt evidence (append-only)
+  fa_remediation_events          — I-4: governed customer remediation ledger (append-only)
 """
 
 from __future__ import annotations
@@ -1484,6 +1485,105 @@ def _block_governed_delivery_receipt_delete(mapper, connection, target):
     raise RuntimeError(
         "fa_governed_delivery_receipts is append-only — deletes are forbidden"
     )
+
+
+# ---------------------------------------------------------------------------
+# FG-C1-CUSTOMER-REMEDIATION-LOOP-001 (I-4) — governed remediation ledger
+# ---------------------------------------------------------------------------
+
+
+class FaRemediationEvent(Base):
+    """Append-only, release-bound decision and evidence ledger of the governed
+    customer remediation loop (FG-C1-CUSTOMER-REMEDIATION-LOOP-001, C1-GAP-0005).
+
+    The remediation identity and current state are the canonical Remediation
+    Authority task (``fa_rem_task``, migration 0144) and its state machine;
+    verification records are ``fa_rem_verification``.  This table is the
+    engagement- and release-bound history of every material decision: who
+    (server-derived identity only), what, the state before and after, the
+    disclosed report version the customer acted on, the submitted evidence
+    document and its server-computed SHA-256, and a per-remediation hash chain.
+
+    A customer evidence submission is an assertion with a recorded digest; it
+    is not verified evidence.  Only a VERIFICATION_DECIDED event with outcome
+    VERIFIED by an authorized human verifier, followed by a REMEDIATION_CLOSED
+    event by a different authorized human, closes a finding.
+
+    This is NOT standalone. It is a tenant-scoped component of the Field
+    Assessment Engagement Substrate.
+    """
+
+    __tablename__ = "fa_remediation_events"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    engagement_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    finding_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The canonical Remediation Authority task (fa_rem_task.id). The foreign
+    # key and same-tenant parent check are enforced by migration 0220.
+    remediation_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    actor_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    membership_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    from_state: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    to_state: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    report_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    report_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    manifest_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    internal_payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    prev_event_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    event_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    correlation_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    recorded_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    schema_version: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="1.0"
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "remediation_id",
+            "sequence",
+            name="uq_fa_remediation_events_sequence",
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "remediation_id",
+            "idempotency_key",
+            name="uq_fa_remediation_events_idempotency",
+        ),
+        Index(
+            "uq_fa_remediation_events_opened",
+            "tenant_id",
+            "engagement_id",
+            "finding_id",
+            unique=True,
+            sqlite_where=text("event_type = 'REMEDIATION_OPENED'"),
+            postgresql_where=text("event_type = 'REMEDIATION_OPENED'"),
+        ),
+        Index(
+            "ix_fa_remediation_events_engagement",
+            "tenant_id",
+            "engagement_id",
+            "event_type",
+            "recorded_at",
+        ),
+    )
+
+
+@sa_event.listens_for(FaRemediationEvent, "before_update")
+def _block_remediation_event_update(mapper, connection, target):
+    raise RuntimeError("fa_remediation_events is append-only — updates are forbidden")
+
+
+@sa_event.listens_for(FaRemediationEvent, "before_delete")
+def _block_remediation_event_delete(mapper, connection, target):
+    raise RuntimeError("fa_remediation_events is append-only — deletes are forbidden")
 
 
 # ---------------------------------------------------------------------------

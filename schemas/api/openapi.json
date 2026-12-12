@@ -35935,6 +35935,22 @@
         "title": "RelationshipResponse",
         "type": "object"
       },
+      "RemediationCloseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "decision_reason": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Decision Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision_reason"
+        ],
+        "title": "RemediationCloseBody",
+        "type": "object"
+      },
       "RemediationDashboardResponse": {
         "additionalProperties": false,
         "properties": {
@@ -36044,6 +36060,173 @@
           "generated_at"
         ],
         "title": "RemediationDashboardResponse",
+        "type": "object"
+      },
+      "RemediationDecisionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence_event_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Evidence Event Ids",
+            "type": "array"
+          },
+          "internal_notes": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Internal Notes"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Limitations",
+            "type": "array"
+          },
+          "method": {
+            "enum": [
+              "EVIDENCE_REVIEW",
+              "CONFIGURATION_INSPECTION",
+              "RETEST",
+              "INTERVIEW",
+              "TECHNICAL_SCAN"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "VERIFIED",
+              "INSUFFICIENT_EVIDENCE",
+              "NOT_REMEDIATED"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "rationale": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Rationale",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "method",
+          "rationale"
+        ],
+        "title": "RemediationDecisionBody",
+        "type": "object"
+      },
+      "RemediationEvidenceBody": {
+        "additionalProperties": false,
+        "properties": {
+          "details": {
+            "anyOf": [
+              {
+                "maxLength": 8000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          },
+          "evidence_type": {
+            "enum": [
+              "DOCUMENT",
+              "SCREENSHOT",
+              "CONFIGURATION_EXPORT",
+              "TICKET_REFERENCE",
+              "ATTESTATION",
+              "OTHER"
+            ],
+            "title": "Evidence Type",
+            "type": "string"
+          },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/RemediationEvidenceReference"
+            },
+            "maxItems": 20,
+            "title": "References",
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "supersedes_event_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Event Id"
+          }
+        },
+        "required": [
+          "summary",
+          "evidence_type"
+        ],
+        "title": "RemediationEvidenceBody",
+        "type": "object"
+      },
+      "RemediationEvidenceReference": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "uri": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uri"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "RemediationEvidenceReference",
         "type": "object"
       },
       "RemediationFactorResponse": {
@@ -36312,6 +36495,26 @@
         "title": "RemediationOutcomeResponse",
         "type": "object"
       },
+      "RemediationOwnerBody": {
+        "additionalProperties": false,
+        "description": "Name the remediation owner; omitted means the caller.",
+        "properties": {
+          "owner_membership_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Membership Id"
+          }
+        },
+        "title": "RemediationOwnerBody",
+        "type": "object"
+      },
       "RemediationPhase": {
         "properties": {
           "compliance_delta_pct": {
@@ -36444,6 +36647,34 @@
         ],
         "title": "RemediationPlanState",
         "type": "string"
+      },
+      "RemediationProgressBody": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          },
+          "target_date": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Date"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "RemediationProgressBody",
+        "type": "object"
       },
       "RemediationRecommendationResponse": {
         "properties": {
@@ -36623,6 +36854,25 @@
         ],
         "title": "RemediationTaskState",
         "type": "string"
+      },
+      "RemediationVerificationRequestBody": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "RemediationVerificationRequestBody",
+        "type": "object"
       },
       "RemediationVerificationState": {
         "description": "Verification lifecycle of a remediation task closure.",
@@ -85699,6 +85949,433 @@
         ]
       }
     },
+    "/field-assessment/engagements/{engagement_id}/remediation": {
+      "get": {
+        "description": "Released findings with their governed remediation status.\n\nFG-C1-CUSTOMER-REMEDIATION-LOOP-001. NOT standalone: a tenant-scoped\ncomponent of the Field Assessment Engagement Substrate. Findings come only\nfrom the canonical RELEASED snapshot; nothing is shown before release.",
+        "operationId": "list_customer_remediation_route_field_assessment_engagements__engagement_id__remediation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response List Customer Remediation Route Field Assessment Engagements  Engagement Id  Remediation Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Customer Remediation Route",
+        "tags": [
+          "field-assessment-remediation"
+        ]
+      }
+    },
+    "/field-assessment/engagements/{engagement_id}/remediation-queue": {
+      "get": {
+        "description": "Assessor remediation queue for one engagement (paginated in SQL).",
+        "operationId": "remediation_queue_route_field_assessment_engagements__engagement_id__remediation_queue_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Remediation Queue Route Field Assessment Engagements  Engagement Id  Remediation Queue Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remediation Queue Route",
+        "tags": [
+          "field-assessment-remediation"
+        ]
+      }
+    },
+    "/field-assessment/engagements/{engagement_id}/remediation-queue/{remediation_id}": {
+      "get": {
+        "description": "Full decision history, evidence and ledger integrity for assessors.",
+        "operationId": "remediation_queue_detail_route_field_assessment_engagements__engagement_id__remediation_queue__remediation_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "remediation_id",
+            "required": true,
+            "schema": {
+              "title": "Remediation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Remediation Queue Detail Route Field Assessment Engagements  Engagement Id  Remediation Queue  Remediation Id  Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remediation Queue Detail Route",
+        "tags": [
+          "field-assessment-remediation"
+        ]
+      }
+    },
+    "/field-assessment/engagements/{engagement_id}/remediation-queue/{remediation_id}/close": {
+      "post": {
+        "description": "Governed closure of an independently verified remediation.",
+        "operationId": "close_remediation_route_field_assessment_engagements__engagement_id__remediation_queue__remediation_id__close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "remediation_id",
+            "required": true,
+            "schema": {
+              "title": "Remediation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemediationCloseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Close Remediation Route Field Assessment Engagements  Engagement Id  Remediation Queue  Remediation Id  Close Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Close Remediation Route",
+        "tags": [
+          "field-assessment-remediation"
+        ]
+      }
+    },
+    "/field-assessment/engagements/{engagement_id}/remediation-queue/{remediation_id}/verification/decision": {
+      "post": {
+        "description": "Record the verification outcome, method, rationale and limitations.",
+        "operationId": "decide_remediation_verification_route_field_assessment_engagements__engagement_id__remediation_queue__remediation_id__verification_decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "remediation_id",
+            "required": true,
+            "schema": {
+              "title": "Remediation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemediationDecisionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Decide Remediation Verification Route Field Assessment Engagements  Engagement Id  Remediation Queue  Remediation Id  Verification Decision Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Remediation Verification Route",
+        "tags": [
+          "field-assessment-remediation"
+        ]
+      }
+    },
+    "/field-assessment/engagements/{engagement_id}/remediation-queue/{remediation_id}/verification/start": {
+      "post": {
+        "description": "A named human verifier takes up a requested verification.",
+        "operationId": "start_remediation_verification_route_field_assessment_engagements__engagement_id__remediation_queue__remediation_id__verification_start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "remediation_id",
+            "required": true,
+            "schema": {
+              "title": "Remediation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Start Remediation Verification Route Field Assessment Engagements  Engagement Id  Remediation Queue  Remediation Id  Verification Start Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Remediation Verification Route",
+        "tags": [
+          "field-assessment-remediation"
+        ]
+      }
+    },
     "/field-assessment/engagements/{engagement_id}/remediation-roadmap": {
       "get": {
         "description": "Phased remediation roadmap with compliance delta preview.\n\nGroups open/in-progress findings into three execution phases based on\npriority score (severity \u00d7 scan evidence \u00d7 NIST control coverage).\nPer-phase compliance delta is computed against the current questionnaire\nbaseline so clients see projected NIST AI RMF coverage improvement.",
@@ -85747,6 +86424,370 @@
         "summary": "Get Remediation Roadmap",
         "tags": [
           "field-assessment"
+        ]
+      }
+    },
+    "/field-assessment/engagements/{engagement_id}/remediation/{finding_id}": {
+      "get": {
+        "description": "One released finding with its remediation history (customer view).",
+        "operationId": "get_customer_remediation_route_field_assessment_engagements__engagement_id__remediation__finding_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "title": "Finding Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Get Customer Remediation Route Field Assessment Engagements  Engagement Id  Remediation  Finding Id  Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Customer Remediation Route",
+        "tags": [
+          "field-assessment-remediation"
+        ]
+      }
+    },
+    "/field-assessment/engagements/{engagement_id}/remediation/{finding_id}/evidence": {
+      "post": {
+        "description": "Submit corrective-action evidence (an assertion with a recorded digest).",
+        "operationId": "submit_customer_remediation_evidence_route_field_assessment_engagements__engagement_id__remediation__finding_id__evidence_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "title": "Finding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemediationEvidenceBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Submit Customer Remediation Evidence Route Field Assessment Engagements  Engagement Id  Remediation  Finding Id  Evidence Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Customer Remediation Evidence Route",
+        "tags": [
+          "field-assessment-remediation"
+        ]
+      }
+    },
+    "/field-assessment/engagements/{engagement_id}/remediation/{finding_id}/owner": {
+      "post": {
+        "description": "Record the accountable owner (an active evidence-submitting member).",
+        "operationId": "assign_customer_remediation_owner_route_field_assessment_engagements__engagement_id__remediation__finding_id__owner_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "title": "Finding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemediationOwnerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Assign Customer Remediation Owner Route Field Assessment Engagements  Engagement Id  Remediation  Finding Id  Owner Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assign Customer Remediation Owner Route",
+        "tags": [
+          "field-assessment-remediation"
+        ]
+      }
+    },
+    "/field-assessment/engagements/{engagement_id}/remediation/{finding_id}/progress": {
+      "post": {
+        "description": "Record remediation progress (a customer statement, never verification).",
+        "operationId": "record_customer_remediation_progress_route_field_assessment_engagements__engagement_id__remediation__finding_id__progress_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "title": "Finding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemediationProgressBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Record Customer Remediation Progress Route Field Assessment Engagements  Engagement Id  Remediation  Finding Id  Progress Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Customer Remediation Progress Route",
+        "tags": [
+          "field-assessment-remediation"
+        ]
+      }
+    },
+    "/field-assessment/engagements/{engagement_id}/remediation/{finding_id}/verification-request": {
+      "post": {
+        "description": "Ask for independent verification (owner only; evidence required).",
+        "operationId": "request_customer_remediation_verification_route_field_assessment_engagements__engagement_id__remediation__finding_id__verification_request_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "title": "Finding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemediationVerificationRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Request Customer Remediation Verification Route Field Assessment Engagements  Engagement Id  Remediation  Finding Id  Verification Request Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Customer Remediation Verification Route",
+        "tags": [
+          "field-assessment-remediation"
         ]
       }
     },

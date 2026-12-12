@@ -390,6 +390,7 @@ jobs:
           tests/test_report_signature_continuity_postgres.py
           tests/test_pg_fault_injection_postgres.py
           tests/test_portal_governed_delivery_postgres.py
+          tests/test_customer_remediation_postgres.py
           tests/test_identity_worker_role_postgres.py
           --junitxml artifacts/ci/junit/migrations-replay-pg16.xml
 
@@ -485,6 +486,7 @@ jobs:
           tests/test_report_signature_continuity_postgres.py
           tests/test_pg_fault_injection_postgres.py
           tests/test_portal_governed_delivery_postgres.py
+          tests/test_customer_remediation_postgres.py
           tests/test_identity_worker_role_postgres.py
           --junitxml artifacts/ci/junit/rls-fail-closed-pg18.xml
 

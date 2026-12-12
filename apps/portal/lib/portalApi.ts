@@ -334,16 +334,83 @@ export interface RemediationRoadmap {
   disclosure?: DisclosureInfo;
 }
 
-export interface FindingStatusPatch {
-  status: 'remediated' | 'accepted' | 'false_positive';
-  notes: string;
-  owner_email: string;
+// FG-C1-CUSTOMER-REMEDIATION-LOOP-001 — governed customer remediation.
+// Customers record ownership, progress and evidence and request verification;
+// only an independent FrostGate verifier verifies and a separate authority
+// closes. There is no customer "mark as resolved" operation.
+export interface RemediationStatusInfo {
+  code: string;
+  label: string;
+  next_action: string | null;
 }
 
-export interface FindingStatusPatchResult {
+export interface RemediationHistoryEvent {
+  event_id: string;
+  sequence: number;
+  event_type: string;
+  actor_kind: 'customer_member' | 'verifier' | 'closure_authority';
+  by_you: boolean;
+  from_state: string | null;
+  to_state: string | null;
+  recorded_at: string;
+  report_version: number | null;
+  content_sha256: string;
+  details: Record<string, unknown>;
+}
+
+export interface CustomerRemediation {
+  remediation_id: string | null;
+  state: string;
+  status: RemediationStatusInfo;
+  owner_assigned: boolean;
+  owner_is_you: boolean;
+  evidence_count: number;
+  verification: {
+    requested: boolean;
+    latest_outcome: string | null;
+    latest_rationale: string | null;
+    latest_method: string | null;
+    latest_limitations: string[];
+    decided_at: string | null;
+    independently_verified: boolean;
+  };
+  closed: boolean;
+  closed_at: string | null;
+  history: RemediationHistoryEvent[];
+  evidence_meaning: string;
+  verified_meaning: string;
+  schema_version: string;
+}
+
+export interface CustomerRemediationDetail {
   finding: FindingSummary;
-  observation_id: string;
-  questionnaire_controls_updated: number;
+  remediation: CustomerRemediation;
+  can_act: boolean;
+  schema_version: string;
+}
+
+export interface CustomerRemediationActionResult {
+  finding: FindingSummary;
+  remediation: CustomerRemediation;
+  event_id: string;
+  created: boolean;
+  schema_version: string;
+}
+
+export type RemediationEvidenceType =
+  | 'DOCUMENT'
+  | 'SCREENSHOT'
+  | 'CONFIGURATION_EXPORT'
+  | 'TICKET_REFERENCE'
+  | 'ATTESTATION'
+  | 'OTHER';
+
+export interface RemediationEvidenceInput {
+  summary: string;
+  details?: string;
+  evidence_type: RemediationEvidenceType;
+  references: { label: string; uri?: string; sha256?: string }[];
+  supersedes_event_id?: string;
 }
 
 export interface ContinuityGap {
@@ -655,15 +722,27 @@ export const portalApi = {
     return request(`/field-assessment/engagements/${engagementId}/remediation-roadmap`);
   },
 
-  // Closed-loop finding status update
-  updateFindingStatus(
+  // Governed customer remediation (FG-C1-CUSTOMER-REMEDIATION-LOOP-001).
+  // Every write carries an Idempotency-Key the caller keeps until success, so
+  // a retried submission is recorded once.
+  getRemediation(engagementId: string, findingId: string): Promise<CustomerRemediationDetail> {
+    return request(`/field-assessment/engagements/${engagementId}/remediation/${findingId}`);
+  },
+
+  remediationAction(
     engagementId: string,
     findingId: string,
-    payload: FindingStatusPatch,
-  ): Promise<FindingStatusPatchResult> {
+    action: 'owner' | 'progress' | 'evidence' | 'verification-request',
+    payload: Record<string, unknown>,
+    idempotencyKey: string,
+  ): Promise<CustomerRemediationActionResult> {
     return request(
-      `/field-assessment/engagements/${engagementId}/findings/${findingId}`,
-      { method: 'PATCH', body: JSON.stringify(payload) },
+      `/field-assessment/engagements/${engagementId}/remediation/${findingId}/${action}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        headers: { 'Idempotency-Key': idempotencyKey },
+      },
     );
   },
 
