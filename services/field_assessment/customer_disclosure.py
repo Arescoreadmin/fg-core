@@ -193,6 +193,46 @@ CUSTOMER_ROUTE_REGISTRY: tuple[RouteDisclosure, ...] = (
         RELEASED_SNAPSHOT_ONLY,
         "Explicit, append-only acknowledgment of a membership-bound delivery.",
     ),
+    # FG-C1-CUSTOMER-REMEDIATION-LOOP-001 (C1-GAP-0005): governed remediation of
+    # findings in the canonical RELEASED snapshot by the caller's own named
+    # membership. Writes need portal_role evidence_submitter; verification and
+    # closure are operator-only routes (remediation-queue, never registered).
+    _route(
+        "/{engagement_id}/remediation",
+        _READ,
+        RELEASED_SNAPSHOT_ONLY,
+        "Released findings with their governed remediation status.",
+    ),
+    _route(
+        "/{engagement_id}/remediation/{finding_id}",
+        _READ,
+        RELEASED_SNAPSHOT_ONLY,
+        "One released finding with its customer-visible remediation history.",
+    ),
+    _route(
+        "/{engagement_id}/remediation/{finding_id}/owner",
+        ("POST",),
+        RELEASED_SNAPSHOT_ONLY,
+        "Record the accountable owner (a named evidence-submitting member).",
+    ),
+    _route(
+        "/{engagement_id}/remediation/{finding_id}/progress",
+        ("POST",),
+        RELEASED_SNAPSHOT_ONLY,
+        "Record remediation progress (a customer statement, not verification).",
+    ),
+    _route(
+        "/{engagement_id}/remediation/{finding_id}/evidence",
+        ("POST",),
+        RELEASED_SNAPSHOT_ONLY,
+        "Submit corrective-action evidence (an assertion with a recorded digest).",
+    ),
+    _route(
+        "/{engagement_id}/remediation/{finding_id}/verification-request",
+        ("POST",),
+        RELEASED_SNAPSHOT_ONLY,
+        "Owner requests independent verification; never verifies or closes.",
+    ),
 )
 
 # Explicitly DENIED customer actions (recorded for the inventory; the default
@@ -490,6 +530,86 @@ class CustomerDeliveryList(_CustomerModel):
     total_count: int
     limit: int
     offset: int
+    schema_version: str
+
+
+# Governed customer remediation (FG-C1-CUSTOMER-REMEDIATION-LOOP-001, I-4).
+class CustomerRemediationStatus(_CustomerModel):
+    code: str
+    label: str
+    next_action: str | None
+
+
+class CustomerRemediationEvent(_CustomerModel):
+    event_id: str
+    sequence: int
+    event_type: str
+    actor_kind: Literal["customer_member", "verifier", "closure_authority"]
+    by_you: bool
+    from_state: str | None
+    to_state: str | None
+    recorded_at: str
+    report_version: int | None
+    content_sha256: str
+    details: dict[str, Any]
+
+
+class CustomerRemediationVerification(_CustomerModel):
+    requested: bool
+    latest_outcome: str | None
+    latest_rationale: str | None
+    latest_method: str | None
+    latest_limitations: list[str]
+    decided_at: str | None
+    independently_verified: bool
+
+
+class CustomerRemediation(_CustomerModel):
+    remediation_id: str | None
+    state: str
+    status: CustomerRemediationStatus
+    owner_assigned: bool
+    owner_is_you: bool
+    evidence_count: int
+    verification: CustomerRemediationVerification
+    closed: bool
+    closed_at: str | None
+    history: list[CustomerRemediationEvent]
+    evidence_meaning: str
+    verified_meaning: str
+    schema_version: str
+
+
+class CustomerRemediationListItem(_CustomerModel):
+    finding: CustomerFinding
+    remediation_id: str | None
+    state: str
+    status: CustomerRemediationStatus
+
+
+class CustomerRemediationList(_CustomerModel):
+    engagement_id: str
+    items: list[CustomerRemediationListItem]
+    total_count: int | None
+    limit: int
+    offset: int
+    can_act: bool
+    disclosure: CustomerDisclosure
+    schema_version: str
+
+
+class CustomerRemediationDetail(_CustomerModel):
+    finding: CustomerFinding
+    remediation: CustomerRemediation
+    can_act: bool
+    schema_version: str
+
+
+class CustomerRemediationActionResult(_CustomerModel):
+    finding: CustomerFinding
+    remediation: CustomerRemediation
+    event_id: str
+    created: bool
     schema_version: str
 
 
