@@ -30,6 +30,21 @@ from tests.test_customer_zero_e2e.test_customer_zero_journey import PORTAL
 BASE = "/field-assessment/engagements"
 
 
+@pytest.fixture(autouse=True)
+def _isolated_portal_auth_rate_limit():
+    """Test isolation only: the per-IP /portal/authenticate limiter is an
+    in-process bucket shared by every TestClient (same 'testclient' IP).
+    Cleared before AND after so this module never spends the budget of
+    later modules in the same lane (ci-assessment-security)."""
+    from services import portal_grant_service as pgs
+
+    with pgs._rl_lock:
+        pgs._rl_buckets.clear()
+    yield
+    with pgs._rl_lock:
+        pgs._rl_buckets.clear()
+
+
 def _code(resp: Any) -> str:
     body = resp.json()
     d = body.get("detail")
