@@ -250,6 +250,54 @@ next_sequence:
       validation and needs independent acceptance evidence. Production acceptance needs
       production evidence after Lane A completes.
 
+  - id: "FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001"
+    title: "FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001 — Governance asset portal-origin projection: strip operator email fields from governance asset responses for portal-origin requests (RF-001 MEDIUM corrective)"
+    work_class: "FOUNDER_AUTHORIZED"
+    status: NEXT
+    priority: "P1 (production activation blocker)"
+    program: "FG-CUSTOMER-ONE-001"
+    milestone: "C1-05"
+    proposal_ref: "I-14 (customer_one/customer_one_program.yaml implementation_roadmap)"
+    source_gaps: ["C1-GAP-0002"]
+    depends_on: ["FG-C1-PORTAL-RELEASE-BOUNDARY-001"]
+    founder_decision: "FDR-C1-GAP-0002-I1"
+    authorized_by: >
+      Founder (Jason; FDR-C1-GAP-0002-I1, 2026-12-12). Effective only on the
+      founder-approved merge of the acceptance amendment PR; preparing it is not
+      authorization. Implementation may begin only after that merge.
+    freeze_law_basis: >
+      Criterion (1): closes a Customer-One P1 production activation blocker with evidence.
+      RF-001 (MEDIUM): governance assets created_by_email and owner_email are exposed to
+      portal customers (source code and synthetic-environment probe; production NOT_VERIFIED);
+      asset_id in report_json.normalized_findings provides a direct cross-reference path.
+      The governance asset surface is governed by its own authority
+      (customer_disclosure_authority.md §15); this corrective adds an explicit portal-origin
+      projection consistent with the existing compiled_by null pattern. Criterion (2) is
+      NOT claimed. This entry is not evidence of operational acceptance or production
+      readiness.
+    scope: >
+      Bounded security correction to api/governance_assets.py: strip created_by_email and
+      owner_email from AssetResponse when request origin is portal (X-Portal-Source:
+      client-portal), using an explicit permitted-field projection. Applies to:
+      GET /governance/assets, GET /governance/assets/{id},
+      GET /governance/assets/{id}/versions, GET /governance/assets/{id}/owners.
+      Add projection tests (consistent with or extending existing disclosure test suite).
+      Consider extending test_evidence_references_in_signed_body_retrieve_nothing to
+      probe GET /governance/assets/{ref}. No migration. No second governance asset
+      authority. No portal redesign. No change to result truth, QA, disclosure, release
+      or governed delivery authority. Preserves tenant isolation, canonical authorization
+      and signed historical assessment integrity.
+    merge_preconditions:
+      - "FG-C1-PORTAL-RELEASE-BOUNDARY-CLOSEOUT-001 acceptance amendment merged (I-14 authorization is effective on that merge; does not require I-4 completion)"
+      - "Every merge precondition is evidenced in the pull request before the founder merges"
+      - "No automatic merge; founder approval required"
+    acceptance:
+      - "GET /governance/assets, /governance/assets/{id}, /governance/assets/{id}/versions and /governance/assets/{id}/owners return responses without created_by_email and owner_email for portal-origin requests"
+      - "Operator-origin requests continue to receive created_by_email and owner_email (no regression)"
+      - "asset_id cross-reference path from signed report to governance asset no longer reaches operator email"
+      - "Existing disclosure, release, QA, delivery and named-user session tests pass unweakened"
+      - "Tenant isolation preserved: portal customers see only their tenant's governance assets"
+
   - id: "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
     title: "Customer One production acceptance operations (phase C1-01): deployment containment, production schema reconciliation, release authority Stage C, runtime credential separation, availability monitoring and current restore proof"
     work_class: "FOUNDER_AUTHORIZED"
@@ -1055,19 +1103,21 @@ completed:
     merged_sha: "c90ffe0db3f8d5e0a2fe18856e10e875a08939a6"
     final_pr_head: "0f69a13aca989fc81d75ea081fab62abb386a9ae"
     source_tree: "7bf6174bab59faf246076ed0ae34a516e365970f"
-    independent_acceptance: "CONDITIONAL (technical execution COMPLETE; not ACCEPTED)"
+    independent_acceptance: "ACCEPTED 2026-12-12 (FDR-C1-GAP-0002-I1)"
     production_acceptance: "NOT_VERIFIED"
     reconciled_by: "FG-C1-PG-RUNTIME-INTEGRITY-001 (2026-12-05)"
     reconciliation_note: >
       Merged as #961 (c90ffe0db; merged tree 7bf6174b equals the validated tree).
-      Independent execution archive POST-961-INDEPENDENT-ACCEPTANCE/20261205T013903Z
-      (221 files, checksums verified) records technical execution COMPLETE and a
-      CONDITIONAL recommendation: AC-03 signed-body attribution PARTIAL; populated
-      non-engagement governance reads, production BFF credential transition,
-      deployment containment and real OIDC browser acceptance unverified; release
-      withdrawal missing (C1-GAP-0031). Moved out of next_sequence so merged work is
-      no longer listed as authorized NEXT. Merge is not acceptance: C1-GAP-0002 is
-      INDEPENDENT_VALIDATION_PENDING, not closed.
+      Closeout at f2011ad43 (tree 6ee834e96): 266 tests pass, 25 criteria PASS
+      (FG-C1-PORTAL-RELEASE-BOUNDARY-CLOSEOUT-001). AC-03 RESOLVED. Non-engagement
+      governance authorization RESOLVED. RF-001 (MEDIUM): governance assets
+      created_by_email/owner_email visible to portal customers via direct and
+      asset_id cross-reference; corrective FG-C1-GOVERNANCE-ASSET-CUSTOMER-
+      PROJECTION-001 (I-14) authorized; blocks production activation; does not block
+      I-4 merge. RF-002 (PROCESS): A33 deviation preserved not waived; outstanding:
+      #966 and #967 independent acceptance for C1-GAP-0003 reconciliation.
+      Founder decision FDR-C1-GAP-0002-I1 2026-12-12. C1-GAP-0002: ACCEPTED
+      (independent); production NOT_VERIFIED; gap not fully closed.
     work_class: "FOUNDER_AUTHORIZED"
     status: NEXT
     priority: "P0 (security blocker)"
