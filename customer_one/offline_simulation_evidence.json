@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "simulation_id": "57a39c6e-ca67-4bf6-b7dc-5318635a7f92",
-  "source_sha": "a39a8425f161de3f7fd2e53600bb9ad238f08168",
-  "source_tree_hash": "60b257e9f3c4b877fb167f02a4a5591ab47e8e3ab1bd46106b33b127ca096b2c",
+  "simulation_id": "e5df1d53-ed92-4983-b7f2-5e4c841abffc",
+  "source_sha": "ce62b3eaaec74cb1f9cf04a2aec028a624f25fbc",
+  "source_tree_hash": "6716c3787e0a02d22e99e7924b74e7f938a9d634e3b71a6905921c4d2c9fd736",
   "simulation_contract_version": "1.0",
   "result": "GREEN",
   "checks_executed": [
@@ -16,7 +16,7 @@
   "checks_passed": 6,
   "checks_failed": 0,
   "failed_checks": [],
-  "generated_at": "2026-12-12T05:02:11.466108Z",
+  "generated_at": "2026-12-12T15:17:24.033359Z",
   "evidence_reference": "customer_one/offline_simulation_evidence.json",
   "test_only": true,
   "paid_infrastructure_required": false
