@@ -287,6 +287,13 @@ def _customer_ctx(
     )
 
 
+def _binding(ctx: _CustomerCtx) -> CR.ReleaseBinding:
+    """The release binding of a customer write (checked before any op runs)."""
+    if ctx.binding is None:
+        raise _not_found()
+    return ctx.binding
+
+
 def _snapshot_finding(ctx: _CustomerCtx, finding_id: str) -> dict[str, Any] | None:
     from services.field_assessment.customer_disclosure import (  # noqa: PLC0415
         snapshot_findings,
@@ -385,7 +392,7 @@ def _customer_write(
             engagement_id=engagement_id,
             snapshot_finding=finding,
             actor=ctx.actor,
-            binding=ctx.binding,
+            binding=_binding(ctx),
             correlation_id=correlation_id,
         )
         out = op(ctx, task, correlation_id)
@@ -594,7 +601,7 @@ def assign_customer_remediation_owner_route(
             engagement_id=engagement_id,
             task=task,
             actor=ctx.actor,
-            binding=ctx.binding,
+            binding=_binding(ctx),
             owner_membership_id=owner,
             owner_portal_role=role,
             idempotency_key=idempotency_key,
@@ -626,7 +633,7 @@ def record_customer_remediation_progress_route(
             engagement_id=engagement_id,
             task=task,
             actor=ctx.actor,
-            binding=ctx.binding,
+            binding=_binding(ctx),
             note=body.note,
             target_date=body.target_date,
             idempotency_key=idempotency_key,
@@ -658,7 +665,7 @@ def submit_customer_remediation_evidence_route(
             engagement_id=engagement_id,
             task=task,
             actor=ctx.actor,
-            binding=ctx.binding,
+            binding=_binding(ctx),
             evidence=body.model_dump(),
             idempotency_key=idempotency_key,
             correlation_id=correlation_id,
@@ -689,7 +696,7 @@ def request_customer_remediation_verification_route(
             engagement_id=engagement_id,
             task=task,
             actor=ctx.actor,
-            binding=ctx.binding,
+            binding=_binding(ctx),
             note=body.note,
             idempotency_key=idempotency_key,
             correlation_id=correlation_id,
