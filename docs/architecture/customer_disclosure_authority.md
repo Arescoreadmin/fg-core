@@ -6,7 +6,7 @@
 |---|---|
 | Program / item | FG-CUSTOMER-ONE-001 · I-1 · milestone C1-05 |
 | Gap | C1-GAP-0002 (P0, security blocker) |
-| Status | Implemented in a draft PR. Independent acceptance is PENDING. Production acceptance is not established. The gap is **not closed**. |
+| Status | Implemented. Independent acceptance ACCEPTED (scoped, 2026-12-12, FDR-C1-GAP-0002-I1). Production acceptance NOT_STARTED. The gap is **not closed**. RF-001 (MEDIUM) outstanding; production activation blocked pending FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001 (I-14). |
 | Authority | `services/field_assessment/customer_disclosure.py` |
 
 This document is the architecture record, threat model, route disclosure
@@ -476,6 +476,23 @@ evidence, not actor identities or reason codes. Removing them would need a
 change to the signed deliverable contract (RX/I-10), not a response
 projection.
 
+**`asset_id` classification (FG-C1-PORTAL-RELEASE-BOUNDARY-CLOSEOUT-001,
+supplement Item B, 2026-12-12):** `asset_id` in
+`report_json.normalized_findings` (serialized by `_safe_finding_dict` in
+`api/field_assessment.py:11956`) is an opaque UUID referencing the
+customer's own AI system inventory. The key is always present; the value is
+null when the finding is not linked to a governance asset. When non-null, a
+portal customer can call `GET /governance/assets/{asset_id}`, which is in
+`PORTAL_NON_ENGAGEMENT_RULES`, and that response currently includes
+`created_by_email` and `owner_email` (RF-001, MEDIUM). `asset_id` itself is
+not an actor identity and cannot be removed without breaking the signed
+deliverable contract. The `created_by_email` / `owner_email` disclosure is
+governed by the governance assets feature's own authority (§15) and is
+corrected by FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001.
+`test_evidence_references_in_signed_body_retrieve_nothing` does not probe
+`GET /governance/assets/{ref}`; this gap is in
+FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001 scope.
+
 ## 15. Non-engagement portal surface (closeout F-03)
 
 `classify_portal_route` also governs portal-origin requests outside
@@ -496,6 +513,18 @@ forward them, but core did not refuse them. The content of the permitted
 tenant-level GET surfaces (asset governance, portal governance views,
 `/portal/me`) is governed by those features' own authorities. The pre-release
 probe found no engagement finding or report data in them.
+
+**RF-001 (MEDIUM, 2026-12-12):** governance asset responses returned to
+portal customers include `created_by_email` and `owner_email` from
+`AssetResponse` (`api/governance_assets.py`). No portal-origin projection
+exists. This is a governance surface operator-identity disclosure, not a
+field-assessment boundary violation; it does not expose finding or report
+content. It pre-dates I-1 and was not introduced by it. Corrective
+authority: FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001 (I-14,
+authorized 2026-12-12). Required before production activation. Does not
+block I-4 merge. The fix must use explicit permitted-field projection (not
+introduce a second governance asset authority) and preserve tenant isolation,
+canonical authorization and signed historical assessment integrity.
 
 ## 16. Signed report body (closeout F-02)
 
