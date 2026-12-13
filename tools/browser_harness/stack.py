@@ -176,6 +176,12 @@ def main() -> int:
             "PLATFORM_AUTH_MODE": "CANONICAL",
         },
     ) as pg:
+        from api.platform_auth_mode import is_canonical_mode
+
+        if not is_canonical_mode():
+            raise RuntimeError(
+                "synthetic browser core must use canonical platform authentication"
+            )
         tenant = pg.tenants["A"]
         e = _final(pg, released_engagement(pg, "A"))
         eid = e["eid"]

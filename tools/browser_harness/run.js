@@ -123,6 +123,7 @@ async function waitFor(url, label, ms = 240_000, ok = (r) => r.status < 500) {
     env: {
       ...process.env,
       PYTHONPATH: REPO,
+      PLATFORM_AUTH_MODE: 'CANONICAL',
       FG_INTERNAL_GATEWAY_SECRET: secrets.gateway,
       FG_GATEWAY_DELEGATION_SECRET_CURRENT: secrets.delegation,
     },
