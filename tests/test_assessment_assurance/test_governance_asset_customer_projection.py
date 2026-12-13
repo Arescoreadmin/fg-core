@@ -356,9 +356,7 @@ def test_every_identity_bearing_response_has_a_customer_projection():
     assert GA.CUSTOMER_WITHHELD_FIELDS == WITHHELD
 
 
-@pytest.mark.parametrize(
-    "op_model", sorted(GA.CUSTOMER_PROJECTIONS, key=lambda m: m.__name__)
-)
+@pytest.mark.parametrize("op_model", sorted(GA.CUSTOMER_PROJECTIONS, key=str))
 def test_customer_model_is_operator_model_minus_identities(op_model):
     cust_model = GA.CUSTOMER_PROJECTIONS[op_model]
     assert cust_model.model_config.get("extra") == "forbid"
