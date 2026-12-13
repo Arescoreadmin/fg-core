@@ -27462,3 +27462,8 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - Browser harness assertion corrected to require the actual BFF-normalized403
   response, CORE_ACCESS_DENIED and unchanged APPROVED state for verifier closure;
   raw core reason codes are intentionally withheld by the existing BFF.
+
+- Actual closer browser navigation reproduced a queue race: the older empty
+  READY_FOR_REVIEW response overwrote the populated APPROVED query. The assessor
+  panel now ignores superseded effect responses and refreshes mutations against
+  the latest filter. Existing browser lifecycle assertions cover the failed path.

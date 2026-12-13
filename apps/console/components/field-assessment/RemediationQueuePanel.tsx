@@ -71,19 +71,25 @@ export function RemediationQueuePanel({ engagementId }: { engagementId: string }
   const [cited, setCited] = useState<string[]>([]);
   const [closeReason, setCloseReason] = useState('');
 
-  const loadQueue = useCallback(() => {
+  const [queueRevision, setQueueRevision] = useState(0);
+  const loadQueue = useCallback(() => setQueueRevision((revision) => revision + 1), []);
+
+  useEffect(() => {
+    // A superseded filter request must not replace the current queue. Mutation
+    // refreshes use the latest filter through this effect, rather than a stale closure.
+    let current = true;
     fieldAssessmentApi
       .listRemediationQueue(engagementId, { state: state || undefined, limit: 50 })
       .then((page) => {
+        if (!current) return;
         setItems(page.items);
         setTotal(page.total_count);
       })
-      .catch((e) => setError(errorText(e)));
-  }, [engagementId, state]);
-
-  useEffect(() => {
-    loadQueue();
-  }, [loadQueue]);
+      .catch((e) => {
+        if (current) setError(errorText(e));
+      });
+    return () => { current = false; };
+  }, [engagementId, state, queueRevision]);
 
   const open = (rid: string) => {
     setError(null);
