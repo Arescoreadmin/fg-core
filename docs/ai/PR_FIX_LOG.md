@@ -27432,3 +27432,8 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   issuance replaces OIDC sign-in; seeded qualification uses the existing test
   helper, so this demonstrates remediation lifecycle behavior and does not close
   V-2 or prove production result-truth qualification.
+
+- **Required-gate evidence freshness:** the first draft CI attempt refused the
+  inherited offline simulation evidence because its source-tree fingerprint was
+  stale. Regenerated through the canonical zero-cost simulation runner; no gate
+  suppression, hand-edited score or production claim.
