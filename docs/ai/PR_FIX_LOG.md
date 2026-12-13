@@ -27458,3 +27458,7 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   actor and a valid canonical named reviewer, without test actor overrides.
 - Historical content, customer session boundaries and the separate verification
   and closure permissions are preserved. Production NOT_VERIFIED; Customer One NO_GO.
+
+- Browser harness assertion corrected to require the actual BFF-normalized403
+  response, CORE_ACCESS_DENIED and unchanged APPROVED state for verifier closure;
+  raw core reason codes are intentionally withheld by the existing BFF.

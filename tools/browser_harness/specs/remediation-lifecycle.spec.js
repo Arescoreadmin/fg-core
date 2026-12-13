@@ -132,8 +132,13 @@ test('customer attaches evidence; independent verifier verifies citing it; a sep
   await shot(vp, 'verifier-decided');
   // Segregation of duties: the verifier cannot close.
   await detail.getByLabel('Closure decision reason').fill('attempt by the verifier');
-  await detail.getByRole('button', { name: 'Close remediation' }).click();
-  await expect(vp.getByText(/CORE_ACCESS_DENIED|CLOSURE_SEGREGATION_OF_DUTIES/)).toBeVisible();
+  const [refusedClosure] = await Promise.all([
+    vp.waitForResponse((response) => response.url().endsWith('/close') && response.request().method() === 'POST'),
+    detail.getByRole('button', { name: 'Close remediation' }).click(),
+  ]);
+  expect(refusedClosure.status()).toBe(403);
+  expect(await refusedClosure.json()).toMatchObject({ error: 'CORE_ACCESS_DENIED' });
+  await expect(vp.getByRole('alert').filter({ hasText: 'HTTP_403' })).toBeVisible();
   await expect(detail.getByText('State: APPROVED')).toBeVisible();
   record('verifier.close_refused');
 
