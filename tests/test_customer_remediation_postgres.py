@@ -11,7 +11,9 @@ the portal BFF credential; every operator step runs over HTTP with canonical
 ActorContext identities (named humans via the test OIDC override, services via
 API keys). The report is released through the real chain (independent QA
 approval, version approval, QUALIFIED decision, canonical FINAL/RELEASED).
-No release, verification or closure decision is mocked.
+Remediation verification and closure decisions are not mocked. Release setup uses
+existing synthetic report and qualification fixtures; it does not prove production
+qualification or V-1/V-2 acceptance.
 
 Skips without FG_DB_URL (PostgreSQL); fails when FG_EXPECT_PG_MAJOR is set.
 All tenants, users and content are synthetic.
@@ -21,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -38,10 +41,15 @@ CLOSER = "auth0|i4-closure-authority"
 
 
 @pytest.fixture(scope="module")
-def pg() -> Iterator[SimpleNamespace]:
+def pg(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SimpleNamespace]:
     from tests.pg_runtime_support import restricted_runtime
 
-    with restricted_runtime("i4r") as ns:
+    # I-4.1: attachment bytes go to an isolated, disposable artifact store.
+    artifacts = tmp_path_factory.mktemp("i41_artifacts")
+    with restricted_runtime(
+        "i4r", extra_env={"FG_ARTIFACTS_DIR": str(artifacts)}
+    ) as ns:
+        ns.artifacts_dir = artifacts
         yield ns
 
 
@@ -1242,3 +1250,790 @@ def test_migration_0220_alone_states_the_full_protection(pg: SimpleNamespace) ->
 def _owner_exec(pg: SimpleNamespace, sql: str, **params: Any) -> None:
     with pg.su.begin() as conn:
         conn.execute(text(sql), params)
+
+
+# ── I-4.1 customer evidence attachments (FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001) ──
+#
+# This subsystem is NOT standalone. It is a tenant-scoped component of the
+# Field Assessment Engagement Substrate. Files are stored through the canonical
+# artifact authority (fa_artifacts, type remediation_evidence, migration 0221)
+# and bound into the remediation ledger by their server-computed SHA-256.
+
+PDF = b"%PDF-1.4\n% synthetic remediation evidence (I-4.1)\n%%EOF\n"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR synthetic screenshot bytes"
+VERIFIER_2 = "auth0|i41-second-verifier"
+
+
+def _attach_evidence(summary: str = "Firewall rule export attached") -> dict:
+    return {
+        "summary": summary,
+        "details": "Synthetic configuration export after the change window.",
+        "evidence_type": "CONFIGURATION_EXPORT",
+        "references": [],
+    }
+
+
+def _upload(
+    m: dict[str, Any],
+    fid: str,
+    files: list[tuple[str, bytes, str]],
+    *,
+    evidence: dict | None = None,
+    expected: list[str] | None = None,
+    key: dict | None = None,
+) -> Any:
+    data: dict[str, Any] = {"evidence": json.dumps(evidence or _attach_evidence())}
+    if expected is not None:
+        data["expected_sha256"] = expected
+    return m["client"].post(
+        f"{BASE}/{m['eid']}/remediation/{fid}/evidence-attachments",
+        data=data,
+        files=[("files", f) for f in files],
+        headers=key if key is not None else _key(),
+    )
+
+
+def _store_files(pg: SimpleNamespace) -> set[str]:
+    d = pg.artifacts_dir / "evidence_files"
+    return {p.name for p in d.iterdir()} if d.exists() else set()
+
+
+def _artifact_rows(pg: SimpleNamespace, eid: str) -> list[Any]:
+    return pg.owner_sql(
+        "SELECT id, artifact_type, sha256, size_bytes, content_type, created_by,"
+        " storage_key, retention_class, legal_hold FROM fa_artifacts"
+        " WHERE engagement_id = :e ORDER BY id",
+        e=eid,
+    )
+
+
+def _owned(pg: SimpleNamespace) -> tuple[dict, dict, str]:
+    e = _released(pg)
+    m = _member(pg, e)
+    fid = _finding_ids(pg, e)[0]
+    assert _post(m, fid, "owner", {}).status_code == 200
+    return e, m, fid
+
+
+def test_fa_artifacts_forced_rls_and_remediation_classification(
+    pg: SimpleNamespace,
+) -> None:
+    """0221: FORCE RLS on fa_artifacts, the named table-scoped classification
+    CHECK (the 0078 inline CHECK replaced), the policy kept, compatibility
+    declared; the runtime role still owns no table."""
+    ((rls, force, owner),) = pg.owner_sql(
+        "SELECT c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner)"
+        " FROM pg_class c WHERE c.oid = 'fa_artifacts'::regclass"
+    )
+    assert (rls, force) == (True, True) and owner != pg.role
+    checks = {
+        r[0]: r[1]
+        for r in pg.owner_sql(
+            "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint"
+            " WHERE conrelid = 'fa_artifacts'::regclass AND contype = 'c'"
+        )
+    }
+    typed = {n: d for n, d in checks.items() if "artifact_type" in d}
+    assert set(typed) == {"ck_fa_artifacts_artifact_type"}
+    for value in ("audio", "document", "export", "remediation_evidence"):
+        assert f"'{value}'" in typed["ck_fa_artifacts_artifact_type"]
+    policies = {
+        r[0]
+        for r in pg.owner_sql(
+            "SELECT policyname FROM pg_policies WHERE tablename = 'fa_artifacts'"
+        )
+    }
+    assert policies == {"fa_artifacts_tenant_isolation"}
+    ((compat,),) = pg.owner_sql(
+        "SELECT min_artifact_head FROM public.schema_compatibility WHERE version = '0221'"
+    )
+    assert compat == "0214"
+    bad = text(
+        "INSERT INTO fa_artifacts (id, tenant_id, engagement_id, artifact_type,"
+        " storage_key, created_by, created_at) VALUES ('x', 't', 'e', 'evidence',"
+        " 'k', 'c', '2026-12-13T00:00:00Z')"
+    )
+    with pytest.raises(DBAPIError):
+        with pg.su.begin() as conn:
+            conn.execute(bad)
+
+
+def test_fa_artifacts_force_rls_binds_owner_and_restricted_role(
+    pg: SimpleNamespace,
+) -> None:
+    """Under FORCE RLS even a (non-superuser) table owner sees only the bound
+    tenant's rows; the restricted runtime role sees and writes only its own
+    tenant's rows. The ownership probe runs in a rolled-back transaction."""
+    e, m, fid = _owned(pg)
+    up = _upload(m, fid, [("export.pdf", PDF, "application/pdf")])
+    assert up.status_code == 200, up.text
+    tenant, other = pg.tenants["A"], pg.tenants["B"]
+    ((total,),) = pg.owner_sql(
+        "SELECT count(*) FROM fa_artifacts WHERE tenant_id = :t", t=tenant
+    )
+    assert total >= 1
+    with pg.su.connect() as conn:
+        tx = conn.begin()
+        try:
+            probe = f"i41_owner_probe_{uuid.uuid4().hex[:8]}"
+            conn.exec_driver_sql(f"CREATE ROLE {probe} NOLOGIN")
+            conn.exec_driver_sql(f"ALTER TABLE fa_artifacts OWNER TO {probe}")
+            conn.exec_driver_sql(f"SET LOCAL ROLE {probe}")
+            unbound = conn.exec_driver_sql("SELECT count(*) FROM fa_artifacts").scalar()
+            conn.execute(
+                text("SELECT set_config('app.tenant_id', :t, true)"), {"t": other}
+            )
+            foreign = conn.execute(
+                text("SELECT count(*) FROM fa_artifacts WHERE tenant_id = :t"),
+                {"t": tenant},
+            ).scalar()
+            conn.execute(
+                text("SELECT set_config('app.tenant_id', :t, true)"), {"t": tenant}
+            )
+            own = conn.execute(
+                text("SELECT count(*) FROM fa_artifacts WHERE tenant_id = :t"),
+                {"t": tenant},
+            ).scalar()
+        finally:
+            tx.rollback()
+    assert (unbound, foreign, own) == (0, 0, total)
+    # Restricted runtime role: invisible without a tenant, foreign-tenant
+    # writes refused by WITH CHECK.
+    assert pg.runtime_sql("SELECT count(*) FROM fa_artifacts")[0][0] == 0
+    assert (
+        pg.runtime_sql(
+            "SELECT count(*) FROM fa_artifacts WHERE tenant_id = :t",
+            tenant=other,
+            t=tenant,
+        )[0][0]
+        == 0
+    )
+    with pytest.raises(DBAPIError):
+        pg.runtime_sql(
+            "INSERT INTO fa_artifacts (id, tenant_id, engagement_id, artifact_type,"
+            " storage_key, created_by, created_at) VALUES (:i, :t, :e,"
+            " 'remediation_evidence', 'k', 'c', '2026-12-13T00:00:00Z')",
+            tenant=other,
+            i=uuid.uuid4().hex,
+            t=tenant,
+            e=e["eid"],
+        )
+
+
+def test_operator_artifact_operations_unchanged_under_forced_rls(
+    pg: SimpleNamespace,
+) -> None:
+    """Existing artifact behaviour on the restricted role after 0221: operator
+    register, upload (server SHA-256, provenance) and metadata retrieval."""
+    e = _released(pg)
+    author = e["author"]
+    reg = author.post(
+        f"{BASE}/{e['eid']}/artifacts",
+        json={"artifact_type": "document", "storage_key": "blob://synthetic/doc"},
+    )
+    # A released (delivered) engagement may refuse new evidence; both are the
+    # pre-0221 behaviour of _assert_engagement_accepts_evidence.
+    assert reg.status_code in (201, 409), reg.text
+    fresh = released_engagement_unfinal(pg)
+    up = fresh["author"].post(
+        f"{BASE}/{fresh['eid']}/artifacts/upload",
+        data={"artifact_type": "document"},
+        files={"file": ("evidence.pdf", PDF, "application/pdf")},
+    )
+    assert up.status_code == 201, up.text
+    art = up.json()
+    assert art["sha256"] == hashlib.sha256(PDF).hexdigest()
+    got = fresh["author"].get(f"{BASE}/{fresh['eid']}/artifacts/{art['id']}")
+    assert got.status_code == 200 and got.json()["sha256"] == art["sha256"]
+    ((prov,),) = pg.owner_sql(
+        "SELECT count(*) FROM fa_evidence_provenance WHERE evidence_id = :a",
+        a=art["id"],
+    )
+    assert prov == 1
+
+
+def released_engagement_unfinal(pg: SimpleNamespace) -> dict[str, Any]:
+    from tests.pg_runtime_support import released_engagement
+
+    return released_engagement(pg, "A")
+
+
+def test_customer_attachment_lifecycle_end_to_end(pg: SimpleNamespace) -> None:
+    """A named evidence-submitting member attaches files; the server SHA-256
+    is authoritative and bound to the ledger; the verifier (and only the
+    verifier) reads them, re-verified; VERIFIED cites them; a different human
+    closes; nothing becomes assessment evidence and the report is unchanged."""
+    e, m, fid = _owned(pg)
+    eid = e["eid"]
+    (before,) = pg.owner_sql(
+        "SELECT report_json::text, manifest_hash, version FROM governance_reports"
+        " WHERE id = :r",
+        r=e["rep"]["report_id"],
+    )
+    ((n_reports_before,),) = pg.owner_sql(
+        "SELECT count(*) FROM governance_reports WHERE engagement_id = :e", e=eid
+    )
+    files = [
+        ("rule-export.pdf", PDF, "application/pdf"),
+        ("../../etc/screenshot.png", PNG, "image/png"),
+    ]
+    shas = [hashlib.sha256(PDF).hexdigest(), hashlib.sha256(PNG).hexdigest()]
+    submission_key = _key()
+    up = _upload(m, fid, files, expected=shas, key=submission_key)
+    assert up.status_code == 200, up.text
+    ev = up.json()["remediation"]["history"][-1]
+    assert ev["event_type"] == "EVIDENCE_SUBMITTED"
+    atts = ev["details"]["attachments"]
+    assert [a["sha256"] for a in atts] == shas
+    assert [a["filename"] for a in atts] == ["rule-export.pdf", "screenshot.png"]
+    assert [a["size_bytes"] for a in atts] == [len(PDF), len(PNG)]
+    rows = {r[0]: r for r in _artifact_rows(pg, eid)}
+    for a in atts:
+        r = rows[a["artifact_id"]]
+        assert r[1] == "remediation_evidence" and r[2] == a["sha256"]
+        assert r[3] == a["size_bytes"] and r[4] == a["content_type"]
+        assert r[5] == f"portal_user:{m['user_id']}"
+        assert (r[7], r[8]) == ("standard_3y", False)
+    # Existing artifact legal holds/retention metadata survive replay and the
+    # full lifecycle. No new deletion or hold-management authority is added.
+    _owner_exec(
+        pg, "UPDATE fa_artifacts SET legal_hold = true WHERE engagement_id = :e", e=eid
+    )
+    held = [(r[0], r[6], r[7], r[8]) for r in _artifact_rows(pg, eid)]
+    replay = _upload(m, fid, files, expected=shas, key=submission_key)
+    assert replay.status_code == 200 and replay.json()["created"] is False
+    assert [(r[0], r[6], r[7], r[8]) for r in _artifact_rows(pg, eid)] == held
+    # The ledger payload binds every attachment by its server digest.
+    ((payload,),) = pg.owner_sql(
+        "SELECT payload FROM fa_remediation_events WHERE id = :i", i=ev["event_id"]
+    )
+    payload = payload if isinstance(payload, dict) else json.loads(payload)
+    assert [a["sha256"] for a in payload["attachments"]] == shas
+    # Never assessment evidence.
+    ((prov,),) = pg.owner_sql(
+        "SELECT count(*) FROM fa_evidence_provenance WHERE evidence_id = ANY(:ids)",
+        ids=[a["artifact_id"] for a in atts],
+    )
+    assert prov == 0
+    # The engagement's member reads exact bytes back, never inline.
+    dl = m["client"].get(
+        f"{BASE}/{eid}/remediation/{fid}/attachments/{atts[0]['artifact_id']}"
+    )
+    assert dl.status_code == 200 and dl.content == PDF
+    assert dl.headers["x-fg-artifact-sha256"] == shas[0]
+    assert dl.headers["content-disposition"].startswith("attachment;")
+    assert dl.headers["x-content-type-options"] == "nosniff"
+    # The generic operator artifact route never serves a remediation attachment.
+    generic = e["author"].get(f"{BASE}/{eid}/artifacts/{atts[0]['artifact_id']}")
+    assert generic.status_code == 404
+
+    assert (
+        _post(m, fid, "verification-request", {"note": "Files attached"}).status_code
+        == 200
+    )
+    rid = _queue_item(pg, e, fid)
+    verifier = _operator(pg, "A", VERIFIER)
+    detail = verifier.get(f"{BASE}/{eid}/remediation-queue/{rid}")
+    assert detail.status_code == 200
+    listed = detail.json()["attachments"]
+    assert {a["integrity"] for a in listed} == {"BYTES_MATCH"}
+    assert {a["artifact_id"] for a in listed} == {a["artifact_id"] for a in atts}
+    op_dl = f"{BASE}/{eid}/remediation-queue/{rid}/attachments/{atts[1]['artifact_id']}"
+    early = verifier.get(op_dl)
+    assert early.status_code == 403 and _code(early) == "ATTACHMENT_VERIFIER_ONLY"
+    assert _op(verifier, e, rid, "verification/start").status_code == 200
+    got = verifier.get(op_dl)
+    assert got.status_code == 200 and got.content == PNG
+    other = _operator(pg, "A", VERIFIER_2).get(op_dl)
+    assert other.status_code == 403 and _code(other) == "ATTACHMENT_VERIFIER_ONLY"
+    service = pg.client(**{"X-API-Key": pg.author["A"]}).get(op_dl)
+    assert service.status_code == 403
+    portal = pg.client(**{"X-API-Key": pg.bff["A"], **PORTAL}).get(op_dl)
+    assert portal.status_code == 403
+
+    ok = _op(
+        verifier,
+        e,
+        rid,
+        "verification/decision",
+        {
+            "outcome": "VERIFIED",
+            "method": "EVIDENCE_REVIEW",
+            "rationale": "The attached export shows the rule removed.",
+            "evidence_event_ids": [ev["event_id"]],
+        },
+    )
+    assert ok.status_code == 200 and ok.json()["task_state"] == "APPROVED", ok.text
+    decided = ok.json()["events"][-1]["payload"]
+    assert decided["attachment_integrity"] == {
+        a["artifact_id"]: "BYTES_MATCH" for a in atts
+    }
+    done = _op(_operator(pg, "A", CLOSER), e, rid, "close", {"decision_reason": "ok"})
+    assert done.status_code == 200 and done.json()["task_state"] == "COMPLETED"
+    # Issued report content is immutable; no report version was created.
+    (after,) = pg.owner_sql(
+        "SELECT report_json::text, manifest_hash, version FROM governance_reports"
+        " WHERE id = :r",
+        r=e["rep"]["report_id"],
+    )
+    assert tuple(after) == tuple(before)
+    ((n_reports_after,),) = pg.owner_sql(
+        "SELECT count(*) FROM governance_reports WHERE engagement_id = :e", e=eid
+    )
+    assert n_reports_after == n_reports_before
+    assert [(r[0], r[6], r[7], r[8]) for r in _artifact_rows(pg, eid)] == held
+    from pathlib import Path
+
+    assert all(Path(storage_key).is_file() for _, storage_key, _, _ in held)
+    audit = [
+        (r[0], r[1])
+        for r in pg.owner_sql(
+            "SELECT event_type, reason_code FROM fa_engagement_audit_events"
+            " WHERE engagement_id = :e AND event_type LIKE 'artifact.%%'",
+            e=eid,
+        )
+    ]
+    assert audit.count(("artifact.uploaded", "REMEDIATION_ATTACHMENT_STORED")) == 2
+    assert ("artifact.accessed", "REMEDIATION_ATTACHMENT_SERVED") in audit
+    assert ("artifact.access_denied", "ATTACHMENT_VERIFIER_ONLY") in audit
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "empty",
+        "unsupported_type",
+        "content_mismatch",
+        "digest_mismatch",
+        "oversized",
+        "too_many",
+        "bad_evidence_json",
+    ],
+)
+def test_attachment_rejections_store_nothing_and_are_audited(
+    pg: SimpleNamespace, case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services.field_assessment import remediation_attachments as RA
+
+    e, m, fid = _owned(pg)
+    before_files = _store_files(pg)
+    files = [("a.pdf", PDF, "application/pdf")]
+    kwargs: dict[str, Any] = {}
+    expected = {
+        "empty": (422, "ATTACHMENT_EMPTY"),
+        "unsupported_type": (415, "ATTACHMENT_UNSUPPORTED_TYPE"),
+        "content_mismatch": (415, "ATTACHMENT_CONTENT_MISMATCH"),
+        "digest_mismatch": (422, "ATTACHMENT_DIGEST_MISMATCH"),
+        "oversized": (413, "ATTACHMENT_OVERSIZED"),
+        "too_many": (413, "ATTACHMENT_TOO_MANY"),
+        "bad_evidence_json": (422, "EVIDENCE_INVALID"),
+    }[case]
+    if case == "empty":
+        files = [("a.pdf", b"", "application/pdf")]
+    elif case == "unsupported_type":
+        files = [("a.html", b"<script>x</script>", "text/html")]
+    elif case == "content_mismatch":
+        files = [("a.pdf", b"MZ\x90\x00 not a pdf", "application/pdf")]
+    elif case == "digest_mismatch":
+        kwargs["expected"] = ["0" * 64]
+    elif case == "oversized":
+        monkeypatch.setattr(RA, "MAX_TOTAL_BYTES", len(PDF) - 1)
+    elif case == "too_many":
+        files = files * (RA.MAX_FILES + 1)
+    elif case == "bad_evidence_json":
+        kwargs["evidence"] = {"summary": "", "evidence_type": "NOPE"}
+    r = _upload(m, fid, files, **kwargs)
+    assert (r.status_code, _code(r)) == expected, r.text
+    assert _artifact_rows(pg, e["eid"]) == []
+    assert _store_files(pg) == before_files
+    rid = _queue_item(pg, e, fid)
+    ((n_ev,),) = pg.owner_sql(
+        "SELECT count(*) FROM fa_remediation_events WHERE remediation_id = :r"
+        " AND event_type = 'EVIDENCE_SUBMITTED'",
+        r=rid,
+    )
+    assert n_ev == 0
+    if case != "bad_evidence_json":
+        codes = {
+            r[0]
+            for r in pg.owner_sql(
+                "SELECT reason_code FROM fa_engagement_audit_events"
+                " WHERE engagement_id = :e AND event_type = 'artifact.upload_rejected'",
+                e=e["eid"],
+            )
+        }
+        assert expected[1] in codes
+
+
+def test_attachment_authority_is_customer_writer_in_active_work(
+    pg: SimpleNamespace,
+) -> None:
+    e = _released(pg)
+    fid = _finding_ids(pg, e)[0]
+    viewer = _member(pg, e, role="viewer")
+    r = _upload(viewer, fid, [("a.pdf", PDF, "application/pdf")])
+    assert r.status_code == 403 and _code(r) == "REMEDIATION_ROLE_REQUIRED"
+    writer = _member(pg, e)
+    # No owner yet: the remediation is not accepting evidence.
+    r = _upload(writer, fid, [("a.pdf", PDF, "application/pdf")])
+    assert r.status_code == 409 and _code(r) == "REMEDIATION_OWNER_REQUIRED"
+    assert _artifact_rows(pg, e["eid"]) == []
+    no_key = _upload(writer, fid, [("a.pdf", PDF, "application/pdf")], key={})
+    assert no_key.status_code in (400, 409)
+    # Operator credentials are not customer actors.
+    op = e["author"].post(
+        f"{BASE}/{e['eid']}/remediation/{fid}/evidence-attachments",
+        data={"evidence": json.dumps(_attach_evidence())},
+        files=[("files", ("a.pdf", PDF, "application/pdf"))],
+        headers=_key(),
+    )
+    assert op.status_code == 403
+    assert _artifact_rows(pg, e["eid"]) == []
+
+
+def test_cross_tenant_engagement_and_finding_attachments_are_refused(
+    pg: SimpleNamespace,
+) -> None:
+    """Writes and reads across tenant, engagement or finding are refused
+    without enumeration; an attachment is reachable only via its own
+    remediation."""
+    e, m, fid = _owned(pg)
+    fids = _finding_ids(pg, e)
+    up = _upload(m, fid, [("a.pdf", PDF, "application/pdf")])
+    assert up.status_code == 200
+    aid = up.json()["remediation"]["history"][-1]["details"]["attachments"][0][
+        "artifact_id"
+    ]
+    eid = e["eid"]
+    # Cross-finding: another released finding of the same engagement.
+    other_fid = next(f for f in fids if f != fid)
+    cf = m["client"].get(f"{BASE}/{eid}/remediation/{other_fid}/attachments/{aid}")
+    assert cf.status_code == 404 and _code(cf) == "ATTACHMENT_NOT_FOUND"
+    unknown = m["client"].get(
+        f"{BASE}/{eid}/remediation/{fid}/attachments/{uuid.uuid4()}"
+    )
+    assert unknown.status_code == 404 and _code(unknown) == "ATTACHMENT_NOT_FOUND"
+    nofinding = m["client"].get(f"{BASE}/{eid}/remediation/nope/attachments/{aid}")
+    assert nofinding.status_code == 404
+    # Cross-engagement: a member bound to another engagement of the tenant.
+    e2 = _released(pg)
+    m2 = _member(pg, e2)
+    ce = m2["client"].get(f"{BASE}/{eid}/remediation/{fid}/attachments/{aid}")
+    assert ce.status_code in (403, 404)
+    ce_own = m2["client"].get(f"{BASE}/{e2['eid']}/remediation/{fid}/attachments/{aid}")
+    assert ce_own.status_code == 404
+    ce_w = _upload({**m2, "eid": eid}, fid, [("a.pdf", PDF, "application/pdf")])
+    assert ce_w.status_code in (403, 404)
+    # Cross-tenant: tenant B's member and verifier.
+    eb = _released(pg, "B")
+    mb = _member(pg, eb)
+    ct = mb["client"].get(f"{BASE}/{eid}/remediation/{fid}/attachments/{aid}")
+    assert ct.status_code in (403, 404)
+    ct_w = _upload({**mb, "eid": eid}, fid, [("a.pdf", PDF, "application/pdf")])
+    assert ct_w.status_code in (403, 404)
+    rid = _queue_item(pg, e, fid)
+    vb = _operator(pg, "B", VERIFIER)
+    assert (
+        vb.get(f"{BASE}/{eid}/remediation-queue/{rid}/attachments/{aid}").status_code
+        == 404
+    )
+    # Only the original single attachment exists anywhere.
+    ((n,),) = pg.owner_sql(
+        "SELECT count(*) FROM fa_artifacts WHERE artifact_type = 'remediation_evidence'"
+        " AND engagement_id = ANY(:e)",
+        e=[eid, e2["eid"], eb["eid"]],
+    )
+    assert n == 1
+    # The B member's bytes never include A's file.
+    assert PDF not in (ct.content or b"")
+
+
+def test_idempotent_attachment_submission(pg: SimpleNamespace) -> None:
+    e, m, fid = _owned(pg)
+    key = _key()
+    files = [("a.pdf", PDF, "application/pdf")]
+    first = _upload(m, fid, files, key=key)
+    assert first.status_code == 200 and first.json()["created"] is True
+    stored = _store_files(pg)
+    again = _upload(m, fid, files, key=key)
+    assert again.status_code == 200 and again.json()["created"] is False
+    assert again.json()["event_id"] == first.json()["event_id"]
+    assert len(_artifact_rows(pg, e["eid"])) == 1
+    assert _store_files(pg) == stored
+    other = _upload(m, fid, [("b.png", PNG, "image/png")], key=key)
+    assert other.status_code == 409 and _code(other) == "IDEMPOTENCY_KEY_REUSED"
+    assert len(_artifact_rows(pg, e["eid"])) == 1
+    assert _store_files(pg) == stored
+
+
+@pytest.mark.parametrize("tamper", ["bytes", "row_digest", "missing"])
+def test_stored_attachment_tamper_is_detected_and_refused(
+    pg: SimpleNamespace, tamper: str
+) -> None:
+    from pathlib import Path
+
+    e, m, fid = _owned(pg)
+    up = _upload(m, fid, [("a.pdf", PDF, "application/pdf")])
+    assert up.status_code == 200
+    ev = up.json()["remediation"]["history"][-1]
+    aid = ev["details"]["attachments"][0]["artifact_id"]
+    assert _post(m, fid, "verification-request", {}).status_code == 200
+    rid = _queue_item(pg, e, fid)
+    verifier = _operator(pg, "A", VERIFIER)
+    assert _op(verifier, e, rid, "verification/start").status_code == 200
+    ((key,),) = pg.owner_sql(
+        "SELECT storage_key FROM fa_artifacts WHERE id = :a", a=aid
+    )
+    path = Path(key)
+    expected = {
+        "bytes": "BYTES_MISMATCH",
+        "row_digest": "RECORD_MISMATCH",
+        "missing": "BYTES_UNAVAILABLE",
+    }[tamper]
+    if tamper == "bytes":
+        path.write_bytes(PDF.replace(b"synthetic", b"tampered!"))
+    elif tamper == "row_digest":
+        _owner_exec(
+            pg, "UPDATE fa_artifacts SET sha256 = :s WHERE id = :a", s="f" * 64, a=aid
+        )
+    else:
+        path.unlink()
+    detail = verifier.get(f"{BASE}/{e['eid']}/remediation-queue/{rid}").json()
+    assert [a["integrity"] for a in detail["attachments"]] == [expected]
+    dl = verifier.get(f"{BASE}/{e['eid']}/remediation-queue/{rid}/attachments/{aid}")
+    assert dl.status_code == 409 and _code(dl) == "ATTACHMENT_INTEGRITY_FAILURE"
+    cust = m["client"].get(f"{BASE}/{e['eid']}/remediation/{fid}/attachments/{aid}")
+    assert cust.status_code == 409
+    dec = _op(
+        verifier,
+        e,
+        rid,
+        "verification/decision",
+        {
+            "outcome": "VERIFIED",
+            "method": "EVIDENCE_REVIEW",
+            "rationale": "x",
+            "evidence_event_ids": [ev["event_id"]],
+        },
+    )
+    assert (
+        dec.status_code == 409 and _code(dec) == "EVIDENCE_ATTACHMENT_INTEGRITY_FAILURE"
+    )
+    ((state,),) = pg.owner_sql(
+        "SELECT task_state FROM fa_rem_task WHERE id = :t", t=rid
+    )
+    assert state == "VERIFYING"
+    failures = [
+        (r[0], r[1])
+        for r in pg.owner_sql(
+            "SELECT reason_code, payload::text FROM fa_engagement_audit_events"
+            " WHERE engagement_id = :e"
+            " AND event_type = 'remediation.attachment_integrity_failure'",
+            e=e["eid"],
+        )
+    ]
+    stages = {json.loads(p)["stage"] for _, p in failures}
+    assert {c for c, _ in failures} == {expected}
+    assert stages == {"verifier_read", "customer_read", "verification_decision"}
+    # A rejecting decision that cites no evidence is still possible.
+    rej = _op(
+        verifier,
+        e,
+        rid,
+        "verification/decision",
+        {
+            "outcome": "INSUFFICIENT_EVIDENCE",
+            "method": "EVIDENCE_REVIEW",
+            "rationale": "The attachment failed its integrity check.",
+            "evidence_event_ids": [],
+        },
+    )
+    assert rej.status_code == 200 and rej.json()["task_state"] == "IN_PROGRESS"
+
+
+def _migration_sql(name: str) -> str:
+    from pathlib import Path
+
+    return (
+        Path(__file__).resolve().parents[1] / "migrations" / "postgres" / name
+    ).read_text()
+
+
+@pytest.mark.parametrize("built_by", ["0078", "orm_create_all"])
+def test_migration_0221_alone_applies_and_is_idempotent(
+    pg: SimpleNamespace, built_by: str
+) -> None:
+    """Applying 0221 by itself after a 0078-built table (inline CHECK) or an
+    ORM-built table (no CHECK) yields the named classification, FORCE RLS
+    and an intact policy, keeps existing rows, and re-applies cleanly."""
+    schema = f"i41_mig_{uuid.uuid4().hex[:8]}"
+    base = _migration_sql("0078_fa_artifacts.sql")
+    if built_by == "orm_create_all":
+        base = re.sub(r"\s+CHECK \(artifact_type IN \([^)]*\)\)", "", base)
+    mig = _migration_sql("0221_fa_artifacts_remediation_evidence.sql")
+    try:
+        with pg.su.begin() as conn:
+            conn.exec_driver_sql(f"CREATE SCHEMA {schema}")
+            conn.exec_driver_sql(f"SET LOCAL search_path TO {schema}, public")
+            conn.exec_driver_sql(base)
+            conn.exec_driver_sql(
+                "INSERT INTO fa_artifacts (id, tenant_id, engagement_id, artifact_type,"
+                " storage_key, created_by, created_at) VALUES ('a1', 't', 'e',"
+                " 'audio', 'k', 'c', '2026-12-13T00:00:00Z')"
+            )
+            for _ in range(2):  # idempotent
+                conn.exec_driver_sql(mig)
+            table = f"{schema}.fa_artifacts"
+            ((enabled, forced),) = conn.execute(
+                text(
+                    "SELECT relrowsecurity, relforcerowsecurity FROM pg_class"
+                    " WHERE oid = CAST(:t AS regclass)"
+                ),
+                {"t": table},
+            ).all()
+            checks = dict(
+                conn.execute(
+                    text(
+                        "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint"
+                        " WHERE conrelid = CAST(:t AS regclass) AND contype = 'c'"
+                    ),
+                    {"t": table},
+                ).all()
+            )
+            rows = conn.exec_driver_sql("SELECT count(*) FROM fa_artifacts").scalar()
+        assert (enabled, forced) == (True, True)
+        assert list(checks) == ["ck_fa_artifacts_artifact_type"]
+        assert "remediation_evidence" in checks["ck_fa_artifacts_artifact_type"]
+        assert rows == 1
+    finally:
+        _owner_exec(pg, f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+
+
+def test_migration_0221_refuses_force_without_the_policy(pg: SimpleNamespace) -> None:
+    schema = f"i41_nopol_{uuid.uuid4().hex[:8]}"
+    base = _migration_sql("0078_fa_artifacts.sql")
+    base = base[: base.index("CREATE POLICY")]
+    mig = _migration_sql("0221_fa_artifacts_remediation_evidence.sql")
+    try:
+        with pytest.raises(
+            DBAPIError, match="fa_artifacts_tenant_isolation is missing"
+        ):
+            with pg.su.begin() as conn:
+                conn.exec_driver_sql(f"CREATE SCHEMA {schema}")
+                conn.exec_driver_sql(f"SET LOCAL search_path TO {schema}, public")
+                conn.exec_driver_sql(base)
+                conn.exec_driver_sql(mig)
+    finally:
+        _owner_exec(pg, f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+
+
+def test_attachment_downloads_refuse_tampered_ledger_binding(
+    pg: SimpleNamespace,
+) -> None:
+    """Matching stored bytes do not authorize reads through a broken ledger."""
+    e, m, fid = _owned(pg)
+    up = _upload(m, fid, [("a.pdf", PDF, "application/pdf")])
+    assert up.status_code == 200
+    ev = up.json()["remediation"]["history"][-1]
+    aid = ev["details"]["attachments"][0]["artifact_id"]
+    assert _post(m, fid, "verification-request", {}).status_code == 200
+    rid = _queue_item(pg, e, fid)
+    verifier = _operator(pg, "A", VERIFIER)
+    assert _op(verifier, e, rid, "verification/start").status_code == 200
+    with pg.su.begin() as conn:
+        conn.execute(text("ALTER TABLE fa_remediation_events DISABLE TRIGGER USER"))
+        conn.execute(
+            text(
+                "UPDATE fa_remediation_events SET payload = "
+                "jsonb_set(payload::jsonb, '{attachments,0,filename}', '\"forged.pdf\"'::jsonb)::json "
+                "WHERE id = :i"
+            ),
+            {"i": ev["event_id"]},
+        )
+        conn.execute(text("ALTER TABLE fa_remediation_events ENABLE TRIGGER USER"))
+    for client, url in [
+        (m["client"], f"{BASE}/{e['eid']}/remediation/{fid}/attachments/{aid}"),
+        (verifier, f"{BASE}/{e['eid']}/remediation-queue/{rid}/attachments/{aid}"),
+    ]:
+        response = client.get(url)
+        assert (
+            response.status_code == 409
+            and _code(response) == "REMEDIATION_LEDGER_INTEGRITY"
+        )
+        assert PDF not in response.content
+    failures = pg.owner_sql(
+        "SELECT payload::text FROM fa_engagement_audit_events WHERE engagement_id = :e "
+        "AND reason_code = 'REMEDIATION_LEDGER_INTEGRITY'",
+        e=e["eid"],
+    )
+    assert {json.loads(row[0])["stage"] for row in failures} == {
+        "customer_read",
+        "verifier_read",
+    }
+
+
+def test_real_gateway_delegation_is_verified_before_remediation_actor_resolution(
+    pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real BFF proof yields a named reviewer; unsigned actor headers never do."""
+    import hmac
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from api.main import build_app
+    from tools.browser_harness.stack import _operator_human, _platform_gateway_key
+
+    e, member, fid = _owned(pg)
+    upload = _upload(member, fid, [("gateway-proof.pdf", PDF, "application/pdf")])
+    assert upload.status_code == 200, upload.text
+    assert _post(member, fid, "verification-request", {}).status_code == 200
+    rid = _queue_item(pg, e, fid)
+    tenant = pg.tenants["A"]
+    subject = "auth0|gateway-verifier-" + uuid.uuid4().hex[:8]
+    _operator_human(pg, tenant, subject, "qa_reviewer")
+    key = _platform_gateway_key(pg, tenant)
+    secret = uuid.uuid4().hex * 2
+    monkeypatch.setenv("FG_GATEWAY_DELEGATION_SECRET_CURRENT", secret)
+    monkeypatch.setenv("FG_INTERNAL_GATEWAY_SECRET", uuid.uuid4().hex * 2)
+    url = f"{BASE}/{e['eid']}/remediation-queue/{rid}/verification/start"
+
+    def headers(actor: str) -> dict[str, str]:
+        now = int(time.time())
+        request_id = uuid.uuid4().hex
+        canonical = (
+            f"v3\n{request_id}\n{tenant}\nPOST\n{url}\n{now}\n{now + 60}"
+            f"\n{actor}\ninternal_console"
+        )
+        return {
+            "X-API-Key": key,
+            "X-Tenant-ID": tenant,
+            "X-Request-ID": request_id,
+            "X-FG-Named-User-Sub": actor,
+            "X-FG-Actor-Authority": "internal_console",
+            "X-FG-Delegation-Version": "v3",
+            "X-FG-Delegation-Issued-At": str(now),
+            "X-FG-Delegation-Expires-At": str(now + 60),
+            "X-FG-Delegation-Proof": hmac.new(
+                secret.encode(), canonical.encode(), hashlib.sha256
+            ).hexdigest(),
+            "Idempotency-Key": uuid.uuid4().hex,
+        }
+
+    # No test actor dependency override: this is the real canonical gateway path.
+    with TestClient(
+        build_app(auth_enabled=True), raise_server_exceptions=False
+    ) as client:
+        unsigned = headers(subject)
+        unsigned.pop("X-FG-Delegation-Proof")
+        assert client.post(url, headers=unsigned).status_code == 403
+        altered = headers(subject)
+        altered["X-FG-Named-User-Sub"] = subject + "-forged"
+        assert client.post(url, headers=altered).status_code == 403
+        unbound = client.post(url, headers=headers("auth0|unbound-synthetic"))
+        assert unbound.status_code == 403
+        assert _code(unbound) == "PERMISSION_DENIED"
+        accepted = client.post(url, headers=headers(subject))
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["task_state"] == "VERIFYING"
+        assert accepted.json()["reviewer_id"] == subject

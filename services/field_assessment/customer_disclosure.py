@@ -227,6 +227,23 @@ CUSTOMER_ROUTE_REGISTRY: tuple[RouteDisclosure, ...] = (
         RELEASED_SNAPSHOT_ONLY,
         "Submit corrective-action evidence (an assertion with a recorded digest).",
     ),
+    # FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001 (I-4.1): evidence file
+    # attachments through the canonical artifact authority; read back only
+    # through the finding's own remediation (engagement members).
+    _route(
+        "/{engagement_id}/remediation/{finding_id}/evidence-attachments",
+        ("POST",),
+        RELEASED_SNAPSHOT_ONLY,
+        "Submit corrective-action evidence with attached files (server SHA-256 "
+        "bound into the remediation ledger; never assessment evidence).",
+    ),
+    _route(
+        "/{engagement_id}/remediation/{finding_id}/attachments/{artifact_id}",
+        _READ,
+        RELEASED_SNAPSHOT_ONLY,
+        "A file attached to this finding's remediation evidence, re-verified "
+        "against its recorded SHA-256 on every read.",
+    ),
     _route(
         "/{engagement_id}/remediation/{finding_id}/verification-request",
         ("POST",),

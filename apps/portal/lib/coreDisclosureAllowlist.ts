@@ -37,6 +37,9 @@ export const ENGAGEMENT_DISCLOSURE_ALLOWLIST: ReadonlyArray<{ method: string; te
   { method: 'POST', template: 'field-assessment/engagements/{engagement_id}/remediation/{finding_id}/owner' },
   { method: 'POST', template: 'field-assessment/engagements/{engagement_id}/remediation/{finding_id}/progress' },
   { method: 'POST', template: 'field-assessment/engagements/{engagement_id}/remediation/{finding_id}/evidence' },
+  // FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001: evidence file attachments (multipart) and their read-back.
+  { method: 'POST', template: 'field-assessment/engagements/{engagement_id}/remediation/{finding_id}/evidence-attachments' },
+  { method: 'GET', template: 'field-assessment/engagements/{engagement_id}/remediation/{finding_id}/attachments/{artifact_id}' },
   { method: 'POST', template: 'field-assessment/engagements/{engagement_id}/remediation/{finding_id}/verification-request' },
 ];
 

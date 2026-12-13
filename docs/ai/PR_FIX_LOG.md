@@ -27430,3 +27430,72 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - `test_evidence_references_in_signed_body_retrieve_nothing` now also probes `GET /governance/assets/{ref}`.
   - Mutation: 20 of 20 mutants killed, including the pre-fix behaviour.
 - **Limitation:** `POST .../attestations` answers 400 for an email that is not an assigned owner (an owner-email oracle). This is pre-existing and recorded, not changed. Commercial gate NO_GO; production NOT_VERIFIED.
+
+## 2026-12-13 — feat(field-assessment): I-4.1 customer remediation evidence attachments and engineering closeout
+
+- **Authorization:** `FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001` in `next_sequence` (#994, FDR-C1-POST-I4-RECON D-6/D-7); `check_customer_one_roadmap.py --work-item FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001` → AUTHORIZED. Local synthetic implementation only.
+- **Gap addressed (not accepted):** the I-4 engineering deficiencies of C1-GAP-0005 (no customer evidence file attachment, no behavioural panel or browser evidence). C1-GAP-0005 stays INDEPENDENT_VALIDATION_PENDING.
+- **Design:**
+  - Files go through the canonical artifact authority (`fa_artifacts`, `remediation_evidence`, migration 0221). Intake primitives were extracted to `services/field_assessment/artifact_intake.py`; the operator upload route keeps its names (aliases) and behaviour (its 15 tests pass unchanged).
+  - Upload and ledger binding are one transaction: artifact ids derive from (tenant, remediation, idempotency key, position), so replays are recognised and bytes written by a request that does not commit are removed.
+  - Integrity is re-derived from stored bytes (ledger digest = artifact row = bytes) at every read and at the verification decision; a refusal is audited after the rollback.
+  - Migration 0221 replaces only CHECKs of `fa_artifacts` referencing `artifact_type` (conrelid-scoped) and forces RLS on `fa_artifacts` only.
+- **Behavioural frontend evidence:** decision logic extracted to `apps/portal/lib/remediationPanel.ts`, `apps/portal/lib/remediationAttachments.ts`, `apps/console/lib/remediationQueueModel.ts`, executed in Node tests (TypeScript transpiled by the apps' own `typescript`); the real portal and console BFF routes are executed with only external boundaries faked.
+- **Browser:** `tools/browser_harness/` runs core (restricted role, disposable PostgreSQL), portal and console dev servers and a Playwright spec of the full customer + verifier + closer lifecycle.
+- **Not done:** independent acceptance; production deployment, migration or storage; V-2 named-user OIDC acceptance.
+
+- **Takeover review corrections:** enforce file count before reading upload streams
+  and a cumulative byte budget; reject attachment downloads when the remediation
+  ledger chain fails integrity verification, with a recorded refusal audit.
+  PostgreSQL lifecycle regression also preserves existing artifact legal holds
+  and retention metadata across replay, reads, verification and closure.
+- **Harness boundary:** synthetic Auth.js issuer configuration is explicit. Session
+  issuance replaces OIDC sign-in; seeded qualification uses the existing test
+  helper, so this demonstrates remediation lifecycle behavior and does not close
+  V-2 or prove production result-truth qualification.
+
+- **Required-gate evidence freshness:** the first draft CI attempt refused the
+  inherited offline simulation evidence because its source-tree fingerprint was
+  stale. Regenerated through the canonical zero-cost simulation runner; no gate
+  suppression, hand-edited score or production claim.
+
+- **Canonical reuse precision:** the shared intake module documents the actual
+  boundary: both workflows share artifact/path/digest primitives; operator
+  uploads retain their existing path-based writes while remediation uses the
+  atomic filesystem wrapper. The synthetic browser core receives its freshly
+  issued canonical gateway credential before final startup validation.
+
+
+### 2026-12-13 — I-4.1 canonical delegation order correction
+
+- Actual synthetic browser verification exposed a 403 NAMED_HUMAN_REQUIRED: the
+  remediation operator ActorContext was resolved before the existing canonical
+  gateway delegation verifier bound its signed human subject and authority.
+- The remediation router now invokes the existing tenant/delegation verifier
+  before actor resolution for named gateway requests to its operator queue.
+  Tenant context is bound on the same session; no new authentication authority,
+  raw-header trust, permission grant, or runtime bypass is introduced.
+- Real gateway PostgreSQL regression covers unsigned/altered proofs, an unbound
+  actor and a valid canonical named reviewer, without test actor overrides.
+- Historical content, customer session boundaries and the separate verification
+  and closure permissions are preserved. Production NOT_VERIFIED; Customer One NO_GO.
+
+- Browser harness assertion corrected to require the actual BFF-normalized403
+  response, CORE_ACCESS_DENIED and unchanged APPROVED state for verifier closure;
+  raw core reason codes are intentionally withheld by the existing BFF.
+
+- Actual closer browser navigation reproduced a queue race: the older empty
+  READY_FOR_REVIEW response overwrote the populated APPROVED query. The assessor
+  panel now ignores superseded effect responses and refreshes mutations against
+  the latest filter. Existing browser lifecycle assertions cover the failed path.
+
+
+### 2026-12-13 — I-4.1 integration after founder-approved I-14 merge
+
+- Merged main `2ed38aec8` into the existing I-4.1 branch without force-push,
+  duplicate implementation, new branch or worktree. Preserved both I-14 customer
+  asset projections and I-4.1 governed attachments and decision wiring.
+- Resolved shared ledger/evidence/contract marker conflicts by preserving both
+  records and regenerating the canonical contract and offline evidence.
+- ROADMAP records #995 as merged. #996 remains unmerged and independent
+  acceptance remains pending; production NOT_VERIFIED, Customer One NO_GO.

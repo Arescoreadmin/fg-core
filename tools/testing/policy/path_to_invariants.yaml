@@ -111,13 +111,29 @@ tools/ci/verify_artifact_attestation.py:
   - "INV-RELEASE-ARTIFACT-PROVENANCE-001"
 api/field_assessment_remediation.py:
   - "INV-CUSTOMER-REMEDIATION-001"
+  - "INV-CUSTOMER-REMEDIATION-ATTACHMENTS-001"
 services/field_assessment/customer_remediation.py:
   - "INV-CUSTOMER-REMEDIATION-001"
+  - "INV-CUSTOMER-REMEDIATION-ATTACHMENTS-001"
 migrations/postgres/0220_fa_remediation_events.sql:
   - "INV-CUSTOMER-REMEDIATION-001"
 apps/portal/app/remediation/GovernedRemediationPanel.tsx:
   - "INV-CUSTOMER-REMEDIATION-001"
+  - "INV-CUSTOMER-REMEDIATION-ATTACHMENTS-001"
 apps/console/components/field-assessment/RemediationQueuePanel.tsx:
   - "INV-CUSTOMER-REMEDIATION-001"
+  - "INV-CUSTOMER-REMEDIATION-ATTACHMENTS-001"
 services/remediation_authority/engine.py:
   - "INV-CUSTOMER-REMEDIATION-001"
+services/field_assessment/artifact_intake.py:
+  - "INV-CUSTOMER-REMEDIATION-ATTACHMENTS-001"
+services/field_assessment/remediation_attachments.py:
+  - "INV-CUSTOMER-REMEDIATION-ATTACHMENTS-001"
+migrations/postgres/0221_fa_artifacts_remediation_evidence.sql:
+  - "INV-CUSTOMER-REMEDIATION-ATTACHMENTS-001"
+apps/portal/lib/remediationAttachments.ts:
+  - "INV-CUSTOMER-REMEDIATION-ATTACHMENTS-001"
+apps/portal/lib/remediationPanel.ts:
+  - "INV-CUSTOMER-REMEDIATION-ATTACHMENTS-001"
+apps/console/lib/remediationQueueModel.ts:
+  - "INV-CUSTOMER-REMEDIATION-ATTACHMENTS-001"

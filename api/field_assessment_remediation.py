@@ -12,6 +12,8 @@ in the canonical RELEASED report snapshot):
   POST /field-assessment/engagements/{eid}/remediation/{finding_id}/owner
   POST /field-assessment/engagements/{eid}/remediation/{finding_id}/progress
   POST /field-assessment/engagements/{eid}/remediation/{finding_id}/evidence
+  POST /field-assessment/engagements/{eid}/remediation/{finding_id}/evidence-attachments
+  GET  /field-assessment/engagements/{eid}/remediation/{finding_id}/attachments/{artifact_id}
   POST /field-assessment/engagements/{eid}/remediation/{finding_id}/verification-request
 
 Operator routes (OPERATOR_ONLY: unregistered, so every portal-origin request
@@ -22,6 +24,12 @@ is denied by the disclosure gate before any handler runs):
   POST .../remediation-queue/{remediation_id}/verification/start     evidence.review
   POST .../remediation-queue/{remediation_id}/verification/decision  evidence.review
   POST .../remediation-queue/{remediation_id}/close                  finding.close
+  GET  .../remediation-queue/{remediation_id}/attachments/{artifact_id}
+                                                     evidence.review, the verifier
+
+Attachments (FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001, I-4.1) are stored through
+the canonical artifact authority (``fa_artifacts``, type remediation_evidence)
+and bound into the ledger; see ``services.field_assessment.remediation_attachments``.
 
 Identity comes only from the validated named session (customers) or the
 canonical ActorContext (operators); body values never name an actor. Every
@@ -35,19 +43,32 @@ import logging
 import re
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Session
 
 from api.actor_context import ActorContext
 from api.auth_dispatch import require_permission
-from api.auth_scopes import authz_scope
+from api.auth_scopes import authz_scope, bind_tenant_id
+from api.db import set_tenant_context
 from api.db_models_remediation_authority import RemAuthTask
 from api.deps import auth_ctx_db_session
 from api.error_contracts import api_error
 from services.field_assessment import customer_remediation as CR
+from services.field_assessment import remediation_attachments as RA
 from services.field_assessment.audit import emit_engagement_audit_event
 from services.field_assessment.governance_decision_service import (
     governance_decision_svc,
@@ -55,7 +76,39 @@ from services.field_assessment.governance_decision_service import (
 
 log = logging.getLogger("frostgate.field_assessment.remediation")
 
-router = APIRouter(prefix="/field-assessment", tags=["field-assessment-remediation"])
+
+def _bind_remediation_operator_delegation(
+    request: Request,
+    db: Session = Depends(auth_ctx_db_session),
+) -> None:
+    """Verify the existing gateway proof before resolving a named decision actor.
+
+    The canonical verifier binds the signed subject and authority on request.state.
+    Actor resolution must see that binding before it classifies the transport key.
+    Customer routes and ordinary tenant credentials retain their existing path.
+    """
+    auth = getattr(request.state, "auth", None)
+    if (
+        "/remediation-queue" not in request.url.path
+        or getattr(auth, "reason", None)
+        not in {"canonical_platform_admin", "admin_internal_token"}
+        or not request.headers.get("X-FG-Named-User-Sub")
+    ):
+        return
+    tenant_id = bind_tenant_id(
+        request,
+        request.headers.get("X-Tenant-ID"),
+        require_explicit_for_unscoped=True,
+    )
+    if tenant_id:
+        set_tenant_context(db, tenant_id)
+
+
+router = APIRouter(
+    prefix="/field-assessment",
+    tags=["field-assessment-remediation"],
+    dependencies=[Depends(_bind_remediation_operator_delegation)],
+)
 
 _QUEUE_PAGE_MAX = 100
 _LIST_PAGE_MAX = 200
@@ -378,7 +431,14 @@ def _customer_write(
     engagement_id: str,
     finding_id: str,
     op: Any,
+    *,
+    prepare: Any = None,
+    after: Any = None,
 ) -> Any:
+    """Shared customer write. ``prepare(ctx, correlation_id)`` runs once the
+    caller, engagement and released finding are established and before any
+    remediation row is touched; ``after(ctx, out, correlation_id)`` runs for a
+    newly created event inside the same transaction (I-4.1 attachments)."""
     from services.field_assessment import customer_disclosure as _cdm  # noqa: PLC0415
 
     fa = _fa()
@@ -387,6 +447,8 @@ def _customer_write(
     if finding is None or ctx.binding is None:
         raise _not_found()
     correlation_id = _correlation(request)
+    if prepare is not None:
+        prepare(ctx, correlation_id)
     try:
         task = CR.open_remediation(
             db,
@@ -401,6 +463,8 @@ def _customer_write(
     except CR.RemediationError as exc:
         db.rollback()
         raise _http(exc)
+    if out.created and after is not None:
+        after(ctx, out, correlation_id)
     if out.created:
         # Audit every event this request created (the opening event included).
         for ev in out.events:
@@ -690,6 +754,329 @@ def submit_customer_remediation_evidence_route(
     )
 
 
+def _attachment_audit(
+    db: Session,
+    *,
+    tenant_id: str,
+    engagement_id: str,
+    event_type: str,
+    actor: str,
+    reason_code: str,
+    payload: dict[str, Any],
+    correlation_id: str,
+    entity_id: str,
+    entity_type: str = "finding",
+) -> None:
+    emit_engagement_audit_event(
+        db,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        event_type=event_type,
+        actor=actor[:128],
+        reason_code=reason_code,
+        payload={"artifact_type": RA.ARTIFACT_TYPE, **payload},
+        correlation_id=correlation_id,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        actor_type="human",
+    )
+
+
+def _attachment_not_found() -> HTTPException:
+    # Unbound, foreign, deleted and nonexistent attachments are indistinguishable.
+    return HTTPException(
+        status_code=404,
+        detail=api_error("ATTACHMENT_NOT_FOUND", "Attachment not found."),
+    )
+
+
+def _attachment_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail=api_error(
+            "ATTACHMENT_INTEGRITY_FAILURE",
+            "The attachment does not match its recorded digest and is withheld.",
+        ),
+    )
+
+
+def _verify_attachment_ledger(
+    db: Session,
+    events: list[Any],
+    *,
+    tenant_id: str,
+    engagement_id: str,
+    actor: str,
+    correlation_id: str,
+    stage: str,
+) -> None:
+    """Do not trust attachment bindings from a corrupted remediation chain."""
+    if not CR.verify_chain(events):
+        return
+    _attachment_audit(
+        db,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        event_type="remediation.attachment_integrity_failure",
+        actor=actor,
+        reason_code="REMEDIATION_LEDGER_INTEGRITY",
+        payload={"stage": stage},
+        correlation_id=correlation_id,
+        entity_id=events[0].remediation_id,
+        entity_type="remediation",
+    )
+    db.commit()
+    raise HTTPException(
+        status_code=409,
+        detail=api_error(
+            "REMEDIATION_LEDGER_INTEGRITY",
+            "Remediation history failed integrity verification.",
+        ),
+    )
+
+
+@router.post(
+    "/engagements/{engagement_id}/remediation/{finding_id}/evidence-attachments",
+    dependencies=[Depends(authz_scope("governance:read"))],
+)
+def submit_customer_remediation_evidence_attachments_route(
+    engagement_id: str,
+    finding_id: str,
+    request: Request,
+    evidence: str = Form(..., max_length=20000),
+    files: list[UploadFile] = File(...),
+    expected_sha256: list[str] = Form(default=[]),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    actor_ctx: ActorContext = Depends(require_permission("report.read")),
+    db: Session = Depends(auth_ctx_db_session),
+) -> Any:
+    """Submit corrective-action evidence with attached files (I-4.1).
+
+    FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001. NOT standalone: a tenant-scoped
+    component of the Field Assessment Engagement Substrate. Files are stored
+    through the canonical artifact authority (server SHA-256, size and type
+    limits, rejection audit) and bound into the ledger event; they never
+    become assessment evidence."""
+    from sqlalchemy import event as sa_event  # noqa: PLC0415
+
+    from services.field_assessment import artifact_intake  # noqa: PLC0415
+
+    fa = _fa()
+    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
+    try:
+        body = RemediationEvidenceBody.model_validate_json(evidence)
+    except ValidationError:
+        raise HTTPException(
+            status_code=422,
+            detail=api_error(
+                "EVIDENCE_INVALID", "The evidence description is incomplete or invalid."
+            ),
+        ) from None
+    screened: list[RA.ScreenedFile] = []
+    written: list[str] = []
+
+    def prepare(ctx: _CustomerCtx, correlation_id: str) -> None:
+        try:
+            CR._require_customer_writer(ctx.actor)
+        except CR.RemediationError as exc:
+            raise _http(exc) from None
+        try:
+            screened.extend(
+                RA.screen_streams(
+                    [(f.filename, f.content_type, f.file) for f in files],
+                    expected_sha256,
+                )
+            )
+        except RA.AttachmentRejected as exc:
+            _attachment_audit(
+                db,
+                tenant_id=ctx.tenant_id,
+                engagement_id=engagement_id,
+                event_type="artifact.upload_rejected",
+                actor=f"portal_user:{ctx.actor.portal_user_id}",
+                reason_code=exc.code,
+                payload={"finding_id": finding_id, "file_count": len(files)},
+                correlation_id=correlation_id,
+                entity_id=finding_id,
+            )
+            db.commit()
+            raise HTTPException(
+                status_code=exc.status, detail=api_error(exc.code, exc.message)
+            ) from None
+
+    def op(ctx: _CustomerCtx, task: Any, correlation_id: str) -> CR.Outcome:
+        key = CR._check_idempotency_key(idempotency_key)
+        return CR.submit_evidence(
+            db,
+            tenant_id=ctx.tenant_id,
+            engagement_id=engagement_id,
+            task=task,
+            actor=ctx.actor,
+            binding=_binding(ctx),
+            evidence=body.model_dump(),
+            idempotency_key=key,
+            correlation_id=correlation_id,
+            attachments=RA.ledger_entries(ctx.tenant_id, task.id, key, screened),
+        )
+
+    def after(ctx: _CustomerCtx, out: CR.Outcome, correlation_id: str) -> None:
+        # Bytes written from here on are removed unless the transaction commits.
+        sa_event.listen(db, "after_commit", lambda _s: written.clear(), once=True)
+        entries = list(out.event.payload.get("attachments") or [])
+        RA.store_files(
+            db,
+            tenant_id=ctx.tenant_id,
+            engagement_id=engagement_id,
+            entries=entries,
+            files=screened,
+            created_by=f"portal_user:{ctx.actor.portal_user_id}",
+            created_at=out.event.recorded_at,
+            written=written,
+        )
+        for entry in entries:
+            _attachment_audit(
+                db,
+                tenant_id=ctx.tenant_id,
+                engagement_id=engagement_id,
+                event_type="artifact.uploaded",
+                actor=f"portal_user:{ctx.actor.portal_user_id}",
+                reason_code="REMEDIATION_ATTACHMENT_STORED",
+                payload={
+                    "artifact_id": entry["artifact_id"],
+                    "sha256": entry["sha256"],
+                    "size_bytes": entry["size_bytes"],
+                    "content_type": entry["content_type"],
+                    "remediation_id": out.task.id,
+                    "remediation_event_id": out.event.id,
+                    "digest_verified": bool(expected_sha256),
+                },
+                correlation_id=correlation_id,
+                entity_id=finding_id,
+            )
+
+    try:
+        return _customer_write(
+            request,
+            db,
+            actor_ctx,
+            tenant_id,
+            engagement_id,
+            finding_id,
+            op,
+            prepare=prepare,
+            after=after,
+        )
+    finally:
+        store = artifact_intake.artifact_store()
+        for storage_key in written:
+            store.remove(storage_key)
+
+
+@router.get(
+    "/engagements/{engagement_id}/remediation/{finding_id}/attachments/{artifact_id}",
+    dependencies=[Depends(authz_scope("governance:read"))],
+    response_class=Response,
+)
+def download_customer_remediation_attachment_route(
+    engagement_id: str,
+    finding_id: str,
+    artifact_id: str,
+    request: Request,
+    actor_ctx: ActorContext = Depends(require_permission("report.read")),
+    db: Session = Depends(auth_ctx_db_session),
+) -> Response:
+    """A file attached to this engagement's remediation evidence (I-4.1).
+
+    Any named member of the engagement may read it while the finding is in
+    the RELEASED snapshot; the bytes are re-verified against the ledger
+    digest on every read and never rendered inline."""
+    fa = _fa()
+    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
+    ctx = _customer_ctx(request, db, actor_ctx, tenant_id, engagement_id, lock=False)
+    correlation_id = _correlation(request)
+    actor = f"portal_user:{ctx.actor.portal_user_id}"
+    att = None
+    if _snapshot_finding(ctx, finding_id) is not None and CR.safe_identifier(
+        artifact_id
+    ):
+        opened = CR.opened_event(
+            db,
+            tenant_id=ctx.tenant_id,
+            engagement_id=engagement_id,
+            finding_id=finding_id,
+        )
+        if opened is not None:
+            events = CR.remediation_events(
+                db, tenant_id=ctx.tenant_id, remediation_id=opened.remediation_id
+            )
+            _verify_attachment_ledger(
+                db,
+                events,
+                tenant_id=ctx.tenant_id,
+                engagement_id=engagement_id,
+                actor=actor,
+                correlation_id=correlation_id,
+                stage="customer_read",
+            )
+            att = RA.bound_attachment(events, artifact_id)
+    if att is None:
+        _attachment_audit(
+            db,
+            tenant_id=ctx.tenant_id,
+            engagement_id=engagement_id,
+            event_type="artifact.access_denied",
+            actor=actor,
+            reason_code="ATTACHMENT_NOT_FOUND",
+            payload={"artifact_id": artifact_id[:128], "finding_id": finding_id[:128]},
+            correlation_id=correlation_id,
+            entity_id=finding_id[:128],
+        )
+        db.commit()
+        raise _attachment_not_found()
+    result, data, _row = RA.verified_bytes(
+        db, tenant_id=ctx.tenant_id, engagement_id=engagement_id, att=att
+    )
+    if result != RA.BYTES_MATCH or data is None:
+        _attachment_audit(
+            db,
+            tenant_id=ctx.tenant_id,
+            engagement_id=engagement_id,
+            event_type="remediation.attachment_integrity_failure",
+            actor=actor,
+            reason_code=result,
+            payload={
+                "artifact_id": artifact_id,
+                "integrity": result,
+                "stage": "customer_read",
+            },
+            correlation_id=correlation_id,
+            entity_id=finding_id,
+        )
+        db.commit()
+        raise _attachment_unavailable()
+    _attachment_audit(
+        db,
+        tenant_id=ctx.tenant_id,
+        engagement_id=engagement_id,
+        event_type="artifact.accessed",
+        actor=actor,
+        reason_code="REMEDIATION_ATTACHMENT_SERVED",
+        payload={
+            "artifact_id": artifact_id,
+            "sha256": att.get("sha256"),
+            "reader": "customer_member",
+        },
+        correlation_id=correlation_id,
+        entity_id=finding_id,
+    )
+    db.commit()
+    return Response(
+        content=data,
+        media_type=str(att.get("content_type")),
+        headers=RA.download_headers(att),
+    )
+
+
 @router.post(
     "/engagements/{engagement_id}/remediation/{finding_id}/verification-request",
     dependencies=[Depends(authz_scope("governance:read"))],
@@ -855,7 +1242,13 @@ def remediation_queue_detail_route(
         remediation_id=remediation_id,
     )
     return {
-        **CR.operator_remediation_view(task, events),
+        **CR.operator_remediation_view(
+            task,
+            events,
+            RA.integrity_map(
+                db, tenant_id=tenant_id, engagement_id=engagement_id, events=events
+            ),
+        ),
         "assurance_record": CR.assurance_record(task, events),
     }
 
@@ -883,6 +1276,23 @@ def _operator_write(
         out = op(tenant_id, locked, actor, correlation_id)
     except CR.RemediationError as exc:
         db.rollback()
+        if exc.audit is not None:
+            # The refused decision is rolled back; the refusal itself is not.
+            event_type, reason_code, payload = exc.audit
+            emit_engagement_audit_event(
+                db,
+                tenant_id=tenant_id,
+                engagement_id=engagement_id,
+                event_type=event_type,
+                actor=actor.subject[:128],
+                reason_code=reason_code,
+                payload=payload,
+                correlation_id=correlation_id,
+                entity_type="remediation",
+                entity_id=remediation_id,
+                actor_type=_fa()._actor_type_from_context(actor_ctx),
+            )
+            db.commit()
         raise _http(exc)
     if out.created:
         fa = _fa()
@@ -941,7 +1351,16 @@ def _operator_write(
         remediation_id=remediation_id,
     )
     return {
-        **CR.operator_remediation_view(task_after, events_after),
+        **CR.operator_remediation_view(
+            task_after,
+            events_after,
+            RA.integrity_map(
+                db,
+                tenant_id=tenant_id,
+                engagement_id=engagement_id,
+                events=events_after,
+            ),
+        ),
         "event_id": out.event.id,
         "created": out.created,
     }
@@ -1055,4 +1474,140 @@ def close_remediation_route(
             idempotency_key=idempotency_key,
             correlation_id=cid,
         ),
+    )
+
+
+@router.get(
+    "/engagements/{engagement_id}/remediation-queue/{remediation_id}/attachments/{artifact_id}",
+    dependencies=[Depends(authz_scope("governance:read"))],
+    response_class=Response,
+)
+def download_remediation_attachment_for_verifier_route(
+    engagement_id: str,
+    remediation_id: str,
+    artifact_id: str,
+    request: Request,
+    actor_ctx: ActorContext = Depends(require_permission("evidence.review")),
+    db: Session = Depends(auth_ctx_db_session),
+) -> Response:
+    """A customer attachment, for the verifier of this remediation only (I-4.1).
+
+    The caller must be the named human who started its verification (the
+    task's reviewer). Bytes are re-verified against the ledger digest and the
+    artifact record on every read; every access and denial is audited."""
+    _refuse_portal_origin(request)
+    fa = _fa()
+    tenant_id = fa._resolve_caller_tenant(request, actor_ctx)
+    _operator_engagement(db, tenant_id, engagement_id)
+    task, events = _engagement_task(
+        db,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        remediation_id=remediation_id,
+    )
+    actor = _operator_actor(actor_ctx)
+    correlation_id = _correlation(request)
+    att = (
+        RA.bound_attachment(events, artifact_id)
+        if CR.safe_identifier(artifact_id)
+        else None
+    )
+    if att is None:
+        _attachment_audit(
+            db,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            event_type="artifact.access_denied",
+            actor=actor.subject,
+            reason_code="ATTACHMENT_NOT_FOUND",
+            payload={
+                "artifact_id": artifact_id[:128],
+                "remediation_id": remediation_id,
+            },
+            correlation_id=correlation_id,
+            entity_type="remediation",
+            entity_id=remediation_id,
+        )
+        db.commit()
+        raise _attachment_not_found()
+    if (
+        actor.actor_type != "human"
+        or not task.reviewer_id
+        or task.reviewer_id != actor.subject
+    ):
+        _attachment_audit(
+            db,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            event_type="artifact.access_denied",
+            actor=actor.subject,
+            reason_code="ATTACHMENT_VERIFIER_ONLY",
+            payload={"artifact_id": artifact_id, "remediation_id": remediation_id},
+            correlation_id=correlation_id,
+            entity_type="remediation",
+            entity_id=remediation_id,
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=403,
+            detail=api_error(
+                "ATTACHMENT_VERIFIER_ONLY",
+                "Only the verifier of this remediation can open its attachments; "
+                "start the verification first.",
+            ),
+        )
+    _verify_attachment_ledger(
+        db,
+        events,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        actor=actor.subject,
+        correlation_id=correlation_id,
+        stage="verifier_read",
+    )
+    result, data, _row = RA.verified_bytes(
+        db, tenant_id=tenant_id, engagement_id=engagement_id, att=att
+    )
+    if result != RA.BYTES_MATCH or data is None:
+        _attachment_audit(
+            db,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            event_type="remediation.attachment_integrity_failure",
+            actor=actor.subject,
+            reason_code=result,
+            payload={
+                "artifact_id": artifact_id,
+                "remediation_id": remediation_id,
+                "integrity": result,
+                "stage": "verifier_read",
+            },
+            correlation_id=correlation_id,
+            entity_type="remediation",
+            entity_id=remediation_id,
+        )
+        db.commit()
+        raise _attachment_unavailable()
+    _attachment_audit(
+        db,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        event_type="artifact.accessed",
+        actor=actor.subject,
+        reason_code="REMEDIATION_ATTACHMENT_SERVED",
+        payload={
+            "artifact_id": artifact_id,
+            "remediation_id": remediation_id,
+            "sha256": att.get("sha256"),
+            "reader": "verifier",
+        },
+        correlation_id=correlation_id,
+        entity_type="remediation",
+        entity_id=remediation_id,
+    )
+    db.commit()
+    return Response(
+        content=data,
+        media_type=str(att.get("content_type")),
+        headers=RA.download_headers(att),
     )

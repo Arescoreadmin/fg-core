@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import DisclosureNotice from '@/components/portal/DisclosureNotice';
 import GovernedRemediationPanel from './GovernedRemediationPanel';
+import { mappingLabel } from '@/lib/remediationPanel';
 import {
   portalApi,
   PortalApiError,
@@ -181,9 +182,9 @@ function FindingCard({
           )}
           {finding.nist_ai_rmf_mappings.length > 0 && (
             <div className="flex flex-wrap gap-1">
-              {finding.nist_ai_rmf_mappings.map((m) => (
-                <span key={m} className="rounded px-1.5 py-0.5 text-xs border border-blue-500/20 bg-blue-500/5 text-blue-300">
-                  {m}
+              {finding.nist_ai_rmf_mappings.map(mappingLabel).filter(Boolean).map((label, i) => (
+                <span key={`${label}-${i}`} className="rounded px-1.5 py-0.5 text-xs border border-blue-500/20 bg-blue-500/5 text-blue-300">
+                  {label}
                 </span>
               ))}
             </div>

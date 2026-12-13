@@ -526,6 +526,20 @@ function isFieldAssessmentMutationPath(path: string[], method: string): boolean 
   );
 }
 
+// FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001: a customer remediation attachment
+// is readable only by the verifier of that remediation, so the read carries
+// the named human (delegated actor), never the tenant service credential.
+function isRemediationAttachmentReadPath(path: string[], method: string): boolean {
+  return (
+    (method === 'GET' || method === 'HEAD') &&
+    path.length === 7 &&
+    path[0] === 'field-assessment' &&
+    path[1] === 'engagements' &&
+    path[3] === 'remediation-queue' &&
+    path[5] === 'attachments'
+  );
+}
+
 function isPlatformAdminOnlyTenantPath(path: string[]): boolean {
   return (
     path.length >= 4 &&
@@ -785,7 +799,8 @@ async function proxyToCore(
 ): Promise<NextResponse> {
   const isTenantAdminPath = isTenantAdminCorePath(path);
   const isFieldAssessmentMutation = isFieldAssessmentMutationPath(path, request.method);
-  const requiresDelegatedActor = isTenantAdminPath || isFieldAssessmentMutation;
+  const isRemediationAttachmentRead = isRemediationAttachmentReadPath(path, request.method);
+  const requiresDelegatedActor = isTenantAdminPath || isFieldAssessmentMutation || isRemediationAttachmentRead;
   const isInvitationPath = isInvitationAcceptancePath(path);
 
   if (!isProxyPathAllowed(path, request.method)) {
@@ -995,7 +1010,8 @@ async function proxyToCore(
     return credentialError('CORE_UNAVAILABLE', response.status, requestId, tenantId);
   }
 
-  const body = await response.text();
+  // Relay bytes, never text: a binary attachment must not be re-encoded.
+  const body = await response.arrayBuffer();
   const out = new NextResponse(body, {
     status: response.status,
     headers: {
@@ -1009,6 +1025,12 @@ async function proxyToCore(
   if (replayHeader) out.headers.set('idempotent-replay', replayHeader);
   const hashHeader = response.headers.get('x-response-hash');
   if (hashHeader) out.headers.set('x-response-hash', hashHeader);
+  if (isRemediationAttachmentRead) {
+    for (const name of ['content-disposition', 'x-fg-artifact-sha256', 'x-content-type-options', 'content-security-policy']) {
+      const value = response.headers.get(name);
+      if (value) out.headers.set(name, value);
+    }
+  }
   return out;
 }
 

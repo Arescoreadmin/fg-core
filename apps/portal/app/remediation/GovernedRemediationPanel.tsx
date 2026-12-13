@@ -11,16 +11,39 @@
  * FrostGate decisions; nothing here can mark a finding resolved. Every write
  * keeps its Idempotency-Key until it succeeds, so a retry is recorded once,
  * and the panel re-reads Core after every action or refusal.
+ *
+ * FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001 (I-4.1): evidence may carry
+ * attached files (multipart through the BFF). The browser computes each
+ * SHA-256 and sends it as the expected digest; core recomputes it, binds the
+ * server digest into the remediation ledger and re-verifies the stored bytes
+ * on every read. Decision logic lives in lib/remediationPanel.ts and
+ * lib/remediationAttachments.ts (behaviourally tested).
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   portalApi,
   PortalApiError,
+  type CustomerRemediationActionResult,
   type CustomerRemediationDetail,
   type RemediationEvidenceType,
   type RemediationHistoryEvent,
 } from '@/lib/portalApi';
+import {
+  REMEDIATION_ATTACHMENT_CONTENT_TYPES,
+  buildEvidenceFormData,
+  effectiveContentType,
+  formatBytes,
+  sha256Hex,
+  validateSelection,
+} from '@/lib/remediationAttachments';
+import {
+  actorLabel,
+  errorMessage,
+  historyAttachments,
+  keepKeyAfterError,
+  panelControls,
+} from '@/lib/remediationPanel';
 
 const EVIDENCE_TYPES: { value: RemediationEvidenceType; label: string }[] = [
   { value: 'DOCUMENT', label: 'Document' },
@@ -42,38 +65,29 @@ const EVENT_LABEL: Record<string, string> = {
   REMEDIATION_CLOSED: 'Closed after verification',
 };
 
-const ERROR_MESSAGE: Record<string, string> = {
-  REMEDIATION_ROLE_REQUIRED: 'Your portal role can view remediation but not act on it.',
-  REMEDIATION_OWNER_ONLY: 'Only the remediation owner can do this.',
-  REMEDIATION_OWNER_REQUIRED: 'Assign an owner before recording work.',
-  REMEDIATION_EVIDENCE_REQUIRED: 'Submit evidence before requesting verification.',
-  REMEDIATION_NOT_ACCEPTING_WORK: 'This remediation is not accepting changes right now.',
-  REMEDIATION_NOT_READY: 'Record work and submit evidence before requesting verification.',
-  FINDING_NOT_FOUND: 'This finding is not currently available for remediation.',
-};
-
 function newKey(): string {
   const c = globalThis.crypto as Crypto | undefined;
   return `rem-${c?.randomUUID ? c.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
 }
 
 function describe(e: unknown): string {
-  if (e instanceof PortalApiError) {
-    return ERROR_MESSAGE[e.code] ?? 'The action could not be completed. Please try again.';
-  }
-  return 'The action could not be completed. Please try again.';
+  return errorMessage(e instanceof PortalApiError ? e.code : null);
 }
 
-function HistoryItem({ event }: { event: RemediationHistoryEvent }) {
+function errorCode(e: unknown): string | null {
+  return e instanceof PortalApiError ? e.code : null;
+}
+
+function HistoryItem({
+  event,
+  onDownload,
+}: {
+  event: RemediationHistoryEvent;
+  onDownload: (artifactId: string, filename: string) => void;
+}) {
   const d = event.details as Record<string, unknown>;
-  const who =
-    event.actor_kind === 'customer_member'
-      ? event.by_you
-        ? 'You'
-        : 'Your organization'
-      : event.actor_kind === 'verifier'
-        ? 'FrostGate verifier'
-        : 'FrostGate closure authority';
+  const who = actorLabel(event.actor_kind, event.by_you);
+  const files = historyAttachments(d);
   return (
     <li className="text-xs space-y-0.5">
       <p className="text-foreground">
@@ -88,6 +102,25 @@ function HistoryItem({ event }: { event: RemediationHistoryEvent }) {
             sha256 {event.content_sha256.slice(0, 12)}…
           </span>
         </p>
+      )}
+      {files.length > 0 && (
+        <ul className="pl-2 space-y-0.5" aria-label="attachments">
+          {files.map((f) => (
+            <li key={f.artifact_id} className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="underline text-foreground"
+                onClick={() => onDownload(f.artifact_id, f.filename)}
+              >
+                {f.filename}
+              </button>
+              <span className="text-muted">{formatBytes(f.size_bytes)}</span>
+              <span className="font-mono text-[10px] text-muted" title="Server-computed SHA-256 recorded in the remediation ledger">
+                sha256 {f.sha256.slice(0, 12)}…
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
       {typeof d.outcome === 'string' && (
         <p className={d.outcome === 'VERIFIED' ? 'text-green-300' : 'text-amber-200'}>
@@ -118,6 +151,9 @@ export default function GovernedRemediationPanel({
   const [details, setDetails] = useState('');
   const [evidenceType, setEvidenceType] = useState<RemediationEvidenceType>('DOCUMENT');
   const [reference, setReference] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const [fileProblem, setFileProblem] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(() => {
     portalApi
@@ -140,34 +176,90 @@ export default function GovernedRemediationPanel({
     return k;
   };
 
+  const dropKey = (action: string) =>
+    setKeys((prev) => {
+      const next = { ...prev };
+      delete next[action];
+      return next;
+    });
+
   const act = async (
     action: 'owner' | 'progress' | 'evidence' | 'verification-request',
     payload: Record<string, unknown>,
   ) => {
     setBusy(true);
     setActionError(null);
-    const key = keyFor(action);
+    // Evidence with files is a different request: it has its own key.
+    const withFiles = action === 'evidence' && files.length > 0;
+    const keyName = withFiles ? 'evidence-attachments' : action;
+    const key = withFiles ? keyFor(keyName) : keyFor(action);
     try {
-      const res = await portalApi.remediationAction(engagementId, findingId, action, payload, key);
+      let res: CustomerRemediationActionResult;
+      if (withFiles) {
+        const prepared = await Promise.all(
+          files.map(async (f) => ({
+            blob: f,
+            name: f.name,
+            contentType: effectiveContentType(f.name, f.type),
+            sha256: await sha256Hex(await f.arrayBuffer()),
+          })),
+        );
+        res = await portalApi.submitRemediationEvidenceWithFiles(
+          engagementId,
+          findingId,
+          buildEvidenceFormData(payload, prepared),
+          key,
+        );
+      } else {
+        res = await portalApi.remediationAction(engagementId, findingId, action, payload, key);
+      }
       setDetail((prev) => (prev ? { ...prev, remediation: res.remediation } : prev));
-      setKeys((prev) => {
-        const next = { ...prev };
-        delete next[action];
-        return next;
-      });
+      dropKey(keyName);
       if (res.remediation.closed) onChanged?.();
       if (action === 'evidence') {
         setSummary('');
         setDetails('');
         setReference('');
+        setFiles([]);
+        if (fileInput.current) fileInput.current.value = '';
       } else if (action !== 'owner') {
         setNote('');
       }
     } catch (e) {
       setActionError(describe(e));
+      if (!keepKeyAfterError(errorCode(e))) dropKey(keyName);
     } finally {
       setBusy(false);
       load();
+    }
+  };
+
+  const chooseFiles = (list: FileList | null) => {
+    const chosen = list ? Array.from(list) : [];
+    const check = validateSelection(chosen.map((f) => ({ name: f.name, size: f.size, type: f.type })));
+    if (!check.ok) {
+      setFiles([]);
+      setFileProblem(check.message);
+      if (fileInput.current) fileInput.current.value = '';
+      return;
+    }
+    setFileProblem(null);
+    setFiles(chosen);
+  };
+
+  const download = async (artifactId: string, filename: string) => {
+    setActionError(null);
+    try {
+      const blob = await portalApi.downloadRemediationAttachment(engagementId, findingId, artifactId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.rel = 'noopener';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) {
+      setActionError(e instanceof PortalApiError && e.status === 409 ? errorMessage('ATTACHMENT_INTEGRITY_FAILURE') : describe(e));
     }
   };
 
@@ -179,8 +271,7 @@ export default function GovernedRemediationPanel({
   }
 
   const r = detail.remediation;
-  const working = r.state === 'ASSIGNED' || r.state === 'IN_PROGRESS';
-  const canAct = detail.can_act && !r.closed;
+  const controls = panelControls(r, detail.can_act);
 
   return (
     <section
@@ -230,7 +321,7 @@ export default function GovernedRemediationPanel({
         </p>
       )}
 
-      {canAct && !r.owner_assigned && (
+      {controls.canTakeOwnership && (
         <button
           type="button"
           disabled={busy}
@@ -241,7 +332,7 @@ export default function GovernedRemediationPanel({
         </button>
       )}
 
-      {canAct && r.owner_assigned && working && (
+      {controls.canRecordWork && (
         <div className="space-y-3">
           <form
             className="space-y-1.5"
@@ -321,13 +412,39 @@ export default function GovernedRemediationPanel({
                 onChange={(e) => setReference(e.target.value)}
               />
             </div>
+            {controls.canAttachFiles && (
+              <div className="space-y-1">
+                <label className="text-[11px] text-muted" htmlFor={`files-${findingId}`}>
+                  Attach files (optional; up to 5, 4 MB in total)
+                </label>
+                <input
+                  id={`files-${findingId}`}
+                  ref={fileInput}
+                  type="file"
+                  multiple
+                  accept={REMEDIATION_ATTACHMENT_CONTENT_TYPES.join(',')}
+                  className="block w-full text-xs text-foreground"
+                  onChange={(e) => chooseFiles(e.target.files)}
+                />
+                {fileProblem && (
+                  <p className="text-xs text-amber-200" role="alert">{fileProblem}</p>
+                )}
+                {files.length > 0 && (
+                  <ul className="text-[11px] text-muted" aria-label="selected-files">
+                    {files.map((f) => (
+                      <li key={`${f.name}-${f.size}`}>{f.name} · {formatBytes(f.size)}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             <p className="text-[11px] text-muted">{r.evidence_meaning}</p>
             <button type="submit" disabled={busy || !summary.trim()} className="rounded border border-border px-3 py-1 text-xs disabled:opacity-50">
               Submit evidence
             </button>
           </form>
 
-          {r.owner_is_you && r.state === 'IN_PROGRESS' && r.evidence_count > 0 && (
+          {controls.canRequestVerification && (
             <button
               type="button"
               disabled={busy}
@@ -340,7 +457,7 @@ export default function GovernedRemediationPanel({
         </div>
       )}
 
-      {r.verification.independently_verified && (
+      {controls.showVerifiedMeaning && (
         <p className="text-[11px] text-muted">{r.verified_meaning}</p>
       )}
 
@@ -349,7 +466,7 @@ export default function GovernedRemediationPanel({
           <summary className="cursor-pointer text-muted">History ({r.history.length})</summary>
           <ol className="mt-2 space-y-2">
             {r.history.map((ev) => (
-              <HistoryItem key={ev.event_id} event={ev} />
+              <HistoryItem key={ev.event_id} event={ev} onDownload={download} />
             ))}
           </ol>
         </details>

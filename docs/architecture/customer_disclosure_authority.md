@@ -957,9 +957,10 @@ evidence, machine-readable as the operator `assurance_record`.
 
 ### 18.5 Limits
 
-- Evidence is structured text with customer-declared references and hashes.
-  No file upload: referenced files are not inspected by the platform, and a
-  declared hash is unverified until a verifier reviews it.
+- Evidence is structured text with customer-declared references and hashes,
+  plus (I-4.1, section 18.6) attached files stored through the canonical
+  artifact authority. Declared references and hashes stay unverified until a
+  verifier reviews them.
 - Structural, not actor, provenance at the database (as 0217): a compromised
   runtime holding the tenant binding could insert a structurally consistent
   event.
@@ -968,3 +969,46 @@ evidence, machine-readable as the operator `assurance_record`.
   and by portal and console checks.
 - The production BFF credential's permissions are NOT_VERIFIED (C1-GAP-0002,
   C1-GAP-0005): it must hold no `finding.close` before production activation.
+
+### 18.6 Evidence file attachments (FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001, I-4.1)
+
+This subsystem is NOT standalone. It is a tenant-scoped component of the
+Field Assessment Engagement Substrate. Invariant:
+`INV-CUSTOMER-REMEDIATION-ATTACHMENTS-001`. Migration 0221.
+
+| Concern | Authority (reused) | I-4.1 addition |
+|---|---|---|
+| Stored artifact | `fa_artifacts` (0078); intake primitives `services/field_assessment/artifact_intake.py` (server SHA-256, constant-time comparison, `LocalArtifactStore`), shared with the operator upload | `artifact_type = remediation_evidence` (0221, named table-scoped CHECK) |
+| Isolation | `fa_artifacts_tenant_isolation` | FORCE ROW LEVEL SECURITY on `fa_artifacts` (0221) |
+| Binding | the EVIDENCE_SUBMITTED ledger event (0220) | `attachments[]`: artifact id, server SHA-256, size, content type, display name inside the hashed payload |
+| Audit | `emit_engagement_audit_event` | `artifact.uploaded` / `artifact.upload_rejected` / `artifact.accessed` / `artifact.access_denied` / `remediation.attachment_integrity_failure` |
+
+Routes: `POST .../remediation/{finding_id}/evidence-attachments` (customer,
+multipart: `evidence` JSON, `files[]`, optional `expected_sha256[]`;
+RELEASED_SNAPSHOT_ONLY), `GET .../remediation/{finding_id}/attachments/{artifact_id}`
+(customer read-back, any named member of the engagement) and the operator-only
+`GET .../remediation-queue/{remediation_id}/attachments/{artifact_id}`
+(`evidence.review`, only the named human who started the verification).
+
+Rules: an evidence-submitting member, owner assigned, task ASSIGNED or
+IN_PROGRESS; at most 5 files and 4 MiB in total; content types PDF, PNG,
+JPEG, text, CSV, JSON, DOCX, XLSX, each matched against the bytes; a client
+digest is compared, never trusted. Rejections store nothing and are audited.
+Artifact ids derive from (tenant, remediation, idempotency key, position), so
+a replay is recognised and a different body under the same key is refused.
+Bytes are re-verified (ledger digest, artifact row, stored bytes) on every
+read, in the assessor view and at the verification decision; any mismatch is
+withheld or refused and audited. Attachments never create evidence provenance
+and are never served by the generic artifact route
+(`GET .../artifacts/{artifact_id}` answers not found).
+
+Limits: bytes are on the local filesystem (`FG_ARTIFACTS_DIR`); durable
+production storage is a production activation prerequisite (not provisioned).
+Customer reads are bounded by the engagement's named membership, not by the
+submitting member. The portal BFF bound (4 MiB of files plus 256 KiB framing)
+keeps requests below the serverless body limit.
+
+I-4.1 preserves `fa_artifacts.retention_class` and `legal_hold` metadata through
+idempotent submission, reads, verification and closure. No automatic artifact
+purge or hold-management workflow is introduced. Files remain in the canonical
+local artifact store; durable production storage remains an activation prerequisite.

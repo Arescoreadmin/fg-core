@@ -141,3 +141,23 @@ def test_core_non_engagement_rules_equal_bff_forwarding_rules() -> None:
 )
 def test_core_classifies_non_engagement_portal_requests(method, path, allowed) -> None:
     assert CD.classify_portal_route(method, path).allowed is allowed
+
+
+# FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001 (I-4.1): the portal's attachment
+# allowlist and limits equal core's (core re-validates every file).
+PORTAL_ATTACHMENTS = ROOT / "apps/portal/lib/remediationAttachments.ts"
+
+
+def test_portal_attachment_allowlist_and_limits_equal_core() -> None:
+    from services.field_assessment import remediation_attachments as RA
+
+    src = PORTAL_ATTACHMENTS.read_text(encoding="utf-8")
+    block = src.split("REMEDIATION_ATTACHMENT_CONTENT_TYPES", 1)[1].split("];", 1)[0]
+    portal_types = set(re.findall(r"^\s*'([^']+)',\s*$", block, re.MULTILINE))
+    assert portal_types == set(RA.ALLOWED_CONTENT_TYPES)
+    files = re.search(r"REMEDIATION_ATTACHMENT_MAX_FILES = (\d+);", src)
+    total = re.search(
+        r"REMEDIATION_ATTACHMENT_MAX_TOTAL_BYTES = (\d+) \* 1024 \* 1024;", src
+    )
+    assert files and int(files.group(1)) == RA.MAX_FILES
+    assert total and int(total.group(1)) * 1024 * 1024 == RA.MAX_TOTAL_BYTES
