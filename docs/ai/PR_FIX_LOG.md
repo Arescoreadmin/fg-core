@@ -27443,3 +27443,18 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   uploads retain their existing path-based writes while remediation uses the
   atomic filesystem wrapper. The synthetic browser core receives its freshly
   issued canonical gateway credential before final startup validation.
+
+
+### 2026-12-13 — I-4.1 canonical delegation order correction
+
+- Actual synthetic browser verification exposed a 403 NAMED_HUMAN_REQUIRED: the
+  remediation operator ActorContext was resolved before the existing canonical
+  gateway delegation verifier bound its signed human subject and authority.
+- The remediation router now invokes the existing tenant/delegation verifier
+  before actor resolution for named gateway requests to its operator queue.
+  Tenant context is bound on the same session; no new authentication authority,
+  raw-header trust, permission grant, or runtime bypass is introduced.
+- Real gateway PostgreSQL regression covers unsigned/altered proofs, an unbound
+  actor and a valid canonical named reviewer, without test actor overrides.
+- Historical content, customer session boundaries and the separate verification
+  and closure permissions are preserved. Production NOT_VERIFIED; Customer One NO_GO.

@@ -62,7 +62,8 @@ from sqlalchemy.orm import Session
 
 from api.actor_context import ActorContext
 from api.auth_dispatch import require_permission
-from api.auth_scopes import authz_scope
+from api.auth_scopes import authz_scope, bind_tenant_id
+from api.db import set_tenant_context
 from api.db_models_remediation_authority import RemAuthTask
 from api.deps import auth_ctx_db_session
 from api.error_contracts import api_error
@@ -75,7 +76,39 @@ from services.field_assessment.governance_decision_service import (
 
 log = logging.getLogger("frostgate.field_assessment.remediation")
 
-router = APIRouter(prefix="/field-assessment", tags=["field-assessment-remediation"])
+
+def _bind_remediation_operator_delegation(
+    request: Request,
+    db: Session = Depends(auth_ctx_db_session),
+) -> None:
+    """Verify the existing gateway proof before resolving a named decision actor.
+
+    The canonical verifier binds the signed subject and authority on request.state.
+    Actor resolution must see that binding before it classifies the transport key.
+    Customer routes and ordinary tenant credentials retain their existing path.
+    """
+    auth = getattr(request.state, "auth", None)
+    if (
+        "/remediation-queue" not in request.url.path
+        or getattr(auth, "reason", None)
+        not in {"canonical_platform_admin", "admin_internal_token"}
+        or not request.headers.get("X-FG-Named-User-Sub")
+    ):
+        return
+    tenant_id = bind_tenant_id(
+        request,
+        request.headers.get("X-Tenant-ID"),
+        require_explicit_for_unscoped=True,
+    )
+    if tenant_id:
+        set_tenant_context(db, tenant_id)
+
+
+router = APIRouter(
+    prefix="/field-assessment",
+    tags=["field-assessment-remediation"],
+    dependencies=[Depends(_bind_remediation_operator_delegation)],
+)
 
 _QUEUE_PAGE_MAX = 100
 _LIST_PAGE_MAX = 200

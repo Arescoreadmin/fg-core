@@ -1970,3 +1970,70 @@ def test_attachment_downloads_refuse_tampered_ledger_binding(
         "customer_read",
         "verifier_read",
     }
+
+
+def test_real_gateway_delegation_is_verified_before_remediation_actor_resolution(
+    pg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real BFF proof yields a named reviewer; unsigned actor headers never do."""
+    import hmac
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from api.main import build_app
+    from tools.browser_harness.stack import _operator_human, _platform_gateway_key
+
+    e, member, fid = _owned(pg)
+    upload = _upload(member, fid, [("gateway-proof.pdf", PDF, "application/pdf")])
+    assert upload.status_code == 200, upload.text
+    assert _post(member, fid, "verification-request", {}).status_code == 200
+    rid = _queue_item(pg, e, fid)
+    tenant = pg.tenants["A"]
+    subject = "auth0|gateway-verifier-" + uuid.uuid4().hex[:8]
+    _operator_human(pg, tenant, subject, "qa_reviewer")
+    key = _platform_gateway_key(pg, tenant)
+    secret = uuid.uuid4().hex * 2
+    monkeypatch.setenv("FG_GATEWAY_DELEGATION_SECRET_CURRENT", secret)
+    monkeypatch.setenv("FG_INTERNAL_GATEWAY_SECRET", uuid.uuid4().hex * 2)
+    url = f"{BASE}/{e['eid']}/remediation-queue/{rid}/verification/start"
+
+    def headers(actor: str) -> dict[str, str]:
+        now = int(time.time())
+        request_id = uuid.uuid4().hex
+        canonical = (
+            f"v3\n{request_id}\n{tenant}\nPOST\n{url}\n{now}\n{now + 60}"
+            f"\n{actor}\ninternal_console"
+        )
+        return {
+            "X-API-Key": key,
+            "X-Tenant-ID": tenant,
+            "X-Request-ID": request_id,
+            "X-FG-Named-User-Sub": actor,
+            "X-FG-Actor-Authority": "internal_console",
+            "X-FG-Delegation-Version": "v3",
+            "X-FG-Delegation-Issued-At": str(now),
+            "X-FG-Delegation-Expires-At": str(now + 60),
+            "X-FG-Delegation-Proof": hmac.new(
+                secret.encode(), canonical.encode(), hashlib.sha256
+            ).hexdigest(),
+            "Idempotency-Key": uuid.uuid4().hex,
+        }
+
+    # No test actor dependency override: this is the real canonical gateway path.
+    with TestClient(
+        build_app(auth_enabled=True), raise_server_exceptions=False
+    ) as client:
+        unsigned = headers(subject)
+        unsigned.pop("X-FG-Delegation-Proof")
+        assert client.post(url, headers=unsigned).status_code == 403
+        altered = headers(subject)
+        altered["X-FG-Named-User-Sub"] = subject + "-forged"
+        assert client.post(url, headers=altered).status_code == 403
+        unbound = client.post(url, headers=headers("auth0|unbound-synthetic"))
+        assert unbound.status_code == 403
+        assert _code(unbound) == "PERMISSION_DENIED"
+        accepted = client.post(url, headers=headers(subject))
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["task_state"] == "VERIFYING"
+        assert accepted.json()["reviewer_id"] == subject
