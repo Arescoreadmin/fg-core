@@ -36,6 +36,10 @@ from tests.test_assessment_assurance.test_customer_disclosure_boundary import (
 from tests.test_customer_zero_e2e.test_customer_zero_journey import PORTAL
 from tests.test_report_proof import _synthetic as S
 
+# RF-001 regression: runs in the required fg-fast gate ("smoke or contract or
+# security"), not only in the scheduled full suite.
+pytestmark = pytest.mark.security
+
 BASE = "/field-assessment/engagements"
 GOV = "/governance/assets"
 
