@@ -37,6 +37,14 @@ authority_file: "docs/plans/customer_one_verified_governance_roadmap_20260910.md
 # recovery, Lane B Customer One engineering in isolated synthetic environments) and
 # founder-authorizes I-4 FG-C1-CUSTOMER-REMEDIATION-LOOP-001 for LOCAL SYNTHETIC implementation
 # only. No other proposed directive is authorized; no production activation.
+# FG-C1-POST-I4-MERGE-RECONCILIATION-001 (2026-12-12, founder directive "Post-I-4 merge
+# reconciliation", effective on founder-approved merge; authority only): records #992
+# (35aba28ef) and #993 (f5881ee7c) as merged; C1-GAP-0005 PR_OPEN -> INDEPENDENT_VALIDATION_PENDING
+# (existing lifecycle state; independent acceptance NOT_STARTED); I-4 engineering acceptance NOT MET (9.640 < 9.700) and three merge deviations
+# recorded, none ratified (FDR-C1-POST-I4-RECON D-1 to D-3); independent acceptance and
+# production prerequisites unchanged. Authorizes I-4.1 FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001
+# (D-6, D-7: migration 0221, bounded FORCE RLS on fa_artifacts, reusable browser harness) for
+# LOCAL SYNTHETIC implementation only. No other directive authorized; no production activation.
 customer_one_program: "customer_one/customer_one_program.yaml"
 customer_one_gap_register: "customer_one/customer_one_gap_register.json"
 phase: "Identity Platform Completion → First Paying Client"
@@ -249,6 +257,160 @@ next_sequence:
       Required after merge. Merging does not close C1-GAP-0005; it moves to independent
       validation and needs independent acceptance evidence. Production acceptance needs
       production evidence after Lane A completes.
+    merge_record:
+      prs: ["#992"]
+      merged_sha: "35aba28efcab4131f2228b85d5297545c8ce050e"
+      merged_tree: "33be5286355094a62149eb9d00251e4b131dfc9b (equal to the CI-verified head 58368b50b, 53 checks passing)"
+      merged_at: "2026-12-12T22:23:59Z"
+      merged_on: >
+        The founder's instruction to merge #992 and #993 (2026-12-12), after #993
+        (f5881ee7c) recorded the C1-GAP-0002 acceptance decision (FDR-C1-GAP-0002-I1).
+        This instruction is not recorded as an exception to the engineering acceptance bar.
+    engineering_acceptance: >
+      NOT MET. Evidence-supported weighted score 9.640 against the mandatory 9.700;
+      functional (9.6) and testing (9.6) floors not met: no customer evidence FILE
+      attachment and no recorded synthetic browser walkthrough, both named in this
+      entry's acceptance. No veto, no open defect. I-4 is not engineering-accepted,
+      independently accepted, production ready or commercially ready.
+    governance_deviations:
+      - id: "FG-C1-I4-MERGE-DEVIATION-001"
+        kind: "BELOW_THRESHOLD_MERGE"
+        record: >
+          #992 merged with engineering acceptance NOT MET (9.640 < 9.700). No canonical
+          authority records an exception (the C2.3B precedent, 9.655, was likewise recorded
+          as FAIL without an exception). Recorded as a deviation; it is not ratified unless
+          the founder records an explicit exception decision.
+      - id: "FG-C1-I4-MERGE-DEVIATION-002"
+        kind: "MERGE_PRECONDITION_EVIDENCE"
+        record: >
+          The merge precondition "every merge precondition is evidenced in the pull request
+          before the founder merges" was not met: the #992 description still read "Do not
+          merge yet" and did not cite #993 when it merged. The substantive precondition
+          (C1-GAP-0002 decision recorded, #993) was satisfied.
+      - id: "FG-C1-I4-MERGE-DEVIATION-003"
+        kind: "AUTOMATED_FRONTEND_PRODUCTION_BUILD"
+        record: >
+          The merge triggered automated Vercel production deployments of app.frostgate.ai
+          (portal), console.frostgate.ai and api.frostgate.ai (console build), all success.
+          The remediation panels are live there; their core routes are in no recorded
+          production core deployment (GitHub deployment records: Railway frostgate-core/dev
+          only), so they fail closed. The Lane B boundary "a merge to main is not a
+          production activation" holds for core (release-authority boot refusal) but not
+          for the Vercel frontends. Not an authorized production activation; production
+          activation prerequisites above are unchanged.
+    separate_matters: >
+      RF-002 and the A33 merge-process deviation (#970, #974) remain separate historical
+      governance matters, preserved and not waived; nothing here amends them.
+    open_blockers_and_verification_limitations:
+      - "I-4 engineering acceptance NOT MET: 9.640 < 9.700 (deviation FG-C1-I4-MERGE-DEVIATION-001)"
+      - "C2.3B engineering acceptance NOT MET: 9.655 < 9.700 (recorded FAIL, no exception)"
+      - "Production frontend promotion: Vercel builds production on merge to main; governance coverage of frontend promotion is incomplete (FG-C1-I4-MERGE-DEVIATION-003; separate read-only review)"
+      - "Durable artifact storage: SYSTEM.md states S3 in production; the artifact implementation writes to the local filesystem (FG_ARTIFACTS_DIR). Unresolved implementation and documentation discrepancy; production activation prerequisite"
+      - "Main full-suite status NOT_VERIFIED for 35aba28ef: the last scheduled full run (before #992) failed the program tests; targeted and PR-lane passes do not establish a clean full suite"
+      - "Railway development migration 0220 state unknown (separate read-only operator procedure)"
+      - "Independent and commercial acceptance outstanding; Customer One NO_GO; production NOT_VERIFIED"
+    closeout: >
+      I-4 engineering closeout (evidence file attachment through the canonical artifact
+      authority, panel verification, synthetic browser lifecycle proof, re-scoring to at
+      least 9.700) and independent acceptance remain outstanding; nothing is implemented. C1-GAP-0005 is INDEPENDENT_VALIDATION_PENDING with independent
+      acceptance NOT_STARTED; independent validation is not expected to begin before the
+      closeout meets 9.700. The closeout is authorized separately as I-4.1
+      (FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001, below).
+
+  - id: "FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001"
+    title: "FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001 — I-4.1 engineering closeout of the customer remediation loop: evidence file attachments, verifier access, panel and synthetic browser verification (program FG-CUSTOMER-ONE-001, phase C1-05)"
+    work_class: "FOUNDER_AUTHORIZED"
+    status: NEXT
+    execution_lane: "B"
+    priority: "P1 (commercial blocker)"
+    program: "FG-CUSTOMER-ONE-001"
+    milestone: "C1-05"
+    proposal_ref: "I-4.1 (customer_one/customer_one_program.yaml implementation_roadmap)"
+    source_gaps: ["C1-GAP-0005"]
+    depends_on: ["FG-C1-CUSTOMER-REMEDIATION-LOOP-001"]
+    founder_decision: "FDR-C1-POST-I4-RECON (D-6, D-7)"
+    baseline: "main 35aba28efcab4131f2228b85d5297545c8ce050e (tree 33be5286355094a62149eb9d00251e4b131dfc9b)"
+    authorized_by: >
+      Founder (FDR-C1-POST-I4-RECON, 2026-12-12, decisions D-6 and D-7). Effective only on
+      the founder-approved merge of the post-I-4 reconciliation PR; preparing it is not
+      authorization. Authorization is not implementation: nothing in this entry is
+      implemented, verified or accepted.
+    freeze_law_basis: >
+      Criterion (1): closes the remaining I-4 engineering acceptance deficiencies of the
+      Customer-One P1 commercial blocker C1-GAP-0005 with evidence (customer evidence file
+      attachment and a recorded browser walkthrough are named in the I-4 acceptance and in
+      the gap's acceptance criteria and required evidence). Criterion (2) is NOT claimed.
+    architecture_declaration: >
+      This subsystem is NOT standalone. It is a tenant-scoped component of the Field
+      Assessment Engagement Substrate.
+    scope: >
+      LOCAL SYNTHETIC IMPLEMENTATION ONLY (execution Lane B), only these capabilities:
+      (1) customer remediation evidence file attachments through the existing canonical
+      artifact authority (fa_artifacts and its integrity controls: server-computed SHA-256,
+      constant-time digest comparison, size limit, MIME allowlist, rejection audit events,
+      retention and legal hold), bound to the remediation ledger; (2) authorized verifier
+      access to the attachments of the remediation under verification; (3) evidence
+      integrity and lifecycle continuity, re-verified at decision time; (4) issued assessment
+      content stays immutable; (5) customer and assessor panel verification; (6) positive
+      synthetic browser lifecycle evidence through a minimal reusable browser harness
+      (Playwright or an existing repository-approved equivalent) that supports the I-4
+      customer and assessor lifecycle and is reusable by V-2, which it does not complete;
+      any new development dependency passes the normal dependency, license, provenance and
+      security review; (7) restricted-role PostgreSQL 16 and 18 verification; (8) RLS
+      enforcement for the affected artifact authority; (9) candidate-bound evidence
+      retention; (10) engineering reassessment under the established weighted rubric;
+      (11) independent acceptance after engineering acceptance succeeds.
+      Customer attachments never become assessment evidence or report inputs and never
+      pass through the operator evidence-upload route. No competing evidence, remediation,
+      artifact storage or closure authority. Migration: exactly one additive migration,
+      allocated 0221 (verified free on main 35aba28ef and on every remote branch at
+      authorization; re-verified at implementation and again before merge), which may
+      extend the fa_artifacts artifact-type classification for remediation evidence and
+      apply FORCE ROW LEVEL SECURITY to fa_artifacts only, subject to compatibility,
+      ownership, migration and restricted-role validation. Historical migrations unchanged;
+      no further migration without founder authorization; not a database-wide RLS
+      campaign. Excludes: durable production artifact storage and any object storage
+      provisioning (a production activation prerequisite); production deployment,
+      migration, database or credential access; Railway or Vercel changes; real customer
+      data; I-14; any change to result truth, QA, disclosure, release or governed delivery
+      authority.
+    completion_checklist:
+      - "Canonical I-4.1 authorization effective"
+      - "Migration allocation verified"
+      - "Customer attachment functionality complete"
+      - "Canonical artifact authority reused"
+      - "Tenant and engagement isolation verified"
+      - "FORCE RLS compatibility verified"
+      - "Customer and assessor panels verified"
+      - "Synthetic browser lifecycle demonstrated"
+      - "PostgreSQL 16 and 18 restricted-role proof"
+      - "Historical reports remain immutable"
+      - "Engineering score >= 9.700"
+      - "All engineering dimension floors satisfied"
+      - "No engineering veto"
+      - "Required CI passed"
+      - "Independent acceptance completed"
+      - "Founder-approved merge and reconciliation"
+    checklist_status: "NONE MET at authorization (founder-supplied checklist, 2026-12-12, in order)"
+    merge_preconditions:
+      - "Every completion_checklist item before 'Founder-approved merge and reconciliation' is met and evidenced in the pull request before the founder merges"
+      - "Engineering acceptance: weighted score >= 9.700 with every dimension floor met and no veto; no exception is available"
+      - "Merges touching api/field_assessment.py are serialized with other Lane B work; rebased and re-verified on current main"
+      - "No automatic merge; founder approval required"
+    production_activation_prerequisites:
+      - "All FG-C1-CUSTOMER-REMEDIATION-LOOP-001 production activation prerequisites (unchanged)"
+      - "Durable production artifact storage (artifacts are stored on the local filesystem today; no object storage provisioning is authorized)"
+    acceptance:
+      - "A named evidence-submitting customer member attaches files to remediation evidence for a released finding; the server-computed SHA-256 is authoritative and is bound to the ledger"
+      - "Oversized, empty, disallowed-type, digest-mismatched, cross-tenant, cross-engagement and cross-finding attachments are refused without enumeration; stored-byte tampering is detected at verification"
+      - "Only the verifier of that remediation and the submitting engagement's members can read its attachments; no portal path reads another customer's files"
+      - "Attachments never create assessment evidence provenance; issued report bodies, manifests and snapshots are unchanged"
+      - "fa_artifacts FORCE RLS proven under a non-owner, non-BYPASSRLS role on PostgreSQL 16 and 18 in required CI, with existing artifact behaviour unchanged"
+      - "Customer and assessor panels verified; a recorded synthetic browser run of the full customer and assessor lifecycle"
+    independent_acceptance_requirement: >
+      Required, after engineering acceptance succeeds, per the completion checklist.
+      C1-GAP-0005 stays INDEPENDENT_VALIDATION_PENDING until independent acceptance with
+      evidence; production acceptance needs production evidence after Lane A completes.
 
   - id: "FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001"
     title: "FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001 — Governance asset portal-origin projection: strip operator email fields from governance asset responses for portal-origin requests (RF-001 MEDIUM corrective)"
@@ -412,7 +574,7 @@ execution_lanes:
         C2.3C stays NOT authorized.
     - id: "B"
       name: "Customer One engineering in isolated synthetic environments"
-      items: ["FG-C1-CUSTOMER-REMEDIATION-LOOP-001"]
+      items: ["FG-C1-CUSTOMER-REMEDIATION-LOOP-001", "FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001"]
       allocation: "70% planning preference"
       boundary: >
         The work uses isolated worktrees and environments, disposable databases and

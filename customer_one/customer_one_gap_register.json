@@ -383,7 +383,7 @@
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-CUSTOMER-REMEDIATION-LOOP-001",
       "assigned_pr": "#992",
-      "status": "PR_OPEN",
+      "status": "INDEPENDENT_VALIDATION_PENDING",
       "independent_acceptance_status": "NOT_STARTED",
       "independent_acceptance_evidence": [],
       "production_evidence": [],
@@ -440,8 +440,12 @@
       "production_acceptance_status": "NOT_STARTED",
       "remaining_limitations": [
         "Production BFF credential role NOT_VERIFIED",
-        "Founder-authorized 2026-12-12 for local synthetic implementation only (execution Lane B); merge waits on the C1-GAP-0002 independent acceptance decision; production activation waits on Lane A (C1-01) and the production BFF credential check"
-      ]
+        "Implementation merged 2026-12-12 as #992 (35aba28ef, tree 33be52863 equal to the CI-verified head 58368b50b) on the founder instruction to merge, after #993 recorded the C1-GAP-0002 acceptance. Engineering acceptance NOT MET: weighted 9.640 against the mandatory 9.700 (functional and testing floors not met). No founder exception to the 9.700 bar is recorded; the merge is recorded as an engineering governance deviation (FG-C1-I4-MERGE-DEVIATION-001)",
+        "Canonical acceptance criteria not yet met: customer evidence FILE attachment (structured text and references only today) and a recorded synthetic browser walkthrough; both are I-4.1 closeout scope (FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001, authorized by FDR-C1-POST-I4-RECON D-6/D-7 effective on merge; not implemented)",
+        "Status INDEPENDENT_VALIDATION_PENDING per the I-4 authority (merging moves the gap to independent validation; same convention as I-1, I-2 and I-3). Independent acceptance NOT_STARTED; independent validation is not expected to begin before the I-4 engineering closeout meets 9.700",
+        "Production activation waits on Lane A (C1-01), the production BFF credential check, I-14 (RF-001) and V-2/C1-09. No production core deployment is recorded for 35aba28ef (GitHub deployment records show only Railway frostgate-core/dev for core; whether that environment applied 0220 is NOT_VERIFIED; production database state NOT_VERIFIED). The merge triggered automated Vercel production builds of the portal (app.frostgate.ai) and console (console.frostgate.ai, api.frostgate.ai); the remediation panels are live there but their core routes are not deployed to production (fail closed); this is recorded, not authorized activation"
+      ],
+      "merged_sha": "35aba28efcab4131f2228b85d5297545c8ce050e"
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",
