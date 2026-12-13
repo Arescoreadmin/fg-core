@@ -11,11 +11,12 @@ CLOSEOUT-001):
 * the authoritative SHA-256 is always computed by the server from the received
   bytes; a client digest is only ever compared, in constant time;
 * declared content types are normalized before any allowlist comparison;
-* bytes are written and read only through :class:`LocalArtifactStore`, the
-  single store implementation. Callers keep the opaque ``storage_key`` it
-  returns, so a durable object store can replace it without touching them.
-  Durable production storage is a production activation prerequisite and is
-  NOT provisioned here (artifacts live under ``FG_ARTIFACTS_DIR``).
+* both workflows use the same filesystem layout and path authority.
+  Remediation attachments use :class:`LocalArtifactStore` for atomic writes
+  and bounded reads; operator uploads retain their existing path-based write
+  behavior through the extracted path helper. Durable production storage is
+  an activation prerequisite and is NOT provisioned here (artifacts live
+  under ``FG_ARTIFACTS_DIR``).
 
 Callers own authorization, the allowlists and their audit events.
 """

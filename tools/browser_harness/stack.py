@@ -196,6 +196,9 @@ def main() -> int:
         ]
         member = _portal_member(pg, tenant, eid, args.member_role)
         platform_key = _platform_gateway_key(pg, tenant)
+        # Only this disposable child process receives the freshly issued key;
+        # canonical startup validation sees the same distinct credential as the BFF.
+        os.environ["FG_PLATFORM_ADMIN_KEY"] = platform_key
         operators = args.operator or ["auth0|harness-verifier", "auth0|harness-closer"]
         for subject in operators:
             _operator_human(pg, tenant, subject, args.operator_role)

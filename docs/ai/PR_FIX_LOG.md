@@ -27437,3 +27437,9 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   inherited offline simulation evidence because its source-tree fingerprint was
   stale. Regenerated through the canonical zero-cost simulation runner; no gate
   suppression, hand-edited score or production claim.
+
+- **Canonical reuse precision:** the shared intake module documents the actual
+  boundary: both workflows share artifact/path/digest primitives; operator
+  uploads retain their existing path-based writes while remediation uses the
+  atomic filesystem wrapper. The synthetic browser core receives its freshly
+  issued canonical gateway credential before final startup validation.
