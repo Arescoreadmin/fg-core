@@ -622,6 +622,8 @@ def test_evidence_references_in_signed_body_retrieve_nothing(release):
             f"{BASE}/{eid}/scan-jobs/{ref}",
             f"/portal/governance/evidence/{ref}",
             f"/portal/remediation/tasks/{ref}/evidence",
+            # I-14 (RF-001): the governance asset surface is portal-reachable.
+            f"/governance/assets/{ref}",
         ]
     probes += [
         f"{BASE}/{eid}/scan-results",

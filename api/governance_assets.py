@@ -5,6 +5,8 @@ OAuth apps, agents, copilots, automations, data flows, and their relationships.
 
 All tenant resolution is auth-context-only — never from request body.
 All mutations emit tamper-evident chained audit events.
+Portal-origin (customer) reads receive an explicit permitted-field projection
+that never carries operator or owner identities (RF-001, I-14).
 
 Scopes:
   governance:read   — list, get, versions, owners, attestations, risk, blast-radius
@@ -16,7 +18,7 @@ Scopes:
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -26,6 +28,7 @@ from sqlalchemy.orm import Session
 from api.auth_scopes.resolution import require_scopes
 from api.db_models_governance_assets import GaAssetOwner
 from api.deps import auth_ctx_db_session
+from api.field_assessment import _is_portal_origin
 from services.governance_asset_registry import registry
 from services.governance_asset_registry.audit import verify_asset_audit_chain
 from services.governance_asset_registry.continuity import (
@@ -283,6 +286,152 @@ class ContinuityGapsResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+# ---------------------------------------------------------------------------
+# Customer (portal-origin) projection — FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001
+# ---------------------------------------------------------------------------
+#
+# RF-001: operator and owner identities (``created_by_email``, ``owner_email``,
+# ``assigned_by_email``, ``bound_by_email``) are never serialized to a
+# portal-origin request.  Portal origin is decided by the canonical
+# ``api.field_assessment._is_portal_origin``.  Each customer model below is the
+# explicit permitted-field list for its operator model: the projection copies
+# only the fields the customer model declares, and ``extra="forbid"`` fails
+# closed on drift.  Tenant resolution, authorization and the stored records are
+# unchanged; this is a response projection only.
+
+CUSTOMER_WITHHELD_FIELDS = frozenset(
+    {"created_by_email", "owner_email", "assigned_by_email", "bound_by_email"}
+)
+
+
+class _CustomerModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class CustomerAssetResponse(_CustomerModel):
+    asset_id: str
+    tenant_id: str
+    asset_type: str
+    asset_name: str
+    name: str
+    description: str | None
+    status: str
+    risk_tier: str
+    risk_score: int
+    discovery_source: str
+    external_id: str | None
+    metadata: dict[str, Any]
+    current_version_hash: str | None
+    schema_version: str
+    created_at: str
+    updated_at: str
+    last_attested_at: str | None = None
+    next_attestation_due: str | None = None
+
+
+class CustomerAssetVersionResponse(_CustomerModel):
+    version_id: str
+    asset_id: str
+    tenant_id: str
+    version_seq: int
+    version_hash: str
+    parent_hash: str | None
+    version_payload: dict[str, Any]
+    created_at: str
+    chain_signature: str | None
+    key_id: str | None
+
+
+class CustomerOwnerResponse(_CustomerModel):
+    ownership_id: str
+    asset_id: str
+    tenant_id: str
+    owner_role: str
+    attestation_interval_days: int
+    last_attested_at: str | None
+    next_attestation_due_at: str | None
+    assigned_at: str
+
+
+class CustomerAttestationResponse(_CustomerModel):
+    attestation_id: str
+    asset_id: str
+    tenant_id: str
+    attestation_type: str
+    attested_version_hash: str
+    statement: str
+    attestation_hash: str
+    chain_signature: str | None
+    status: str
+    due_at: str | None
+    completed_at: str | None
+    notes: str | None
+    schema_version: str
+    created_at: str
+
+
+class CustomerRelationshipResponse(_CustomerModel):
+    relationship_id: str
+    tenant_id: str
+    source_asset_id: str
+    target_asset_id: str
+    relationship_type: str
+    data_classification: str
+    transfer_volume_tier: str
+    is_declared: bool
+    metadata: dict[str, Any]
+    created_at: str
+
+
+class CustomerPolicyBindingResponse(_CustomerModel):
+    binding_id: str
+    asset_id: str
+    tenant_id: str
+    policy_type: str
+    policy_ref: str
+    policy_version_hash: str
+    status: str
+    bound_at: str
+    effective_from: str | None
+    effective_until: str | None
+
+
+# Operator model -> customer model (the permitted-field list).
+CUSTOMER_PROJECTIONS: dict[type[BaseModel], type[_CustomerModel]] = {
+    AssetResponse: CustomerAssetResponse,
+    AssetVersionResponse: CustomerAssetVersionResponse,
+    OwnerResponse: CustomerOwnerResponse,
+    AttestationResponse: CustomerAttestationResponse,
+    RelationshipResponse: CustomerRelationshipResponse,
+    PolicyBindingResponse: CustomerPolicyBindingResponse,
+}
+
+for _op_model, _cust_model in CUSTOMER_PROJECTIONS.items():
+    _cust_fields = set(_cust_model.model_fields)
+    if _cust_fields & CUSTOMER_WITHHELD_FIELDS or not _cust_fields <= set(
+        _op_model.model_fields
+    ):
+        raise RuntimeError(
+            f"governance asset customer projection invalid: {_cust_model.__name__}"
+        )
+
+
+def _customer_view(out: BaseModel) -> _CustomerModel:
+    """Explicit permitted-field projection of one operator response."""
+    model = CUSTOMER_PROJECTIONS[type(out)]
+    data = out.model_dump()
+    return model.model_validate({name: data[name] for name in model.model_fields})
+
+
+def _for_caller(request: Request, out: Any) -> Any:
+    """Operator view unchanged; portal origin gets the customer projection."""
+    if not _is_portal_origin(request):
+        return out
+    if isinstance(out, list):
+        return [_customer_view(o) for o in out]
+    return _customer_view(out)
 
 
 # ---------------------------------------------------------------------------
@@ -550,7 +699,7 @@ def create_asset(
 
 @router.get(
     "",
-    response_model=list[AssetResponse],
+    response_model=Union[list[AssetResponse], list[CustomerAssetResponse]],
     dependencies=[Depends(require_scopes("governance:read"))],
 )
 def list_assets(
@@ -562,7 +711,7 @@ def list_assets(
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: Session = Depends(auth_ctx_db_session),
-) -> list[AssetResponse]:
+) -> list[AssetResponse] | list[CustomerAssetResponse]:
     tenant_id = _resolve_caller_tenant(request)
     assets = registry.list_assets(
         db,
@@ -594,26 +743,26 @@ def list_assets(
         )
         for o in rows:
             owners.setdefault(o.asset_id, o)
-    return [_asset_out(a, owners.get(a.asset_id)) for a in assets]
+    return _for_caller(request, [_asset_out(a, owners.get(a.asset_id)) for a in assets])
 
 
 @router.get(
     "/{asset_id}",
-    response_model=AssetResponse,
+    response_model=Union[AssetResponse, CustomerAssetResponse],
     dependencies=[Depends(require_scopes("governance:read"))],
 )
 def get_asset(
     asset_id: str,
     request: Request,
     db: Session = Depends(auth_ctx_db_session),
-) -> AssetResponse:
+) -> AssetResponse | CustomerAssetResponse:
     tenant_id = _resolve_caller_tenant(request)
     asset = registry.get_asset(db, tenant_id=tenant_id, asset_id=asset_id)
     if asset is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="asset not found"
         )
-    return _asset_out(asset)
+    return _for_caller(request, _asset_out(asset))
 
 
 @router.patch(
@@ -685,22 +834,24 @@ def decommission_asset(
 
 @router.get(
     "/{asset_id}/versions",
-    response_model=list[AssetVersionResponse],
+    response_model=Union[
+        list[AssetVersionResponse], list[CustomerAssetVersionResponse]
+    ],
     dependencies=[Depends(require_scopes("governance:read"))],
 )
 def list_versions(
     asset_id: str,
     request: Request,
     db: Session = Depends(auth_ctx_db_session),
-) -> list[AssetVersionResponse]:
+) -> list[AssetVersionResponse] | list[CustomerAssetVersionResponse]:
     tenant_id = _resolve_caller_tenant(request)
     versions = registry.list_versions(db, tenant_id=tenant_id, asset_id=asset_id)
-    return [_version_out(v) for v in versions]
+    return _for_caller(request, [_version_out(v) for v in versions])
 
 
 @router.get(
     "/{asset_id}/versions/{version_hash}",
-    response_model=AssetVersionResponse,
+    response_model=Union[AssetVersionResponse, CustomerAssetVersionResponse],
     dependencies=[Depends(require_scopes("governance:read"))],
 )
 def get_version(
@@ -708,7 +859,7 @@ def get_version(
     version_hash: str,
     request: Request,
     db: Session = Depends(auth_ctx_db_session),
-) -> AssetVersionResponse:
+) -> AssetVersionResponse | CustomerAssetVersionResponse:
     tenant_id = _resolve_caller_tenant(request)
     version = registry.get_version_by_hash(
         db, tenant_id=tenant_id, version_hash=version_hash
@@ -717,7 +868,7 @@ def get_version(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="version not found"
         )
-    return _version_out(version)
+    return _for_caller(request, _version_out(version))
 
 
 # ---------------------------------------------------------------------------
@@ -786,17 +937,17 @@ def remove_owner(
 
 @router.get(
     "/{asset_id}/owners",
-    response_model=list[OwnerResponse],
+    response_model=Union[list[OwnerResponse], list[CustomerOwnerResponse]],
     dependencies=[Depends(require_scopes("governance:read"))],
 )
 def list_owners(
     asset_id: str,
     request: Request,
     db: Session = Depends(auth_ctx_db_session),
-) -> list[OwnerResponse]:
+) -> list[OwnerResponse] | list[CustomerOwnerResponse]:
     tenant_id = _resolve_caller_tenant(request)
     owners = registry.list_owners(db, tenant_id=tenant_id, asset_id=asset_id)
-    return [_owner_out(o) for o in owners]
+    return _for_caller(request, [_owner_out(o) for o in owners])
 
 
 # ---------------------------------------------------------------------------
@@ -839,19 +990,19 @@ def submit_attestation(
 
 @router.get(
     "/{asset_id}/attestations",
-    response_model=list[AttestationResponse],
+    response_model=Union[list[AttestationResponse], list[CustomerAttestationResponse]],
     dependencies=[Depends(require_scopes("governance:read"))],
 )
 def list_attestations(
     asset_id: str,
     request: Request,
     db: Session = Depends(auth_ctx_db_session),
-) -> list[AttestationResponse]:
+) -> list[AttestationResponse] | list[CustomerAttestationResponse]:
     tenant_id = _resolve_caller_tenant(request)
     attestations = registry.list_attestations(
         db, tenant_id=tenant_id, asset_id=asset_id
     )
-    return [_attestation_out(a) for a in attestations]
+    return _for_caller(request, [_attestation_out(a) for a in attestations])
 
 
 # ---------------------------------------------------------------------------
@@ -896,17 +1047,19 @@ def create_relationship(
 
 @router.get(
     "/{asset_id}/relationships",
-    response_model=list[RelationshipResponse],
+    response_model=Union[
+        list[RelationshipResponse], list[CustomerRelationshipResponse]
+    ],
     dependencies=[Depends(require_scopes("governance:read"))],
 )
 def list_relationships(
     asset_id: str,
     request: Request,
     db: Session = Depends(auth_ctx_db_session),
-) -> list[RelationshipResponse]:
+) -> list[RelationshipResponse] | list[CustomerRelationshipResponse]:
     tenant_id = _resolve_caller_tenant(request)
     rels = registry.list_relationships(db, tenant_id=tenant_id, asset_id=asset_id)
-    return [_rel_out(r) for r in rels]
+    return _for_caller(request, [_rel_out(r) for r in rels])
 
 
 # ---------------------------------------------------------------------------
@@ -998,17 +1151,19 @@ def bind_policy(
 
 @router.get(
     "/{asset_id}/policies",
-    response_model=list[PolicyBindingResponse],
+    response_model=Union[
+        list[PolicyBindingResponse], list[CustomerPolicyBindingResponse]
+    ],
     dependencies=[Depends(require_scopes("governance:read"))],
 )
 def list_policy_bindings(
     asset_id: str,
     request: Request,
     db: Session = Depends(auth_ctx_db_session),
-) -> list[PolicyBindingResponse]:
+) -> list[PolicyBindingResponse] | list[CustomerPolicyBindingResponse]:
     tenant_id = _resolve_caller_tenant(request)
     bindings = registry.list_policy_bindings(db, tenant_id=tenant_id, asset_id=asset_id)
-    return [_policy_out(b) for b in bindings]
+    return _for_caller(request, [_policy_out(b) for b in bindings])
 
 
 # ---------------------------------------------------------------------------
