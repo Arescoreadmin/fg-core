@@ -13216,6 +13216,327 @@
         "title": "CreditNoteCreateRequest",
         "type": "object"
       },
+      "CustomerAssetResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "asset_name": {
+            "title": "Asset Name",
+            "type": "string"
+          },
+          "asset_type": {
+            "title": "Asset Type",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "current_version_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Version Hash"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "discovery_source": {
+            "title": "Discovery Source",
+            "type": "string"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "last_attested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attested At"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_attestation_due": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Attestation Due"
+          },
+          "risk_score": {
+            "title": "Risk Score",
+            "type": "integer"
+          },
+          "risk_tier": {
+            "title": "Risk Tier",
+            "type": "string"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset_id",
+          "tenant_id",
+          "asset_type",
+          "asset_name",
+          "name",
+          "description",
+          "status",
+          "risk_tier",
+          "risk_score",
+          "discovery_source",
+          "external_id",
+          "metadata",
+          "current_version_hash",
+          "schema_version",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CustomerAssetResponse",
+        "type": "object"
+      },
+      "CustomerAssetVersionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "chain_signature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chain Signature"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          },
+          "parent_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Hash"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "version_hash": {
+            "title": "Version Hash",
+            "type": "string"
+          },
+          "version_id": {
+            "title": "Version Id",
+            "type": "string"
+          },
+          "version_payload": {
+            "additionalProperties": true,
+            "title": "Version Payload",
+            "type": "object"
+          },
+          "version_seq": {
+            "title": "Version Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version_id",
+          "asset_id",
+          "tenant_id",
+          "version_seq",
+          "version_hash",
+          "parent_hash",
+          "version_payload",
+          "created_at",
+          "chain_signature",
+          "key_id"
+        ],
+        "title": "CustomerAssetVersionResponse",
+        "type": "object"
+      },
+      "CustomerAttestationResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "attestation_hash": {
+            "title": "Attestation Hash",
+            "type": "string"
+          },
+          "attestation_id": {
+            "title": "Attestation Id",
+            "type": "string"
+          },
+          "attestation_type": {
+            "title": "Attestation Type",
+            "type": "string"
+          },
+          "attested_version_hash": {
+            "title": "Attested Version Hash",
+            "type": "string"
+          },
+          "chain_signature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chain Signature"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "attestation_id",
+          "asset_id",
+          "tenant_id",
+          "attestation_type",
+          "attested_version_hash",
+          "statement",
+          "attestation_hash",
+          "chain_signature",
+          "status",
+          "due_at",
+          "completed_at",
+          "notes",
+          "schema_version",
+          "created_at"
+        ],
+        "title": "CustomerAttestationResponse",
+        "type": "object"
+      },
       "CustomerAuthorizationDecisionBody": {
         "additionalProperties": false,
         "description": "Approval carries NO identity fields \u2014 approver comes from auth context.",
@@ -13731,6 +14052,202 @@
           "disclosure"
         ],
         "title": "CustomerFindingList",
+        "type": "object"
+      },
+      "CustomerOwnerResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "assigned_at": {
+            "title": "Assigned At",
+            "type": "string"
+          },
+          "attestation_interval_days": {
+            "title": "Attestation Interval Days",
+            "type": "integer"
+          },
+          "last_attested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attested At"
+          },
+          "next_attestation_due_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Attestation Due At"
+          },
+          "owner_role": {
+            "title": "Owner Role",
+            "type": "string"
+          },
+          "ownership_id": {
+            "title": "Ownership Id",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ownership_id",
+          "asset_id",
+          "tenant_id",
+          "owner_role",
+          "attestation_interval_days",
+          "last_attested_at",
+          "next_attestation_due_at",
+          "assigned_at"
+        ],
+        "title": "CustomerOwnerResponse",
+        "type": "object"
+      },
+      "CustomerPolicyBindingResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "binding_id": {
+            "title": "Binding Id",
+            "type": "string"
+          },
+          "bound_at": {
+            "title": "Bound At",
+            "type": "string"
+          },
+          "effective_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective From"
+          },
+          "effective_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Until"
+          },
+          "policy_ref": {
+            "title": "Policy Ref",
+            "type": "string"
+          },
+          "policy_type": {
+            "title": "Policy Type",
+            "type": "string"
+          },
+          "policy_version_hash": {
+            "title": "Policy Version Hash",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "binding_id",
+          "asset_id",
+          "tenant_id",
+          "policy_type",
+          "policy_ref",
+          "policy_version_hash",
+          "status",
+          "bound_at",
+          "effective_from",
+          "effective_until"
+        ],
+        "title": "CustomerPolicyBindingResponse",
+        "type": "object"
+      },
+      "CustomerRelationshipResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "data_classification": {
+            "title": "Data Classification",
+            "type": "string"
+          },
+          "is_declared": {
+            "title": "Is Declared",
+            "type": "boolean"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "relationship_id": {
+            "title": "Relationship Id",
+            "type": "string"
+          },
+          "relationship_type": {
+            "title": "Relationship Type",
+            "type": "string"
+          },
+          "source_asset_id": {
+            "title": "Source Asset Id",
+            "type": "string"
+          },
+          "target_asset_id": {
+            "title": "Target Asset Id",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "transfer_volume_tier": {
+            "title": "Transfer Volume Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "relationship_id",
+          "tenant_id",
+          "source_asset_id",
+          "target_asset_id",
+          "relationship_type",
+          "data_classification",
+          "transfer_volume_tier",
+          "is_declared",
+          "metadata",
+          "created_at"
+        ],
+        "title": "CustomerRelationshipResponse",
         "type": "object"
       },
       "CustomerRoadmap": {
@@ -99469,11 +99986,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/AssetResponse"
-                  },
-                  "title": "Response List Assets Governance Assets Get",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/AssetResponse"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/CustomerAssetResponse"
+                      },
+                      "type": "array"
+                    }
+                  ],
+                  "title": "Response List Assets Governance Assets Get"
                 }
               }
             },
@@ -99850,7 +100377,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AssetResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AssetResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CustomerAssetResponse"
+                    }
+                  ],
+                  "title": "Response Get Asset Governance Assets  Asset Id  Get"
                 }
               }
             },
@@ -99974,11 +100509,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/api__governance_assets__AttestationResponse"
-                  },
-                  "title": "Response List Attestations Governance Assets  Asset Id  Attestations Get",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/api__governance_assets__AttestationResponse"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/CustomerAttestationResponse"
+                      },
+                      "type": "array"
+                    }
+                  ],
+                  "title": "Response List Attestations Governance Assets  Asset Id  Attestations Get"
                 }
               }
             },
@@ -100242,11 +100787,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/OwnerResponse"
-                  },
-                  "title": "Response List Owners Governance Assets  Asset Id  Owners Get",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/OwnerResponse"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/CustomerOwnerResponse"
+                      },
+                      "type": "array"
+                    }
+                  ],
+                  "title": "Response List Owners Governance Assets  Asset Id  Owners Get"
                 }
               }
             },
@@ -100430,11 +100985,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/PolicyBindingResponse"
-                  },
-                  "title": "Response List Policy Bindings Governance Assets  Asset Id  Policies Get",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/PolicyBindingResponse"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/CustomerPolicyBindingResponse"
+                      },
+                      "type": "array"
+                    }
+                  ],
+                  "title": "Response List Policy Bindings Governance Assets  Asset Id  Policies Get"
                 }
               }
             },
@@ -100558,11 +101123,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/RelationshipResponse"
-                  },
-                  "title": "Response List Relationships Governance Assets  Asset Id  Relationships Get",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/RelationshipResponse"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/CustomerRelationshipResponse"
+                      },
+                      "type": "array"
+                    }
+                  ],
+                  "title": "Response List Relationships Governance Assets  Asset Id  Relationships Get"
                 }
               }
             },
@@ -100802,11 +101377,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/AssetVersionResponse"
-                  },
-                  "title": "Response List Versions Governance Assets  Asset Id  Versions Get",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/AssetVersionResponse"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/CustomerAssetVersionResponse"
+                      },
+                      "type": "array"
+                    }
+                  ],
+                  "title": "Response List Versions Governance Assets  Asset Id  Versions Get"
                 }
               }
             },
@@ -100873,7 +101458,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AssetVersionResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AssetVersionResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CustomerAssetVersionResponse"
+                    }
+                  ],
+                  "title": "Response Get Version Governance Assets  Asset Id  Versions  Version Hash  Get"
                 }
               }
             },
