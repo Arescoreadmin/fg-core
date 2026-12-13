@@ -14,7 +14,6 @@ Security invariants:
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import logging
 import os
@@ -25,7 +24,6 @@ import uuid as _uuid_module
 from dataclasses import dataclass
 from types import SimpleNamespace
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Literal, Mapping, Union, cast
 
 from fastapi import (
@@ -60,6 +58,7 @@ from api.actor_context import ActorContext
 from api.deps import auth_ctx_db_session
 from api.error_contracts import api_error
 from services.field_assessment.evidence_provenance import create_evidence_provenance
+from services.field_assessment import artifact_intake as _artifact_intake
 from services.field_assessment.audit import (
     audit_atomicity_svc,
     emit_engagement_audit_event,
@@ -14706,42 +14705,16 @@ _ALLOWED_ARTIFACT_MIME_TYPES: dict[str, frozenset[str]] = {
     ),
 }
 
-_MIME_SUFFIX: dict[str, str] = {
-    "application/pdf": ".pdf",
-    "text/plain": ".txt",
-    "text/csv": ".csv",
-    "application/json": ".json",
-    "application/zip": ".zip",
-    "audio/wav": ".wav",
-    "audio/x-wav": ".wav",
-    "audio/mpeg": ".mp3",
-    "audio/mp4": ".m4a",
-    "audio/ogg": ".ogg",
-    "audio/webm": ".webm",
-    "application/msword": ".doc",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
-}
-
-
-def _file_sha256(data: bytes) -> str:
-    """SHA-256 of raw bytes. Always computed server-side."""
-    return hashlib.sha256(data).hexdigest()
-
-
-def _digests_match(server_hex: str, client_hex: str) -> bool:
-    """Constant-time comparison of hex digests to prevent timing attacks."""
-    return hmac.compare_digest(server_hex.lower(), client_hex.lower())
-
-
-def _artifact_store_path(artifact_id: str, suffix: str) -> Path:
-    """Return the filesystem path for a stored artifact file.
-
-    Reads FG_ARTIFACTS_DIR at call time so tests can monkeypatch the env var.
-    """
-    base = Path(os.environ.get("FG_ARTIFACTS_DIR", "artifacts")) / "evidence_files"
-    base.mkdir(parents=True, exist_ok=True)
-    return base / f"{artifact_id}{suffix}"
+# Shared intake primitives (server SHA-256, constant-time comparison, the
+# artifact byte store) live in services.field_assessment.artifact_intake, the
+# one implementation also used by governed customer remediation attachments
+# (FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001). The names below are unchanged.
+_MIME_SUFFIX: dict[str, str] = _artifact_intake.MIME_SUFFIX
+_file_sha256 = _artifact_intake.file_sha256
+_digests_match = _artifact_intake.digests_match
+_artifact_store_path = _artifact_intake.artifact_store_path
+# Governed customer remediation attachments (migration 0221 classification).
+_REMEDIATION_ATTACHMENT_ARTIFACT_TYPE = "remediation_evidence"
 
 
 # ---------------------------------------------------------------------------
@@ -15096,7 +15069,14 @@ def get_artifact_route(
         )
     ).scalar_one_or_none()
 
-    if artifact is None:
+    # FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001: a customer remediation
+    # attachment is served only through its remediation (its verifier or the
+    # engagement's named members), never through this generic route.
+    governed = (
+        artifact is not None
+        and artifact.artifact_type == _REMEDIATION_ATTACHMENT_ARTIFACT_TYPE
+    )
+    if artifact is None or governed:
         emit_engagement_audit_event(
             db,
             tenant_id=tenant_id,
@@ -15104,7 +15084,12 @@ def get_artifact_route(
             event_type="artifact.access_denied",
             actor=actor,
             reason_code="ARTIFACT_NOT_FOUND",
-            payload={"artifact_id": artifact_id, "reason": "not_found"},
+            payload={
+                "artifact_id": artifact_id,
+                "reason": "governed_remediation_attachment"
+                if governed
+                else "not_found",
+            },
         )
         db.commit()
         raise HTTPException(

@@ -848,6 +848,26 @@ export interface RemediationDetail {
   ledger_integrity: 'VERIFIED' | 'FAILED';
   ledger_problems: string[];
   events: RemediationLedgerEvent[];
+  /** FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001: integrity re-derived from stored bytes. */
+  attachments?: RemediationAttachment[];
+}
+
+export type RemediationAttachmentIntegrity =
+  | 'BYTES_MATCH'
+  | 'RECORD_MISSING'
+  | 'RECORD_MISMATCH'
+  | 'BYTES_UNAVAILABLE'
+  | 'BYTES_MISMATCH'
+  | 'NOT_CHECKED';
+
+export interface RemediationAttachment {
+  evidence_event_id: string;
+  artifact_id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  integrity: RemediationAttachmentIntegrity;
 }
 
 export interface RemediationDecisionInput {
@@ -1050,6 +1070,12 @@ export const fieldAssessmentApi = {
       body: JSON.stringify(body),
       headers: { 'Idempotency-Key': idempotencyKey },
     });
+  },
+
+  /** Verifier-only download of a customer attachment (named human; core re-verifies the bytes). */
+  downloadRemediationAttachment(engagementId: string, remediationId: string, artifactId: string): Promise<Blob> {
+    const path = `/engagements/${engagementId}/remediation-queue/${remediationId}/attachments/${artifactId}`;
+    return requestBlob(_tenantId ? `${path}?tenant_id=${encodeURIComponent(_tenantId)}` : path);
   },
 
   closeRemediation(engagementId: string, remediationId: string, decisionReason: string, idempotencyKey: string): Promise<RemediationDetail> {

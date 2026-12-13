@@ -33,6 +33,7 @@
 | Portal | `apps/portal/package-lock.json` | Vercel `npm install`; Makefile `portal-deps`; CI `npm ci` | Production is not built from it (§4.1). |
 | Web | `apps/web/package-lock.json` | Vercel (default detection), CI `npm ci` | Production is a 2026-05-29 CLI upload, not this lockfile. |
 | Root tooling | `package-lock.json` | Only `markdownlint-cli` (devDependency) | Never shipped. |
+| Browser harness | `tools/browser_harness/package-lock.json` | Only `@playwright/test` 1.61.1 (devDependency; Apache-2.0); installed by hand for the local synthetic harness (FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001) | Never shipped; no Vercel project, Dockerfile or CI job installs it. |
 | Agent | `agent/requirements.txt` | `agent/Dockerfile` only | Not in `release-images.yml` or `docker-compose.yml`, so no repo-managed deployment. |
 | Python platform | `requirements.txt`, `requirements-shared.txt`, `constraints.txt` | API images (Railway `frostgate-core`) | No open Dependabot alerts. The `pip-audit` gate from #786 applies. |
 

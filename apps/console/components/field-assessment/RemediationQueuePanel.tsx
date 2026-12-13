@@ -11,6 +11,11 @@
  * verification start and decision (evidence.review, named human) and governed
  * closure (finding.close, a different named human). Core enforces every rule;
  * this panel only presents them. Broader console completeness is I-8.
+ *
+ * FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001 (I-4.1): customer attachments are
+ * listed per evidence submission with their integrity (re-derived by core
+ * from the stored bytes); the verifier opens them through the console BFF as
+ * a named human. Decision logic lives in lib/remediationQueueModel.ts.
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -23,6 +28,13 @@ import {
   type RemediationDetail,
   type RemediationQueueItem,
 } from '@/lib/fieldAssessmentApi';
+import {
+  attachmentsFor,
+  decisionCheck,
+  downloadErrorMessage,
+  integrityLabel,
+  stepControls,
+} from '@/lib/remediationQueueModel';
 
 const STATES = ['', 'READY_FOR_REVIEW', 'VERIFYING', 'APPROVED', 'IN_PROGRESS', 'ASSIGNED', 'OPEN', 'COMPLETED'];
 const METHODS: RemediationDecisionInput['method'][] = [
@@ -104,6 +116,31 @@ export function RemediationQueuePanel({ engagementId }: { engagementId: string }
   };
 
   const evidence = (selected?.events ?? []).filter((e) => e.event_type === 'EVIDENCE_SUBMITTED');
+  const steps = stepControls(selected?.task_state ?? '');
+  const check = decisionCheck({ outcome, rationale, cited, attachments: selected?.attachments });
+
+  const download = async (artifactId: string, filename: string) => {
+    if (!selected) return;
+    setError(null);
+    try {
+      const blob = await fieldAssessmentApi.downloadRemediationAttachment(
+        engagementId,
+        selected.remediation_id,
+        artifactId,
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.rel = 'noopener';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) {
+      setError(
+        e instanceof FieldAssessmentApiError ? downloadErrorMessage(e.status, e.code) : 'Request failed',
+      );
+    }
+  };
 
   return (
     <div className="space-y-4" aria-label="remediation-queue">
@@ -171,11 +208,40 @@ export function RemediationQueuePanel({ engagementId }: { engagementId: string }
                   </pre>
                 )}
                 <p className="font-mono text-[10px] text-muted">sha256 {ev.content_sha256}</p>
+                {attachmentsFor(selected.attachments, ev.event_id).length > 0 && (
+                  <ul className="mt-1 space-y-1" aria-label="customer-attachments">
+                    {attachmentsFor(selected.attachments, ev.event_id).map((a) => {
+                      const integrity = integrityLabel(a.integrity);
+                      return (
+                        <li key={a.artifact_id} className="flex flex-wrap items-center gap-2">
+                          <span className="text-foreground">{a.filename}</span>
+                          <span className="text-muted">{a.size_bytes} B</span>
+                          <span
+                            className={integrity.ok ? 'text-success' : 'text-danger'}
+                            data-integrity={a.integrity}
+                          >
+                            {integrity.label}
+                          </span>
+                          <span className="font-mono text-[10px] text-muted">sha256 {a.sha256}</span>
+                          {steps.attachmentsOpenable && integrity.ok && (
+                            <button
+                              type="button"
+                              className="underline text-foreground"
+                              onClick={() => download(a.artifact_id, a.filename)}
+                            >
+                              Open
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </li>
             ))}
           </ol>
 
-          {selected.task_state === 'READY_FOR_REVIEW' && (
+          {steps.canStart && (
             <Button
               disabled={busy}
               onClick={() =>
@@ -186,7 +252,7 @@ export function RemediationQueuePanel({ engagementId }: { engagementId: string }
             </Button>
           )}
 
-          {selected.task_state === 'VERIFYING' && (
+          {steps.canDecide && (
             <form
               className="space-y-2"
               onSubmit={(e) => {
@@ -265,13 +331,14 @@ export function RemediationQueuePanel({ engagementId }: { engagementId: string }
                 value={internalNotes}
                 onChange={(e) => setInternalNotes(e.target.value)}
               />
-              <Button type="submit" disabled={busy || !rationale.trim()}>
+              {!check.ok && rationale.trim() && <p className="text-xs text-warning">{check.reason}</p>}
+              <Button type="submit" disabled={busy || !check.ok}>
                 Record decision
               </Button>
             </form>
           )}
 
-          {selected.task_state === 'APPROVED' && (
+          {steps.canClose && (
             <form
               className="space-y-2"
               onSubmit={(e) => {

@@ -5502,6 +5502,37 @@
         "title": "BindPolicyRequest",
         "type": "object"
       },
+      "Body_submit_customer_remediation_evidence_attachments_route_field_assessment_engagements__engagement_id__remediation__finding_id__evidence_attachments_post": {
+        "properties": {
+          "evidence": {
+            "maxLength": 20000,
+            "title": "Evidence",
+            "type": "string"
+          },
+          "expected_sha256": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Expected Sha256",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "evidence",
+          "files"
+        ],
+        "title": "Body_submit_customer_remediation_evidence_attachments_route_field_assessment_engagements__engagement_id__remediation__finding_id__evidence_attachments_post",
+        "type": "object"
+      },
       "Body_upload_artifact_route_field_assessment_engagements__engagement_id__artifacts_upload_post": {
         "properties": {
           "artifact_type": {
@@ -86152,6 +86183,60 @@
         ]
       }
     },
+    "/field-assessment/engagements/{engagement_id}/remediation-queue/{remediation_id}/attachments/{artifact_id}": {
+      "get": {
+        "description": "A customer attachment, for the verifier of this remediation only (I-4.1).\n\nThe caller must be the named human who started its verification (the\ntask's reviewer). Bytes are re-verified against the ledger digest and the\nartifact record on every read; every access and denial is audited.",
+        "operationId": "download_remediation_attachment_for_verifier_route_field_assessment_engagements__engagement_id__remediation_queue__remediation_id__attachments__artifact_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "remediation_id",
+            "required": true,
+            "schema": {
+              "title": "Remediation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Remediation Attachment For Verifier Route",
+        "tags": [
+          "field-assessment-remediation"
+        ]
+      }
+    },
     "/field-assessment/engagements/{engagement_id}/remediation-queue/{remediation_id}/close": {
       "post": {
         "description": "Governed closure of an independently verified remediation.",
@@ -86479,6 +86564,60 @@
         ]
       }
     },
+    "/field-assessment/engagements/{engagement_id}/remediation/{finding_id}/attachments/{artifact_id}": {
+      "get": {
+        "description": "A file attached to this engagement's remediation evidence (I-4.1).\n\nAny named member of the engagement may read it while the finding is in\nthe RELEASED snapshot; the bytes are re-verified against the ledger\ndigest on every read and never rendered inline.",
+        "operationId": "download_customer_remediation_attachment_route_field_assessment_engagements__engagement_id__remediation__finding_id__attachments__artifact_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "title": "Finding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Customer Remediation Attachment Route",
+        "tags": [
+          "field-assessment-remediation"
+        ]
+      }
+    },
     "/field-assessment/engagements/{engagement_id}/remediation/{finding_id}/evidence": {
       "post": {
         "description": "Submit corrective-action evidence (an assertion with a recorded digest).",
@@ -86552,6 +86691,84 @@
           }
         },
         "summary": "Submit Customer Remediation Evidence Route",
+        "tags": [
+          "field-assessment-remediation"
+        ]
+      }
+    },
+    "/field-assessment/engagements/{engagement_id}/remediation/{finding_id}/evidence-attachments": {
+      "post": {
+        "description": "Submit corrective-action evidence with attached files (I-4.1).\n\nFG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001. NOT standalone: a tenant-scoped\ncomponent of the Field Assessment Engagement Substrate. Files are stored\nthrough the canonical artifact authority (server SHA-256, size and type\nlimits, rejection audit) and bound into the ledger event; they never\nbecome assessment evidence.",
+        "operationId": "submit_customer_remediation_evidence_attachments_route_field_assessment_engagements__engagement_id__remediation__finding_id__evidence_attachments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engagement_id",
+            "required": true,
+            "schema": {
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "title": "Finding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_submit_customer_remediation_evidence_attachments_route_field_assessment_engagements__engagement_id__remediation__finding_id__evidence_attachments_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Submit Customer Remediation Evidence Attachments Route Field Assessment Engagements  Engagement Id  Remediation  Finding Id  Evidence Attachments Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Customer Remediation Evidence Attachments Route",
         "tags": [
           "field-assessment-remediation"
         ]

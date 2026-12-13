@@ -61,6 +61,24 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+// FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001: multipart (attachments). The
+// browser sets the multipart boundary; no JSON Content-Type is forced.
+async function requestMultipart<T>(path: string, form: FormData, headers: Record<string, string>): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, { method: 'POST', body: form, headers, cache: 'no-store' });
+  if (!res.ok) {
+    let code = `HTTP_${res.status}`;
+    try {
+      const body = await res.json();
+      if (typeof body?.code === 'string') code = body.code;
+      else if (typeof body?.detail?.code === 'string') code = body.detail.code;
+    } catch {
+      // ignore parse errors
+    }
+    throw new PortalApiError(res.status, code, `API error ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
 async function requestBlob(path: string): Promise<Blob> {
   const res = await fetch(`${BASE}${path}`, { cache: 'no-store' });
   if (!res.ok) {
@@ -309,7 +327,7 @@ export interface RemediationPhaseFinding {
   remediation_hint: string | null;
   remediation_priority: number;
   effort_level: 'low' | 'medium' | 'high' | 'not_estimated';
-  nist_ai_rmf_mappings: string[];
+  nist_ai_rmf_mappings: Array<string | { framework?: string; control?: string }>;
   framework_mappings: string[];
   nist_controls_addressed: number;
 }
@@ -743,6 +761,27 @@ export const portalApi = {
         body: JSON.stringify(payload),
         headers: { 'Idempotency-Key': idempotencyKey },
       },
+    );
+  },
+
+  // FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001: evidence with attached files
+  // (multipart; core recomputes and binds each SHA-256) and their read-back.
+  submitRemediationEvidenceWithFiles(
+    engagementId: string,
+    findingId: string,
+    form: FormData,
+    idempotencyKey: string,
+  ): Promise<CustomerRemediationActionResult> {
+    return requestMultipart(
+      `/field-assessment/engagements/${engagementId}/remediation/${findingId}/evidence-attachments`,
+      form,
+      { 'Idempotency-Key': idempotencyKey },
+    );
+  },
+
+  downloadRemediationAttachment(engagementId: string, findingId: string, artifactId: string): Promise<Blob> {
+    return requestBlob(
+      `/field-assessment/engagements/${engagementId}/remediation/${findingId}/attachments/${artifactId}`,
     );
   },
 

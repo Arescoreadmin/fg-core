@@ -27409,3 +27409,26 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **Earlier fixes made while merging #992 (recorded here because the #992 entry predates them):** the 11 remediation routes now bind the tenant in their own handlers (plane registry); the program tests were reconciled with #991 and #993; the remediation test module isolates the in-process portal authentication rate limiter; the fg-fast collection hang guard was raised from 60s to 180s after two 60.05s CI timeouts.
 - **Open, not closed here:** I-4 9.640 and C2.3B 9.655 below 9.700; frontend production promotion governance; the S3-versus-filesystem artifact storage discrepancy; main full-suite status NOT_VERIFIED for `35aba28ef`; Railway development 0220 state unknown; independent and commercial acceptance.
 - **Not changed:** runtime code, migrations, contracts, dependencies, workflows, production configuration. Effective only on the founder-approved merge. Commercial gate NO_GO; production NOT_VERIFIED.
+
+## 2026-12-13 — feat(field-assessment): I-4.1 customer remediation evidence attachments and engineering closeout
+
+- **Authorization:** `FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001` in `next_sequence` (#994, FDR-C1-POST-I4-RECON D-6/D-7); `check_customer_one_roadmap.py --work-item FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001` → AUTHORIZED. Local synthetic implementation only.
+- **Gap addressed (not accepted):** the I-4 engineering deficiencies of C1-GAP-0005 (no customer evidence file attachment, no behavioural panel or browser evidence). C1-GAP-0005 stays INDEPENDENT_VALIDATION_PENDING.
+- **Design:**
+  - Files go through the canonical artifact authority (`fa_artifacts`, `remediation_evidence`, migration 0221). Intake primitives were extracted to `services/field_assessment/artifact_intake.py`; the operator upload route keeps its names (aliases) and behaviour (its 15 tests pass unchanged).
+  - Upload and ledger binding are one transaction: artifact ids derive from (tenant, remediation, idempotency key, position), so replays are recognised and bytes written by a request that does not commit are removed.
+  - Integrity is re-derived from stored bytes (ledger digest = artifact row = bytes) at every read and at the verification decision; a refusal is audited after the rollback.
+  - Migration 0221 replaces only CHECKs of `fa_artifacts` referencing `artifact_type` (conrelid-scoped) and forces RLS on `fa_artifacts` only.
+- **Behavioural frontend evidence:** decision logic extracted to `apps/portal/lib/remediationPanel.ts`, `apps/portal/lib/remediationAttachments.ts`, `apps/console/lib/remediationQueueModel.ts`, executed in Node tests (TypeScript transpiled by the apps' own `typescript`); the real portal and console BFF routes are executed with only external boundaries faked.
+- **Browser:** `tools/browser_harness/` runs core (restricted role, disposable PostgreSQL), portal and console dev servers and a Playwright spec of the full customer + verifier + closer lifecycle.
+- **Not done:** independent acceptance; production deployment, migration or storage; V-2 named-user OIDC acceptance.
+
+- **Takeover review corrections:** enforce file count before reading upload streams
+  and a cumulative byte budget; reject attachment downloads when the remediation
+  ledger chain fails integrity verification, with a recorded refusal audit.
+  PostgreSQL lifecycle regression also preserves existing artifact legal holds
+  and retention metadata across replay, reads, verification and closure.
+- **Harness boundary:** synthetic Auth.js issuer configuration is explicit. Session
+  issuance replaces OIDC sign-in; seeded qualification uses the existing test
+  helper, so this demonstrates remediation lifecycle behavior and does not close
+  V-2 or prove production result-truth qualification.

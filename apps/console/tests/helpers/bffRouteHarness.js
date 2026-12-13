@@ -358,13 +358,15 @@ function createHarness(options = {}) {
       if (typeof handler !== 'function') throw new Error(`route exports no ${method} handler`);
       const response = await handler(request, { params: Promise.resolve({ path: segments }) });
       let json = null;
-      const text = await response.text();
+      // Bytes first (binary relays must be byte-exact), then the text view.
+      const bytes = Buffer.from(await response.arrayBuffer());
+      const text = bytes.toString('utf8');
       try {
         json = JSON.parse(text);
       } catch {
         json = null;
       }
-      return { status: response.status, json, text, headers: response.headers };
+      return { status: response.status, json, text, bytes, headers: response.headers };
     } finally {
       globalThis.fetch = originalFetch;
       Object.assign(console, originals);

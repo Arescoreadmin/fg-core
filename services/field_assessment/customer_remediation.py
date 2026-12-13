@@ -59,6 +59,7 @@ from sqlalchemy.orm import Session
 from api.db_models_field_assessment import FaNormalizedFinding, FaRemediationEvent
 from api.db_models_remediation_authority import RemAuthTask
 from services.canonical import canonical_json_bytes, utc_iso8601_z_now
+from services.field_assessment import remediation_attachments as RA
 from services.remediation_authority.models import (
     RemediationTaskState,
     RemediationVerificationState,
@@ -132,13 +133,25 @@ VERIFIED_MEANING = (
 
 
 class RemediationError(Exception):
-    """A refused remediation operation (status code + stable code)."""
+    """A refused remediation operation (status code + stable code).
 
-    def __init__(self, status: int, code: str, message: str) -> None:
+    ``audit`` (event_type, reason_code, payload) names a refusal that must be
+    audited even though the refused transaction is rolled back (I-4.1:
+    attachment integrity failures)."""
+
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        message: str,
+        *,
+        audit: tuple[str, str, dict[str, Any]] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
+        self.audit = audit
 
 
 @dataclass(frozen=True)
@@ -817,8 +830,14 @@ def submit_evidence(
     evidence: dict[str, Any],
     idempotency_key: str | None,
     correlation_id: str,
+    attachments: Sequence[Mapping[str, Any]] = (),
 ) -> Outcome:
+    """Record an evidence submission. ``attachments`` (I-4.1) are the
+    server-derived records of stored files (artifact id, SHA-256, size, type,
+    display name); they are bound into the hashed payload."""
     supersedes = evidence.get("supersedes_event_id")
+    if attachments:
+        evidence = {**evidence, "attachments": [dict(a) for a in attachments]}
 
     def plan(t: RemAuthTask, events: list[FaRemediationEvent]) -> Any:
         _require_owner_assigned(t)
@@ -1084,6 +1103,20 @@ def decide_verification(
     # Success means every cited submission matched its recorded digest; any
     # mismatch refuses the decision, so the recorded result is deterministic.
     integrity = {eid: "DIGEST_MATCH" for eid in cited}
+    # I-4.1: every file attached to a cited submission is re-verified from its
+    # stored bytes at decision time (ledger digest == artifact row == bytes).
+    # Success is again deterministic: any other result refuses the decision.
+    cited_set = set(cited)
+    cited_files = [
+        att
+        for eid, att in RA.all_attachments(
+            remediation_events(db, tenant_id=tenant_id, remediation_id=task.id)
+        )
+        if eid in cited_set
+    ]
+    attachment_integrity = {
+        str(att.get("artifact_id")): RA.BYTES_MATCH for att in cited_files
+    }
 
     def plan(t: RemAuthTask, events: list[FaRemediationEvent], repo: Any) -> Any:
         if RemediationTaskState(t.task_state) != RemediationTaskState.VERIFYING:
@@ -1119,6 +1152,30 @@ def decide_verification(
                     409,
                     "EVIDENCE_INTEGRITY_FAILURE",
                     "Cited evidence does not match its recorded digest.",
+                )
+        opened = events[0]
+        for att in cited_files:
+            result, _data, _row = RA.verified_bytes(
+                db,
+                tenant_id=tenant_id,
+                engagement_id=opened.engagement_id,
+                att=att,
+            )
+            if result != RA.BYTES_MATCH:
+                raise RemediationError(
+                    409,
+                    "EVIDENCE_ATTACHMENT_INTEGRITY_FAILURE",
+                    "A cited attachment does not match its recorded digest.",
+                    audit=(
+                        "remediation.attachment_integrity_failure",
+                        result,
+                        {
+                            "remediation_id": t.id,
+                            "artifact_id": str(att.get("artifact_id")),
+                            "integrity": result,
+                            "stage": "verification_decision",
+                        },
+                    ),
                 )
         verified = outcome == OUTCOME_VERIFIED
 
@@ -1156,6 +1213,7 @@ def decide_verification(
             "limitations": list(limitations),
             "evidence_reviewed": cited,
             "evidence_integrity": integrity,
+            "attachment_integrity": attachment_integrity,
         },
         internal_payload={"internal_notes": internal_notes} if internal_notes else None,
         idempotency_key=idempotency_key,
@@ -1305,6 +1363,17 @@ def _customer_event(ev: Any, caller_membership_id: str) -> dict[str, Any]:
             "references": list(p.get("references") or []),
             "supersedes_event_id": p.get("supersedes_event_id"),
             "integrity": "RECORDED_DIGEST",
+            "attachments": [
+                {
+                    "artifact_id": a.get("artifact_id"),
+                    "filename": a.get("filename"),
+                    "content_type": a.get("content_type"),
+                    "size_bytes": a.get("size_bytes"),
+                    "sha256": a.get("sha256"),
+                }
+                for a in (p.get("attachments") or [])
+                if isinstance(a, Mapping)
+            ],
         }
     elif ev.event_type == EV_DECIDED:
         details = {
@@ -1396,9 +1465,16 @@ def operator_event(ev: Any) -> dict[str, Any]:
     }
 
 
-def operator_remediation_view(task: Any, events: Sequence[Any]) -> dict[str, Any]:
+def operator_remediation_view(
+    task: Any,
+    events: Sequence[Any],
+    attachment_integrity: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Assessor view. ``attachment_integrity`` (artifact id -> result, derived
+    from the stored bytes by the caller) lists each bound attachment."""
     opened = events[0] if events else None
     problems = verify_chain(events)
+    integrity = attachment_integrity or {}
     return {
         "remediation_id": task.id,
         "engagement_id": opened.engagement_id if opened else None,
@@ -1412,6 +1488,18 @@ def operator_remediation_view(task: Any, events: Sequence[Any]) -> dict[str, Any
         "ledger_integrity": "VERIFIED" if not problems else "FAILED",
         "ledger_problems": problems,
         "events": [operator_event(e) for e in events],
+        "attachments": [
+            {
+                "evidence_event_id": eid,
+                "artifact_id": att.get("artifact_id"),
+                "filename": att.get("filename"),
+                "content_type": att.get("content_type"),
+                "size_bytes": att.get("size_bytes"),
+                "sha256": att.get("sha256"),
+                "integrity": integrity.get(str(att.get("artifact_id")), "NOT_CHECKED"),
+            }
+            for eid, att in RA.all_attachments(events)
+        ],
         "schema_version": SCHEMA_VERSION,
     }
 
@@ -1438,6 +1526,11 @@ def assurance_record(task: Any, events: Sequence[Any]) -> dict[str, Any]:
                 "event_id": e.id,
                 "content_sha256": e.content_sha256,
                 "recorded_at": e.recorded_at,
+                "attachments": [
+                    {"artifact_id": a.get("artifact_id"), "sha256": a.get("sha256")}
+                    for a in ((e.payload or {}).get("attachments") or [])
+                    if isinstance(a, Mapping)
+                ],
             }
             for e in events
             if e.event_type == EV_EVIDENCE

@@ -9902,3 +9902,24 @@ Unchanged: application code, authentication, scopes, permissions, roles, grants,
 - Browser named-user acceptance is V-2. Evidence is structured text and references; no file upload.
 
 **Not changed:** release, QA, disclosure or delivery authority; deployment; production state; commercial gate (NO_GO).
+
+## 2026-12-13 - feat(field-assessment): I-4.1 customer remediation evidence attachments and engineering closeout (FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001, C1-GAP-0005)
+
+This subsystem is NOT standalone. It is a tenant-scoped component of the Field Assessment Engagement Substrate.
+
+**Change:**
+- Customer evidence FILE attachments: `POST .../remediation/{finding_id}/evidence-attachments` (multipart; named `evidence_submitter`, released finding, active work) and `GET .../remediation/{finding_id}/attachments/{artifact_id}` (engagement members). Operator-only `GET .../remediation-queue/{remediation_id}/attachments/{artifact_id}` for the named human verifier of that remediation.
+- Canonical artifact authority reused: `fa_artifacts` plus shared intake primitives (`services/field_assessment/artifact_intake.py`, now also used by the unchanged operator upload route). The server SHA-256, size, type and display name of every file are bound into the hashed `EVIDENCE_SUBMITTED` ledger payload; bytes are re-verified at every read, in the assessor view and at the verification decision; mismatches are refused and audited. Attachments never create evidence provenance; the generic artifact route never serves them.
+- **Migration 0221** (additive, idempotent): named table-scoped `ck_fa_artifacts_artifact_type` adding `remediation_evidence`; `FORCE ROW LEVEL SECURITY` on `fa_artifacts` only (aborts if its tenant policy is missing); schema compatibility `0221 -> 0214`.
+- **Contract change:** three routes (contracts, route inventory, plane registry snapshot and topology regenerated). New invariant `INV-CUSTOMER-REMEDIATION-ATTACHMENTS-001`.
+- Portal BFF forwards multipart only on the attachment route, byte-exact, bounded at 4 MiB + 256 KiB; console BFF reads attachments as the delegated named human and relays bytes unmodified.
+- Dev tooling: `tools/browser_harness/` (Playwright 1.61.1, own lockfile classified DEV_TOOLING; never deployed).
+- No CI workflow change: new PostgreSQL tests join `tests/test_customer_remediation_postgres.py`, already in the PostgreSQL 16 and 18 proof steps.
+
+**Security effect:**
+- Customer files cannot reach assessment evidence, reports or another tenant, engagement or finding; operator readers are limited to the verifier; owner access to `fa_artifacts` is now bound by RLS.
+
+**Limits:**
+- Local synthetic evidence only; bytes live on the local filesystem (`FG_ARTIFACTS_DIR`); durable production storage and all production activation prerequisites remain outstanding. Frontend changes affect `apps/portal` and `apps/console`. Release disposition HOLD_FOR_RELEASE_AUTHORITY; the first authorized qualifying frontend merge requires immediate O-3 verification. Automatic production-domain assignment is disabled per the preserved operational archive, while actual staged deployment enforcement remains NOT_VERIFIED.
+
+**Not changed:** release, QA, disclosure, delivery or result truth authority; operator upload behaviour; deployment; production state; commercial gate (NO_GO).

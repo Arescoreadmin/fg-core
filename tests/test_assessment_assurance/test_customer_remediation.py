@@ -640,7 +640,7 @@ def test_every_route_binds_its_tenant_in_the_handler():
             for d in n.decorator_list
         )
     ]
-    assert len(routes) == 11
+    assert len(routes) == 14  # 11 (I-4) + 3 attachment routes (I-4.1)
 
     def calls(fn: ast.FunctionDef) -> list[tuple[int, str]]:
         out = []

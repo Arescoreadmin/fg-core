@@ -9,6 +9,11 @@ import {
 import { getRedisClient } from '@/lib/redis';
 import { getPortalTenantApiKey } from '@/lib/tenant-registry';
 import { isEngagementPath, isEngagementRouteAllowed } from '@/lib/coreDisclosureAllowlist';
+import {
+  readBoundedMultipartBody,
+  isAttachmentUploadPath,
+  multipartLengthAllowed,
+} from '@/lib/remediationAttachments';
 
 const CORE_API_URL = (process.env.CORE_API_URL || 'http://localhost:8000').replace(/\/$/, '');
 const CORE_API_KEY = process.env.CORE_API_KEY;
@@ -105,6 +110,9 @@ const RELAYED_RESPONSE_HEADERS = [
   'x-fg-disclosure-state',
   // FG-C1-PORTAL-GOVERNED-DELIVERY-001: delivered artifact verification.
   'x-fg-artifact-sha256',
+  // FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001: attachment downloads are never sniffed or rendered.
+  'x-content-type-options',
+  'content-security-policy',
 ] as const;
 
 const PROXY_RULES: Array<{ prefix: string; methods: ReadonlySet<string> }> = [
@@ -199,6 +207,20 @@ async function proxyToCore(
     return jsonError('Route/method is not permitted by portal policy', 403, requestId);
   }
 
+  // FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001: multipart is accepted only on the
+  // remediation evidence-attachments route, with a declared length within the
+  // bound (core re-checks every file); everything else stays JSON/text.
+  const isMultipart = (request.headers.get('content-type') || '').toLowerCase().startsWith('multipart/form-data');
+  if (isMultipart && !isAttachmentUploadPath(path, request.method)) {
+    return jsonError('Multipart bodies are not accepted on this route', 415, requestId);
+  }
+  if (isMultipart && !multipartLengthAllowed(request.headers.get('content-length'))) {
+    return NextResponse.json(
+      { detail: 'The attached files are too large.', code: 'PORTAL_ATTACHMENT_TOO_LARGE', request_id: requestId },
+      { status: 413, headers: { 'Cache-Control': 'no-store', 'x-request-id': requestId } },
+    );
+  }
+
   const sessionToken = request.cookies.get(COOKIE_NAME)?.value;
   // Named-user path (PR B): the pnu1. cookie value IS the raw session token
   // that core validates against portal_user_sessions.token_fingerprint. If
@@ -264,7 +286,19 @@ async function proxyToCore(
 
   const init: RequestInit = { method: request.method, headers, cache: 'no-store' };
   if (request.method !== 'GET' && request.method !== 'HEAD') {
-    init.body = await request.text();
+    if (isMultipart) {
+      // Bytes, never text: decoding a binary file as UTF-8 would corrupt it.
+      const raw = await readBoundedMultipartBody(request.body);
+      if (raw === null) {
+        return NextResponse.json(
+          { detail: 'The attached files are too large.', code: 'PORTAL_ATTACHMENT_TOO_LARGE', request_id: requestId },
+          { status: 413, headers: { 'Cache-Control': 'no-store', 'x-request-id': requestId } },
+        );
+      }
+      init.body = raw;
+    } else {
+      init.body = await request.text();
+    }
   }
 
   console.info(`[portal-proxy] ${requestId} ${request.method} ${target}`);

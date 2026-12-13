@@ -74,6 +74,11 @@ MANIFEST_AUTHORITY: dict[str, dict[str, str]] = {
         "status": "DEV_TOOLING",
         "deployed_as": "none (markdownlint-cli only)",
     },
+    "tools/browser_harness/package-lock.json": {
+        "status": "DEV_TOOLING",
+        "deployed_as": "none (local synthetic Playwright harness, FG-C1-CUSTOMER-REMEDIATION-"
+        "CLOSEOUT-001; @playwright/test only; no deploy pipeline or Vercel project installs it)",
+    },
     "agent/requirements.txt": {
         "status": "RUNTIME_NOT_REPO_DEPLOYED",
         "deployed_as": "agent/Dockerfile only; not in release-images or docker-compose",
