@@ -27499,3 +27499,12 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   records and regenerating the canonical contract and offline evidence.
 - ROADMAP records #995 as merged. #996 remains unmerged and independent
   acceptance remains pending; production NOT_VERIFIED, Customer One NO_GO.
+
+
+## 2026-12-13 — Parallel campaign final canonical records repair
+
+- Problem: #994/#996 merge ledgers and I-4.1 authorization-time snapshots were stale after implementation merged; independent acceptance had not existed before #996 merge, and O-3 runbook prose treated aliasAssigned=false as necessary without provider semantics.
+- Change: reconcile completed engineering/source-bound CI and the actual postmerge independent9.700 review, preserve all historical deviations and snapshots, and record observed staging from provider state/configuration plus actual alias mappings. No threshold, veto, production gate or capability authorization is weakened.
+- Scope: authority/program/gap/roadmap/report records and existing governance tests only; no runtime, API contract, migration, dependency, CI/provider configuration or production change. All records become effective only on founder-approved merge; no automatic merge.
+- Verification: exact candidate/merge trees and historical migration blobs checked; existing private manifests/bundles reverified; focused canonical checks and chronology/production-boundary regression retained. Runtime suites and migrations are not repeated for this records-only candidate.
+- Evidence: docs/audits/FG_C1_PARALLEL_CAMPAIGN_FINAL_RECONCILIATION_003.md. Production NOT_VERIFIED; Customer One NO_GO.

@@ -383,9 +383,11 @@
       "program_id": "FG-CUSTOMER-ONE-001",
       "assigned_directive": "FG-C1-CUSTOMER-REMEDIATION-LOOP-001",
       "assigned_pr": "#992",
-      "status": "INDEPENDENT_VALIDATION_PENDING",
-      "independent_acceptance_status": "NOT_STARTED",
-      "independent_acceptance_evidence": [],
+      "status": "ACCEPTED",
+      "independent_acceptance_status": "ACCEPTED",
+      "independent_acceptance_evidence": [
+        "docs/audits/FG_C1_PARALLEL_CAMPAIGN_FINAL_RECONCILIATION_003.md (post-merge independent review 2026-12-13T22:52:15Z; current source tree c78f8b7ebf0d29e24a452e6d6576553d8521b889)"
+      ],
       "production_evidence": [],
       "owner": "Engineering (founder authorizes)",
       "scope_disposition": "IN_SCOPE",
@@ -407,7 +409,7 @@
         "api/middleware/portal_scope.py:133-138 (named users denied /portal/remediation)",
         "AUDIT_EVIDENCE/evidence/cz_journey/acceptance_matrix.json CZ-03 (portal_bff -> viewer), CZ-10 (no ownership field)"
       ],
-      "capability_state": "DEFINED",
+      "capability_state": "VERIFIED_END_TO_END",
       "priority": "P1",
       "severity": "HIGH",
       "security_impact": "MEDIUM",
@@ -439,13 +441,42 @@
       ],
       "production_acceptance_status": "NOT_STARTED",
       "remaining_limitations": [
+        "Original I-4 #992 engineering score remains 9.640; its below-threshold merge and three deviations remain preserved and not ratified. I-4.1 #996 is independently accepted at 9.700 only for local synthetic engineering after merge.",
+        "FG-C1-I41-MERGE-DEVIATION-001: #996 merged before independent acceptance completed; this record does not retroactively satisfy the premerge requirement.",
+        "Production acceptance remains NOT_STARTED: Lane A C1-01, production BFF credential review, RF-001 production remediation, V-2/C1-09 and durable production artifact storage remain required. No production migration or application acceptance occurred.",
+        "O-3 confirms observed #996 builds are STAGED and actual production-domain mappings remain at baselines; this does not establish production application acceptance or guarantee future enforcement. D-5 remains OPERATOR_ACTION_REQUIRED."
+      ],
+      "merged_sha": "35aba28efcab4131f2228b85d5297545c8ce050e",
+      "authorization_snapshot_994": {
+        "status": "INDEPENDENT_VALIDATION_PENDING",
+        "capability_state": "DEFINED",
+        "assigned_pr": "#992",
+        "merged_sha": "35aba28efcab4131f2228b85d5297545c8ce050e",
+        "independent_acceptance_status": "NOT_STARTED",
+        "production_acceptance_status": "NOT_STARTED",
+        "as_of_commit": "a08240792a07ba053d40767e6464e6b14ac06176"
+      },
+      "verification_scope": "LOCAL_SYNTHETIC_ENGINEERING_ONLY",
+      "closeout_pr": "#996",
+      "closeout_merged_sha": "8b84c0eba613809047233f486dcea694294810a8",
+      "closeout_source_tree": "c78f8b7ebf0d29e24a452e6d6576553d8521b889",
+      "independent_review_record": {
+        "reviewer": "/root/independent_i41_review",
+        "reviewed_at": "2026-12-13T22:52:15Z",
+        "weighted_exact": "9.700",
+        "all_dimension_floors": "MET",
+        "technical_veto": "NONE_IDENTIFIED_IN_SCOPE",
+        "chronology": "POST_MERGE",
+        "premerge_item_15": "NOT_MET",
+        "private_review_manifest_sha256": "729583cd8eeba99a2a6fac70a5860326e21a7a6d17296bd06866e0a174f6ab5f"
+      },
+      "historical_remaining_limitations_at_994": [
         "Production BFF credential role NOT_VERIFIED",
         "Implementation merged 2026-12-12 as #992 (35aba28ef, tree 33be52863 equal to the CI-verified head 58368b50b) on the founder instruction to merge, after #993 recorded the C1-GAP-0002 acceptance. Engineering acceptance NOT MET: weighted 9.640 against the mandatory 9.700 (functional and testing floors not met). No founder exception to the 9.700 bar is recorded; the merge is recorded as an engineering governance deviation (FG-C1-I4-MERGE-DEVIATION-001)",
         "Canonical acceptance criteria not yet met: customer evidence FILE attachment (structured text and references only today) and a recorded synthetic browser walkthrough; both are I-4.1 closeout scope (FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001, authorized by FDR-C1-POST-I4-RECON D-6/D-7 effective on merge; not implemented)",
         "Status INDEPENDENT_VALIDATION_PENDING per the I-4 authority (merging moves the gap to independent validation; same convention as I-1, I-2 and I-3). Independent acceptance NOT_STARTED; independent validation is not expected to begin before the I-4 engineering closeout meets 9.700",
         "Production activation waits on Lane A (C1-01), the production BFF credential check, I-14 (RF-001) and V-2/C1-09. No production core deployment is recorded for 35aba28ef (GitHub deployment records show only Railway frostgate-core/dev for core; whether that environment applied 0220 is NOT_VERIFIED; production database state NOT_VERIFIED). The merge triggered automated Vercel production builds of the portal (app.frostgate.ai) and console (console.frostgate.ai, api.frostgate.ai); the remediation panels are live there but their core routes are not deployed to production (fail closed); this is recorded, not authorized activation"
-      ],
-      "merged_sha": "35aba28efcab4131f2228b85d5297545c8ce050e"
+      ]
     },
     {
       "program_id": "FG-CUSTOMER-ONE-001",

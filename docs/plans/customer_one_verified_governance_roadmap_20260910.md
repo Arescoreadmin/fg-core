@@ -526,3 +526,18 @@ The commercial gate stays NO_GO. Production stays NOT_VERIFIED. Provider operati
   - Independent and commercial acceptance outstanding.
 
 The commercial gate stays NO_GO. Production stays NOT_VERIFIED.
+
+
+### 2026-12-13 — Parallel campaign final records reconciliation (REPAIR)
+
+Effective only on the founder-approved merge of this bounded records repair.
+Original authorization snapshots and deviations above remain historical facts.
+
+- I-14/#995 (`2ed38aec8`) completed local engineering at 9.730; required/full CI,20/20 projection mutations and140 postmerge tests passed. RF-001 production remediation remains NOT_VERIFIED.
+- I-4.1/#996 (`8b84c0eba`, tree `c78f8b7`) completed local engineering. Fresh-context read-only reviewer `/root/independent_i41_review`, who did not implement it, independently accepted the local synthetic scope at exact9.700 at2026-12-13T22:52:15Z. Every floor met; no identified in-scope technical veto. Required/full CI, PG16/18, actual browser and postmerge evidence are source-bound.
+- #996 merged at21:24:36Z, before that review. FG-C1-I41-MERGE-DEVIATION-001 is recorded and not ratified; postmerge acceptance is not backdated. Original I-4 score9.640 and its three deviations remain unchanged.
+- The existing ACCEPTED lifecycle is used for C1-GAP-0005 only for independently verified local synthetic engineering. Production acceptance remains NOT_STARTED. Completed implementation authorities move out of executable next_sequence without authorizing another feature.
+- O-1 and O-2 completion evidence is reused, including O-2's founder-attestation limitation. O-3 domain continuity and staging of the observed three #996 builds are VERIFIED: provider readySubstate=STAGED, autoAssignCustomDomains=false and actual production alias mappings to baselines. aliasAssigned=true describes generated branch alias assignment, not production promotion. This is not production application acceptance or a future enforcement guarantee. D-5 remains OPERATOR_ACTION_REQUIRED.
+- No new capability is authorized. The existing offline CUSTOMER-ZERO-RUN3-HUMAN-COST-REVIEW-001 remains authorized, without spending; the selector's I-7 proposal remains PROPOSED and requires founder authorization. Do not begin either assignment as part of this reconciliation. C2.3C stays NOT_AUTHORIZED; all production activation gates remain.
+
+The independent scorecard,16-item dispositions, limits and evidence references are in `docs/audits/FG_C1_PARALLEL_CAMPAIGN_FINAL_RECONCILIATION_003.md`. Customer One NO_GO; production NOT_VERIFIED.
