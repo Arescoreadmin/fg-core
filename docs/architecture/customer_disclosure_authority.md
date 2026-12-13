@@ -6,7 +6,7 @@
 |---|---|
 | Program / item | FG-CUSTOMER-ONE-001 · I-1 · milestone C1-05 |
 | Gap | C1-GAP-0002 (P0, security blocker) |
-| Status | Implemented. Independent acceptance ACCEPTED (scoped, 2026-12-12, FDR-C1-GAP-0002-I1). Production acceptance NOT_STARTED. The gap is **not closed**. RF-001 (MEDIUM) outstanding; production activation blocked pending FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001 (I-14). |
+| Status | Implemented. Independent acceptance ACCEPTED (scoped, 2026-12-12, FDR-C1-GAP-0002-I1). Production acceptance NOT_STARTED. The gap is **not closed**. RF-001 (MEDIUM): corrected in code by FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001 (I-14, §15.1), effective on founder-approved merge; production remediation NOT_VERIFIED. |
 | Authority | `services/field_assessment/customer_disclosure.py` |
 
 This document is the architecture record, threat model, route disclosure
@@ -483,15 +483,17 @@ supplement Item B, 2026-12-12):** `asset_id` in
 customer's own AI system inventory. The key is always present; the value is
 null when the finding is not linked to a governance asset. When non-null, a
 portal customer can call `GET /governance/assets/{asset_id}`, which is in
-`PORTAL_NON_ENGAGEMENT_RULES`, and that response currently includes
-`created_by_email` and `owner_email` (RF-001, MEDIUM). `asset_id` itself is
+`PORTAL_NON_ENGAGEMENT_RULES`. Before I-14 that response included
+`created_by_email` and `owner_email` (RF-001, MEDIUM); it now returns the
+customer projection of §15.1. `asset_id` itself is
 not an actor identity and cannot be removed without breaking the signed
 deliverable contract. The `created_by_email` / `owner_email` disclosure is
 governed by the governance assets feature's own authority (§15) and is
 corrected by FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001.
-`test_evidence_references_in_signed_body_retrieve_nothing` does not probe
-`GET /governance/assets/{ref}`; this gap is in
-FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001 scope.
+`test_evidence_references_in_signed_body_retrieve_nothing` now also probes
+`GET /governance/assets/{ref}`, and
+`test_signed_asset_reference_reaches_no_operator_identity` follows a real
+signed `asset_id` through every governance asset read (§15.1).
 
 ## 15. Non-engagement portal surface (closeout F-03)
 
@@ -525,6 +527,71 @@ authorized 2026-12-12). Required before production activation. Does not
 block I-4 merge. The fix must use explicit permitted-field projection (not
 introduce a second governance asset authority) and preserve tenant isolation,
 canonical authorization and signed historical assessment integrity.
+
+### 15.1 Governance asset customer projection (FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001, I-14)
+
+RF-001 is corrected in `api/governance_assets.py` by a response projection
+only. Nothing else changes: tenant resolution, scopes, stored records, audit
+chains and the signed report body (including `asset_id`) are untouched. No
+migration, and no second governance asset authority.
+
+- **Origin.** The canonical `api.field_assessment._is_portal_origin` decides
+  (§12): the exact `X-Portal-Source: client-portal` header, a `portal:bff`
+  credential, or a validated portal session marker. The current production
+  BFF key (without `portal:bff`) is projected whenever it sends the origin
+  header, which the BFF always does.
+- **Projection.** Each identity-bearing operator response has a customer
+  model with `extra="forbid"`. The model is the explicit permitted-field
+  list: only its declared fields are copied, so an unreviewed field is never
+  serialized. An import-time check refuses a customer model that declares a
+  withheld field or a field its operator model lacks.
+- **Withheld from portal origin:** `created_by_email`, `owner_email`,
+  `assigned_by_email`, `bound_by_email`.
+
+| Portal-reachable read | Customer model |
+| --- | --- |
+| `GET /governance/assets` | `CustomerAssetResponse` |
+| `GET /governance/assets/{id}` | `CustomerAssetResponse` |
+| `GET /governance/assets/{id}/versions` | `CustomerAssetVersionResponse` |
+| `GET /governance/assets/{id}/versions/{hash}` | `CustomerAssetVersionResponse` |
+| `GET /governance/assets/{id}/owners` | `CustomerOwnerResponse` |
+| `GET /governance/assets/{id}/attestations` | `CustomerAttestationResponse` |
+| `GET /governance/assets/{id}/relationships` | `CustomerRelationshipResponse` |
+| `GET /governance/assets/{id}/policies` | `CustomerPolicyBindingResponse` |
+
+The authorized scope names the first four reads. The other four are reached
+from the same `asset_id` (the version hash is published as
+`current_version_hash`) and carry the same identity class. Without them the
+acceptance criterion that the signed `asset_id` reaches no operator email
+would not hold, so they use the same projection. The remaining reads
+(`summary`, `shadow`, `attestation-health`, `continuity-gaps`, `risk`,
+`blast-radius`) carry no identity field; a test asserts this.
+
+The customer models are published as the alternative 200 schema (`anyOf`)
+in `contracts/core/openapi.json`, as for the engagement routes (§14). The
+operator view is unchanged. The portal renders none of the withheld fields.
+Its type for `owner_email` is already nullable, and the attestation form has
+the customer enter the owner email.
+
+Reviewed and kept:
+
+- `metadata` and `version_payload`. System-written metadata (promotion)
+  carries candidate and signal fields only, and the version payload
+  (`_version_payload`) has no actor field. The version payload is the
+  hash-chained snapshot; projecting it would break `version_hash`
+  verification.
+- Free-form operator-declared `metadata` is asset content, not attribution.
+  It is served as written.
+- The `POST .../attestations` response echoes the `owner_email` that the
+  customer submitted. It discloses nothing that the caller did not send.
+
+Limitations:
+
+- `POST .../attestations` answers 400 when the submitted email is not an
+  assigned owner. A customer could use that to confirm a guessed owner
+  email. This is pre-existing, not changed here, and recorded for the
+  governance asset authority.
+- Production remediation is NOT_VERIFIED. The evidence is synthetic only.
 
 ## 16. Signed report body (closeout F-02)
 

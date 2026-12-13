@@ -27410,6 +27410,27 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **Open, not closed here:** I-4 9.640 and C2.3B 9.655 below 9.700; frontend production promotion governance; the S3-versus-filesystem artifact storage discrepancy; main full-suite status NOT_VERIFIED for `35aba28ef`; Railway development 0220 state unknown; independent and commercial acceptance.
 - **Not changed:** runtime code, migrations, contracts, dependencies, workflows, production configuration. Effective only on the founder-approved merge. Commercial gate NO_GO; production NOT_VERIFIED.
 
+## 2026-12-13 — fix(governance): I-14 enforce customer governance asset disclosure projection
+
+- **Authorization:** `FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001` in `next_sequence` (#993, FDR-C1-GAP-0002-I1); `check_customer_one_roadmap.py --work-item FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001` → AUTHORIZED. Lane B, local synthetic.
+- **Defect (RF-001, MEDIUM):** governance asset reads served to the client portal carried operator and owner identities (`created_by_email`, `owner_email`). A signed report's `normalized_findings[].asset_id` reaches `GET /governance/assets/{asset_id}` directly. Production exposure NOT_VERIFIED; no production breach is claimed.
+- **Fix (`api/governance_assets.py`, response projection only):**
+  - Portal origin is decided by the canonical `api.field_assessment._is_portal_origin`.
+  - Each identity-bearing response has a strict customer model (`extra="forbid"`) that serves as the explicit permitted-field list.
+  - Withheld: `created_by_email`, `owner_email`, `assigned_by_email`, `bound_by_email`.
+  - An import-time check refuses a customer model that declares a withheld field or a field its operator model lacks.
+  - The fix covers the four authorized reads (list, get, versions, owners). It also covers the other four reads reachable from the same `asset_id`: version by hash (reachable through `current_version_hash`), attestations, relationships and policies. They carry the same identity class, and without them the "signed `asset_id` reaches no operator email" acceptance criterion would not hold.
+- **Not changed:**
+  - Operator view, tenant resolution, scopes, stored records, audit chains, the signed report body (including `asset_id`), and the portal UI.
+  - Release, QA, disclosure and governed delivery authority.
+  - No migration and no workflow change.
+- **Contract change:** additive. Six customer schemas, published as the alternative 200 schema of the eight reads (`make contract-authority-refresh`).
+- **Tests:**
+  - `test_governance_asset_customer_projection.py` runs on a real FINAL signed report whose findings are linked to a governance asset. It covers every read reached from the signed `asset_id` (including the current production BFF key without `portal:bff`), the operator view, signed-body verification, tenant isolation, and the projection contract.
+  - `test_evidence_references_in_signed_body_retrieve_nothing` now also probes `GET /governance/assets/{ref}`.
+  - Mutation: 20 of 20 mutants killed, including the pre-fix behaviour.
+- **Limitation:** `POST .../attestations` answers 400 for an email that is not an assigned owner (an owner-email oracle). This is pre-existing and recorded, not changed. Commercial gate NO_GO; production NOT_VERIFIED.
+
 ## 2026-12-13 — feat(field-assessment): I-4.1 customer remediation evidence attachments and engineering closeout
 
 - **Authorization:** `FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001` in `next_sequence` (#994, FDR-C1-POST-I4-RECON D-6/D-7); `check_customer_one_roadmap.py --work-item FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001` → AUTHORIZED. Local synthetic implementation only.
@@ -27467,3 +27488,14 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   READY_FOR_REVIEW response overwrote the populated APPROVED query. The assessor
   panel now ignores superseded effect responses and refreshes mutations against
   the latest filter. Existing browser lifecycle assertions cover the failed path.
+
+
+### 2026-12-13 — I-4.1 integration after founder-approved I-14 merge
+
+- Merged main `2ed38aec8` into the existing I-4.1 branch without force-push,
+  duplicate implementation, new branch or worktree. Preserved both I-14 customer
+  asset projections and I-4.1 governed attachments and decision wiring.
+- Resolved shared ledger/evidence/contract marker conflicts by preserving both
+  records and regenerating the canonical contract and offline evidence.
+- ROADMAP records #995 as merged. #996 remains unmerged and independent
+  acceptance remains pending; production NOT_VERIFIED, Customer One NO_GO.
