@@ -149,13 +149,13 @@ def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
     # C1-GAP-0001/0010 (#966) and C1-GAP-0003 (#970, #974) merged and were
     # reconciled by #991 to independent validation (never ACCEPTED);
     # C1-GAP-0034 is DISCOVERED (I-9).
-    # #993 recorded the scoped founder acceptance of C1-GAP-0002 (the only
-    # ACCEPTED gap; FDR-C1-GAP-0002-I1).
-    assert by_status.get("ACCEPTED") == {"C1-GAP-0002"}
+    # #993 recorded scoped C1-GAP-0002 acceptance. The post-#996 independent
+    # review now supports C1-GAP-0005 in local synthetic scope only; no other
+    # independent or production acceptance is inferred.
+    assert by_status.get("ACCEPTED") == {"C1-GAP-0002", "C1-GAP-0005"}
     assert by_status.get("INDEPENDENT_VALIDATION_PENDING") == {
         "C1-GAP-0001",
         "C1-GAP-0003",
-        "C1-GAP-0005",
         "C1-GAP-0010",
         "C1-GAP-0028",
         "C1-GAP-0029",
@@ -184,13 +184,13 @@ def test_canonical_register_is_audited_reconciled_and_no_go() -> None:
     assert all(
         g["independent_acceptance_status"] == "NOT_STARTED"
         for g in register["gaps"]
-        if g["id"] not in pending | {"C1-GAP-0002"}
+        if g["id"] not in pending | {"C1-GAP-0002", "C1-GAP-0005"}
     )
-    # Only C1-GAP-0002 is ACCEPTED (#993); no gap is ever marked MERGED.
+    # Only the two evidence-backed scoped acceptances pass; no gap stays MERGED.
     assert all(
         g["status"] not in ("ACCEPTED", "MERGED")
         for g in register["gaps"]
-        if g["id"] != "C1-GAP-0002"
+        if g["id"] not in {"C1-GAP-0002", "C1-GAP-0005"}
     )
     cov = register["coverage"]
     assert [len(cov[k]) for k in sorted(cov)] == [25, 20, 7]
@@ -291,9 +291,6 @@ def test_merged_next_items_are_reconciled_without_claiming_acceptance() -> None:
         "CUSTOMER-ZERO-RUN3-HUMAN-COST-REVIEW-001",
         "L14",
         "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
-        "FG-C1-CUSTOMER-REMEDIATION-LOOP-001",
-        "FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001",
-        "FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001",
         "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
     ]
     completed = {e["id"]: e for e in authority["completed"]}
@@ -337,7 +334,7 @@ def test_first_engineering_authorization_is_bounded() -> None:
     ):
         assert kept in entry["scope"]
     assert "Does NOT authorize portal" in entry["scope"]
-    # Exactly three proposed directives are authorized through next_sequence:
+    # Only uncompleted directives remain executable through next_sequence:
     # I-3 (FG-C1-PORTAL-GOVERNED-DELIVERY-001), I-4 by #991
     # (FG-C1-CUSTOMER-REMEDIATION-LOOP-001) and I-14 by #993
     # (FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001). I-12 runs as
@@ -347,12 +344,12 @@ def test_first_engineering_authorization_is_bounded() -> None:
     }
     assert proposed & {e["id"] for e in authority["next_sequence"]} == {
         "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
+    }
+    assert proposed & {e["id"] for e in authority["completed"]} == {
+        "FG-C1-PORTAL-RELEASE-BOUNDARY-001",
         "FG-C1-CUSTOMER-REMEDIATION-LOOP-001",
         "FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001",
         "FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001",
-    }
-    assert proposed & {e["id"] for e in authority["completed"]} == {
-        "FG-C1-PORTAL-RELEASE-BOUNDARY-001"
     }
 
 
@@ -961,6 +958,7 @@ def test_i4_merge_is_recorded_without_claiming_acceptance() -> None:
     (not ratified) deviation, and nothing is accepted or activated."""
     program, register, authority = _load()
     gap = next(g for g in register["gaps"] if g["id"] == "C1-GAP-0005")
+    gap = gap["authorization_snapshot_994"]
     assert gap["status"] == "INDEPENDENT_VALIDATION_PENDING"
     assert gap["assigned_pr"] == "#992"
     assert gap["merged_sha"].startswith("35aba28ef")
@@ -968,7 +966,7 @@ def test_i4_merge_is_recorded_without_claiming_acceptance() -> None:
     assert gap["production_acceptance_status"] == "NOT_STARTED"
     entry = next(
         e
-        for e in authority["next_sequence"]
+        for e in authority["completed"]
         if e["id"] == "FG-C1-CUSTOMER-REMEDIATION-LOOP-001"
     )
     assert entry["merge_record"]["merged_sha"].startswith("35aba28ef")
@@ -992,12 +990,12 @@ def test_i4_merge_is_recorded_without_claiming_acceptance() -> None:
 
 def test_i4_closeout_authorization_is_bounded_and_not_implemented() -> None:
     """FDR-C1-POST-I4-RECON D-6/D-7: I-4.1 is authorized for local synthetic work only,
-    with exactly migration 0221 and FORCE RLS on fa_artifacts only; authorization is not
-    implementation, and no checklist item is claimed."""
+    with exactly migration 0221 and FORCE RLS on fa_artifacts only. The retained
+    snapshot is historical; current completion is asserted separately."""
     program, register, authority = _load()
     entry = next(
         e
-        for e in authority["next_sequence"]
+        for e in authority["completed"]
         if e["id"] == "FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001"
     )
     assert entry["work_class"] == "FOUNDER_AUTHORIZED" and entry["status"] == "NEXT"
@@ -1038,6 +1036,7 @@ def test_i4_closeout_authorization_is_bounded_and_not_implemented() -> None:
     assert roadmap["I-4.1"]["status"] == "AUTHORIZED"
     assert roadmap["I-4.1"]["depends_on"] == ["I-4"]
     gap = next(g for g in register["gaps"] if g["id"] == "C1-GAP-0005")
+    gap = gap["authorization_snapshot_994"]
     assert gap["status"] == "INDEPENDENT_VALIDATION_PENDING"
     assert gap["independent_acceptance_status"] == "NOT_STARTED"
 
@@ -1046,7 +1045,7 @@ def test_open_blockers_are_recorded_not_closed() -> None:
     _, _, authority = _load()
     entry = next(
         e
-        for e in authority["next_sequence"]
+        for e in authority["completed"]
         if e["id"] == "FG-C1-CUSTOMER-REMEDIATION-LOOP-001"
     )
     text = " ".join(entry["open_blockers_and_verification_limitations"])
@@ -1060,3 +1059,49 @@ def test_open_blockers_are_recorded_not_closed() -> None:
         "commercial acceptance outstanding",
     ):
         assert required in text, required
+
+
+def test_parallel_closeout_keeps_postmerge_acceptance_and_original_deviations() -> None:
+    """Acceptance evidence must follow the already merged source, never rewrite it."""
+    from datetime import datetime
+    from decimal import Decimal
+
+    program, register, authority = _load()
+    completed = {entry["id"]: entry for entry in authority["completed"]}
+    entry = completed["FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001"]
+    merge = entry["merge_record"]
+    acceptance = entry["engineering_acceptance_current"]
+    review = acceptance["independent_review"]
+    assert merge["source_tree"] == review["source_tree"]
+    assert merge["candidate_tree_equals_merge_tree"] is True
+    assert datetime.fromisoformat(
+        review["reviewed_at"].replace("Z", "+00:00")
+    ) > datetime.fromisoformat(merge["merged_at"].replace("Z", "+00:00"))
+    assert Decimal(acceptance["weighted_score"]) == Decimal("9.700")
+    assert acceptance["all_dimension_floors"] == "MET"
+    assert acceptance["technical_veto"] == "NONE_IDENTIFIED_IN_SCOPE"
+    deviation = entry["governance_deviations"][0]
+    assert deviation["kind"] == "MERGE_BEFORE_INDEPENDENT_ACCEPTANCE"
+    assert deviation["status"] == "RECORDED_NOT_RATIFIED"
+    gap = next(g for g in register["gaps"] if g["id"] == "C1-GAP-0005")
+    assert gap["status"] == "ACCEPTED"
+    assert gap["independent_acceptance_status"] == "ACCEPTED"
+    assert gap["independent_acceptance_evidence"]
+    assert gap["verification_scope"] == "LOCAL_SYNTHETIC_ENGINEERING_ONLY"
+    assert gap["production_acceptance_status"] == "NOT_STARTED"
+    assert not gap["production_evidence"]
+    assert (
+        gap["authorization_snapshot_994"]["independent_acceptance_status"]
+        == "NOT_STARTED"
+    )
+    original = completed["FG-C1-CUSTOMER-REMEDIATION-LOOP-001"]
+    assert original["engineering_acceptance"].startswith("NOT MET")
+    assert "9.640" in original["engineering_acceptance"]
+    assert len(original["governance_deviations"]) == 3
+    assert (
+        completed["FG-C1-GOVERNANCE-ASSET-CUSTOMER-PROJECTION-001"][
+            "rf001_production_remediation"
+        ]
+        == "NOT_VERIFIED"
+    )
+    assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
