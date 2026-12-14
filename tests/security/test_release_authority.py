@@ -629,43 +629,98 @@ def test_release_authority_invariant_is_registered_on_both_postgres_majors() -> 
     assert ci.count("tests/test_release_authority_postgres.py") >= 2
 
 
+_RETAIN_FORBIDDEN = (
+    "register",
+    "anchor",
+    "attestor",
+    "_execute",
+    "_gate",
+    "_acquire_xact_lock",
+    "_insert_receipt",
+    "_insert_release",
+    "_transition",
+    "_insert_policy",
+    "_insert_revocation",
+    "apply_migrations",
+    "_anchor_after",
+    "_before_mutation",
+)
+
+
+def _top_fn(rel: str, name: str) -> tuple[ast.FunctionDef, str]:
+    source = _src(rel)
+    fn = next(
+        n
+        for n in ast.parse(source).body
+        if isinstance(n, ast.FunctionDef) and n.name == name
+    )
+    return fn, ast.get_source_segment(source, fn) or ""
+
+
+def _names(fn: ast.FunctionDef) -> set[str]:
+    return {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)} | {
+        n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)
+    }
+
+
 def test_retain_execution_attestation_is_evidence_retention_only() -> None:
     """C2.3B closeout D8: the retain operation verifies and inserts one
     execution attestation. It never touches the register, the anchor, the
-    schema lock, migrations, releases, receipts or any signing path."""
-    tree = ast.parse(_src("api/schema_migrator.py"))
-    fn = next(
-        n
-        for n in tree.body
-        if isinstance(n, ast.FunctionDef) and n.name == "_cmd_retain"
-    )
-    names = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)} | {
-        n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)
-    }
-    for forbidden in (
-        "register",
-        "anchor",
-        "attestor",
-        "_execute",
-        "_gate",
-        "_acquire_xact_lock",
-        "_insert_receipt",
-        "_insert_release",
-        "_transition",
-        "_insert_policy",
-        "_insert_revocation",
-        "apply_migrations",
-        "_anchor_after",
-        "_before_mutation",
-    ):
-        assert forbidden not in names, forbidden
+    schema lock, migrations, releases, receipts or any signing path.
+
+    After the C2.3B engineering-acceptance correction the operation lives in
+    api/release_attestation_commands.py and the migrator binds its insert
+    through MigratorBindings; every hop of that chain is pinned here so the
+    D8 property is still checked where the code now runs."""
+    # 1. The migrator command only delegates to the canonical retain.
+    cmd, cmd_src = _top_fn("api/schema_migrator.py", "_cmd_retain")
+    for forbidden in _RETAIN_FORBIDDEN:
+        assert forbidden not in _names(cmd), forbidden
+    assert "retain(ctx, bindings=_attestation_bindings())" in " ".join(cmd_src.split())
+
+    # 2. The bindings route insert to the attestation-only insert.
+    bind, _ = _top_fn("api/schema_migrator.py", "_attestation_bindings")
+    insert_kw = [
+        k
+        for c in ast.walk(bind)
+        if isinstance(c, ast.Call)
+        for k in c.keywords
+        if k.arg == "insert"
+    ]
+    assert len(insert_kw) == 1
+    assert isinstance(insert_kw[0].value, ast.Name)
+    assert insert_kw[0].value.id == "_insert_attestation"
+    hop, hop_src = _top_fn("api/schema_migrator.py", "_insert_attestation")
+    assert "insert_attestation(" in hop_src
+    for forbidden in _RETAIN_FORBIDDEN:
+        assert forbidden not in _names(hop), forbidden
+
+    # 3. The insert writes only the execution-attestation ledger.
+    ins, ins_src = _top_fn("api/release_attestation_commands.py", "insert_attestation")
+    for forbidden in _RETAIN_FORBIDDEN:
+        assert forbidden not in _names(ins), forbidden
+    upper = ins_src.upper()
+    assert upper.count("INSERT INTO") == 1
+    assert "INSERT INTO FG_RELEASE_AUTHORITY.EXECUTION_ATTESTATIONS" in upper
+    assert "UPDATE " not in upper and "DELETE " not in upper
+
+    # 4. Retain verifies the whole ledger before the insert, in one transaction.
+    fn, src = _top_fn("api/release_attestation_commands.py", "retain")
+    for forbidden in _RETAIN_FORBIDDEN:
+        assert forbidden not in _names(fn), forbidden
     calls = {
         n.func.id
         for n in ast.walk(fn)
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
     }
-    assert {"verified_ledger", "_insert_attestation"} <= calls
-    src = ast.get_source_segment(_src("api/schema_migrator.py"), fn) or ""
-    # verification precedes the insert, inside the same transaction
-    assert src.index("verified_ledger(") < src.index("_insert_attestation(")
+    attr_calls = {
+        (n.func.value.id, n.func.attr)
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and isinstance(n.func.value, ast.Name)
+    }
+    assert "verified_ledger" in calls
+    assert ("bindings", "insert") in attr_calls
+    assert src.index("verified_ledger(") < src.index("bindings.insert(")
     assert src.count("ctx.engine.begin()") == 1
