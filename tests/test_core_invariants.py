@@ -567,24 +567,65 @@ class TestINV005_GovernanceControls:
         )
 
     def test_governance_router_has_scope_check(self):
+        """Required route guards must fail closed; GET retains read authority.
+
+        This is the HARDENING_PLAN governance INV-005, distinct from the OPA
+        fail-closed INV-005 in SPINE_INVARIANTS.md. Scope metadata alone is not
+        runtime authorization (authz_scope is deliberately a no-op on reads).
         """
-        Governance router must require governance:write scope.
-        Allowed to be skipped until implemented.
-        """
+        from inspect import getclosurevars
+
+        from fastapi.routing import APIRoute
+
+        from api.auth_dispatch import require_permission
+        from api.auth_scopes import require_scopes, verify_api_key
+        from api.deps import tenant_db_required
         from api.governance import router
 
-        has_scope_check = False
-        for dep in router.dependencies:
-            dep_func = getattr(dep, "dependency", None)
-            if dep_func is not None:
-                func_name = getattr(dep_func, "__name__", "")
-                if "scope" in func_name.lower():
-                    has_scope_check = True
+        expected = {
+            ("GET", "/governance/changes"): ("governance.read", frozenset()),
+            ("POST", "/governance/changes"): (
+                "governance.decision",
+                frozenset({"governance:write"}),
+            ),
+            ("POST", "/governance/changes/{change_id}/approve"): (
+                "governance.decision",
+                frozenset({"governance:write"}),
+            ),
+        }
+        routes = {
+            (method, route.path): route
+            for route in router.routes
+            if isinstance(route, APIRoute)
+            for method in route.methods
+        }
+        assert routes.keys() == expected.keys(), "Review every governance route"
+        permission_code = require_permission("sentinel").__code__
+        scope_wrapper = require_scopes("sentinel")
+        scope_code = scope_wrapper.__defaults__[0].dependency.__code__
 
-        if not has_scope_check:
-            pytest.skip(
-                "INV-005 BLOCKER: Governance router missing require_scopes('governance:write')"
-            )
+        def calls(dependant):
+            yield dependant.call
+            for child in dependant.dependencies:
+                yield from calls(child)
+
+        for key, route in routes.items():
+            dependencies = list(calls(route.dependant))
+            assert verify_api_key in dependencies, key
+            assert tenant_db_required in dependencies, key
+            permissions = {
+                frozenset(getclosurevars(call).nonlocals["perms_needed"])
+                for call in dependencies
+                if getattr(call, "__code__", None) is permission_code
+            }
+            scopes = {
+                frozenset(getclosurevars(call).nonlocals["needed"])
+                for call in dependencies
+                if getattr(call, "__code__", None) is scope_code
+            }
+            permission, required_scopes = expected[key]
+            assert permissions == {frozenset({permission})}, key
+            assert scopes == ({required_scopes} if required_scopes else set()), key
 
 
 # =============================================================================

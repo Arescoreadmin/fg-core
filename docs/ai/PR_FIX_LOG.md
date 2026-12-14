@@ -27508,3 +27508,12 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - Scope: authority/program/gap/roadmap/report records and existing governance tests only; no runtime, API contract, migration, dependency, CI/provider configuration or production change. All records become effective only on founder-approved merge; no automatic merge.
 - Verification: exact candidate/merge trees and historical migration blobs checked; existing private manifests/bundles reverified; focused canonical checks and chronology/production-boundary regression retained. Runtime suites and migrations are not repeated for this records-only candidate.
 - Evidence: docs/audits/FG_C1_PARALLEL_CAMPAIGN_FINAL_RECONCILIATION_003.md. Production NOT_VERIFIED; Customer One NO_GO.
+
+
+## 2026-12-14 — INV005-ASSURANCE-01: repair skipped governance guard assertion
+
+- **Work class:** REPAIR. The mandatory governance scope test inspected only router-level dependency names and skipped after read/write guards moved to individual routes.
+- **Fix:** Retain the historical test identity, require the exact route set, and verify actual authentication, permission, tenant and mutation-scope dependencies without skips. Governance INV005 in the hardening plan remains distinct from SPINE INV-005 (OPA fail-closed).
+- **Compatibility:** Preserve permission-authorized read access, including role-implied readers with no literal read scope; `authz_scope` is metadata only. No router-wide write gate, runtime, contract, schema, migration, infrastructure or CI configuration change.
+- **Tests:** Add security-marked synthetic tests for authentication dispatch, separate write scope and permission, tenant SQL filtering, delegated proof/human/lifecycle sequencing, authority outages, declared legacy audit fields, and transaction failure/rollback. Migration-free local execution uses `--noconftest`; identity verification and actor resolution are synthetic, and only the tested SQLite table is created. These tests do not verify production credentials, proof cryptography, canonical actor audit attribution or PostgreSQL RLS.
+- **Validation:** Targeted tests and bounded in-memory fault injections; independent review and candidate-bound required CI remain acceptance requirements. No engineering score or production acceptance asserted.
