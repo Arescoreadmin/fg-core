@@ -22,6 +22,20 @@ RUN apt-get update && \
 COPY requirements-shared.txt requirements.txt ./
 RUN pip install --prefix=/install -r requirements.txt
 
+# Filter source in an intermediate stage: deleting after a runtime COPY would
+# leave migrator bytes in the final image's lower layers. API/identity-worker
+# closures and these exact exclusions are pinned by test_migrator_image_spec.py.
+FROM builder AS runtime-source
+COPY . /app
+# BEGIN migrator-only runtime exclusions
+RUN rm /app/api/schema_migrator.py \
+       /app/api/release_attestation_commands.py \
+       /app/api/release_continuity.py \
+       /app/api/release_anchor.py \
+       /app/api/release_anchor_s3.py \
+       /app/api/release_register_dynamodb.py
+# END migrator-only runtime exclusions
+
 ########################################
 # Runtime image
 ########################################
@@ -39,8 +53,8 @@ RUN useradd -m frostgate
 # Copy installed deps from builder
 COPY --from=builder /install /usr/local
 
-# Copy app code
-COPY . /app
+# Copy filtered app code; no migrator source enters a runtime image layer.
+COPY --from=runtime-source /app /app
 # Normalize permissions that may be incorrect when building from a local upload
 # (railway up, docker build .) rather than a fresh git clone. git only tracks
 # the executable bit so local umask anomalies can produce 0600 files that are
