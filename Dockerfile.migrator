@@ -86,7 +86,8 @@ COPY api/__init__.py api/db.py api/db_migrations.py api/db_models.py \
      api/db_models_timeline.py api/db_models_timeline_authority.py \
      api/db_models_trust_arc.py api/db_models_verification_authority.py \
      api/db_models_verification_bundle.py api/release_anchor.py \
-     api/release_anchor_s3.py api/release_continuity.py api/release_protocol.py \
+     api/release_anchor_s3.py api/release_attestation_commands.py \
+     api/release_continuity.py api/release_protocol.py \
      api/release_register_dynamodb.py api/release_state.py \
      api/schema_authority.py api/schema_migrator.py api/signed_artifacts.py \
      /app/api/

@@ -50,13 +50,15 @@ def _path(mod: str) -> Path | None:
     return None
 
 
-def migrator_closure() -> tuple[set[str], set[str]]:
+def source_closure(
+    *roots: str, include_module_strings: bool = False
+) -> tuple[set[str], set[str]]:
     """(repository files, third-party top-level imports) reachable from
     ``api.schema_migrator`` through any import statement at any depth."""
     std = set(sys.stdlib_module_names)
     seen: set[str] = set()
     third: set[str] = set()
-    queue = ["api.schema_migrator"]
+    queue = list(roots)
     while queue:
         m = queue.pop()
         if m in seen:
@@ -90,6 +92,16 @@ def migrator_closure() -> tuple[set[str], set[str]]:
                 else:
                     mod = node.module or ""
                 names = [mod] + [f"{mod}.{a.name}" for a in node.names]
+            elif (
+                include_module_strings
+                and isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and node.value.split(".")[0] in LOCAL
+                and _path(node.value) is not None
+            ):
+                # Conservative: include every existing local module string,
+                # including optional routers passed through dynamic helpers.
+                names = [node.value]
             for n in names:
                 top = n.split(".")[0]
                 if top in std or top == "__future__":
@@ -101,6 +113,10 @@ def migrator_closure() -> tuple[set[str], set[str]]:
                     third.add(top)
     files = {str(p.relative_to(ROOT)) for x in seen if (p := _path(x)) is not None}
     return files, third
+
+
+def migrator_closure() -> tuple[set[str], set[str]]:
+    return source_closure("api.schema_migrator")
 
 
 def _dockerfile_sources() -> set[str]:
@@ -196,3 +212,34 @@ def test_dependency_security_gates_audit_the_migrator_profile() -> None:
         "requirements-migrator.txt"
         in mk.split("DEPS_INPUTS :=", 1)[1].split("\n", 1)[0]
     )
+
+
+def test_runtime_exclusions_preserve_api_worker_and_final_image_layers() -> None:
+    """Remove only inventoried migrator sources, before a final-layer COPY."""
+    api, api_third = source_closure("api.main", include_module_strings=True)
+    worker, worker_third = source_closure(
+        "admin_gateway.identity.worker_main", include_module_strings=True
+    )
+    migrator, _ = migrator_closure()
+    text = (ROOT / "Dockerfile").read_text()
+    block = text.split("# BEGIN migrator-only runtime exclusions", 1)[1].split(
+        "# END migrator-only runtime exclusions", 1
+    )[0]
+    excluded = set(re.findall(r"/app/(api/[a-z_0-9]+\.py)", block))
+    assert excluded == {
+        "api/schema_migrator.py",
+        "api/release_attestation_commands.py",
+        "api/release_continuity.py",
+        "api/release_anchor.py",
+        "api/release_anchor_s3.py",
+        "api/release_register_dynamodb.py",
+    }
+    assert excluded <= migrator
+    assert not excluded & (api | worker)
+    assert not {"boto3", "botocore"} & (api_third | worker_third)
+    assert "FROM builder AS runtime-source" in text
+    source, runtime = text.split("FROM python:3.12-slim AS runtime\n", 1)
+    assert block in source
+    assert "COPY --from=runtime-source /app /app" in runtime
+    assert "COPY . /app" not in runtime  # deleting later would leave layer bytes
+    assert not excluded & {"api/release_protocol.py", "api/release_state.py"}

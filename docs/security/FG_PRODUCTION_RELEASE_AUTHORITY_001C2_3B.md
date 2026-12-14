@@ -718,3 +718,44 @@ floors, every floor met and no veto. No runtime acceptance score is assigned
 to these authorization records. Production NOT_VERIFIED; Customer One NO_GO;
 C2.3C NOT AUTHORIZED. Preserving a smaller governed release surface protects
 the compounding integrity of the institutional evidence history.
+
+### 16.9 Bounded correction implementation (2026-12-14; acceptance pending)
+
+FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001 proceeds from effective
+F1 main `1fb2e8e7` (tree `d28c794e`), with explicit founder continuation and
+separate implementation ownership. The original authorization review HOLD
+and later postmerge governance acceptance chronology remain preserved; no
+historical acceptance is backdated. Section 16.7's 9.655 FAIL is unchanged.
+
+The API/worker image copies from a filtered intermediate source stage.
+Only six modules are excluded: `schema_migrator`,
+`release_attestation_commands`, `release_continuity`, `release_anchor`,
+`release_anchor_s3` and `release_register_dynamodb` under `api/`. Filtering
+before the final runtime COPY prevents their bytes entering final image
+layers. Existing API and identity-worker imports, parent packages, lazy
+imports and conservative existing module-string references are inventoried
+statically; exclusions must be disjoint from both runtime closures and a
+subset of the migrator closure. Shared `release_protocol` and `release_state`
+remain available. Both runtime closures remain SDK-free.
+
+Attestation signing and retention orchestration live cohesively in
+`api/release_attestation_commands.py`. Per-invocation immutable helper
+bindings preserve the canonical migrator refusal type, exit codes,
+configuration helpers and patchable persistence seams without a runtime
+circular import. CLI registration and old helper entry points remain in
+`schema_migrator`; the migrator image's exact COPY closure includes the new
+module. SQL, signature verification, historical-policy/ledger binding,
+postcommit signing and short retention transactions remain unchanged.
+
+Focused pure tests cover valid/absent/unavailable/changed-claim/wrong-key
+signing, persistence failure after commit, transaction separation,
+idempotency, conflicting documents and pre-0219 absence. PostgreSQL proof
+remains the existing required approved-PR disposable synthetic PG16/18 CI;
+no local migration execution. Image artifact validation and fresh
+independent exact-tree engineering acceptance remain required before founder
+merge; source tests alone do not establish either. No score uplift is
+claimed here. Manual COPY/ORM-model coupling and linear historical
+verification remain; no checkpointing, redesign, new migration, provider
+operation or deployment configuration change. Production NOT_VERIFIED;
+Customer One NO_GO; C2.3C NOT AUTHORIZED. The narrower release surface
+protects compounding institutional evidence integrity.

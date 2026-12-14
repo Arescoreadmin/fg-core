@@ -1040,3 +1040,194 @@ def test_revoked_id_implies_revoked_material_over_every_chain_shape() -> None:
                                 assert fp in out and out[fp] <= at
                                 checked += 1
     assert checked > 10_000
+
+
+@pytest.mark.parametrize(
+    "mode,expected_code,expected_authentication",
+    [
+        ("valid", None, "attested"),
+        ("unsigned", None, "unsigned"),
+        ("signer_unavailable", "execution_attestation_failed", "failed"),
+        ("payload_changed", "execution_attestation_mismatch", "failed"),
+        ("wrong_key", "execution_attestation_failed", "failed"),
+        ("retention_failed", "execution_attestation_not_retained", "attested"),
+    ],
+)
+def test_attestation_command_preserves_signature_and_transaction_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    expected_code: str | None,
+    expected_authentication: str,
+) -> None:
+    """Real synthetic signatures; signing outside the separate retention txn."""
+    import contextlib
+    import uuid
+    from types import SimpleNamespace
+
+    from api import release_protocol as rp
+    from api import schema_migrator as sm
+    from tests.release_authority_support import (
+        Key,
+        SyntheticExecutionAttestor,
+        Trust,
+        now,
+    )
+
+    trust = Trust()
+    clock = now()
+    policy = rp.verify_policy_chain(
+        [trust.policy()], pinned_root_fingerprints=frozenset({trust.root.fingerprint})
+    )
+    receipt = {
+        "sequence": 1,
+        "target": {"database_id": d("database")},
+        "release_id": str(uuid.uuid4()),
+        "attempt_id": str(uuid.uuid4()),
+        "artifact_digest": d("artifact"),
+        "security": {"epoch": 1, "trust_policy_digest": policy.digest},
+        "result": {
+            "ledger_fingerprint": d("ledger"),
+            "schema_fingerprint": d("schema"),
+            "ledger_head": "0219",
+        },
+        "outcome": "succeeded",
+    }
+    events: list[str] = []
+
+    class Engine:
+        active = False
+
+        @contextlib.contextmanager
+        def begin(self) -> Any:
+            assert not self.active
+            self.active = True
+            events.append("begin_retention")
+            try:
+                yield self
+            finally:
+                self.active = False
+                events.append("end_retention")
+
+    engine = Engine()
+
+    class Attestor(SyntheticExecutionAttestor):
+        def attest(self, payload: dict[str, Any]) -> dict[str, Any]:
+            assert not engine.active
+            events.append("sign")
+            return super().attest(payload)
+
+    attestor = Attestor(
+        Key(trust.executor.key_id) if mode == "wrong_key" else trust.executor,
+        fail=mode == "signer_unavailable",
+        tamper=mode == "payload_changed",
+    )
+    ctx = sm.Ctx(
+        {},
+        None,
+        sm.Authorities(
+            attestor=None if mode == "unsigned" else attestor, host_clock=lambda: clock
+        ),
+        {"result": "ok"},
+        engine=engine,
+    )  # type: ignore[arg-type]
+
+    def insert(conn: Any, env: Any, doc: Any, digest: str) -> str:
+        assert conn is engine and engine.active
+        assert digest == rp.receipt_digest(receipt)
+        assert env.payload == rp.execution_attestation_payload(
+            receipt, digest, executor=attestor.identity(), issued_at=clock
+        )
+        assert doc == ctx.evidence["execution_attestation"]
+        events.append("insert")
+        if mode == "retention_failed":
+            raise RuntimeError("synthetic persistence failure")
+        return "retained"
+
+    monkeypatch.setattr(sm, "_insert_attestation", insert)
+    plan = SimpleNamespace(
+        policy=policy,
+        identity=SimpleNamespace(environment=trust.environment, service=trust.service),
+    )
+    if expected_code:
+        with pytest.raises(sm.MigratorRefusal) as exc:
+            sm._attest(ctx, plan, receipt, rp.receipt_digest(receipt))
+        assert (exc.value.exit_code, exc.value.code) == (
+            sm.EXIT_RECOVERY,
+            expected_code,
+        )
+        assert ctx.evidence["result"] == "committed"
+    else:
+        sm._attest(ctx, plan, receipt, rp.receipt_digest(receipt))
+    assert ctx.evidence["execution_authentication"] == expected_authentication
+    if mode in {"valid", "retention_failed"}:
+        assert events == ["sign", "begin_retention", "insert", "end_retention"]
+        assert ctx.evidence["execution_evidence_retention"] == (
+            "failed" if mode == "retention_failed" else "retained"
+        )
+    elif mode == "unsigned":
+        assert events == []
+    else:
+        assert events == ["sign"]  # never retain unverified or changed claims
+        assert "execution_attestation" not in ctx.evidence
+
+
+@pytest.mark.parametrize("state", ["inserted", "identical", "conflict", "absent"])
+def test_attestation_insert_preserves_idempotency_and_conflict_refusal(
+    monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    from types import SimpleNamespace
+
+    from api import schema_migrator as sm
+
+    monkeypatch.setattr(
+        rc,
+        "attestation_store",
+        lambda _c: rc.STORE_ABSENT if state == "absent" else rc.STORE_PRESENT,
+    )
+    statements: list[tuple[str, dict[str, Any]]] = []
+    digest = d("signed-document")
+    env = SimpleNamespace(
+        digest=digest,
+        payload={
+            "receipt_sequence": 1,
+            "release_id": "release",
+            "attempt_id": "attempt",
+            "database_id": d("database"),
+        },
+    )
+
+    class Connection:
+        def execute(self, sql: Any, params: dict[str, Any]) -> Any:
+            statements.append((str(sql), params))
+            return SimpleNamespace(
+                first=lambda: (digest,) if state == "inserted" else None,
+                scalar=lambda: digest if state == "identical" else d("other"),
+            )
+
+    if state == "conflict":
+        with pytest.raises(sm.MigratorRefusal) as exc:
+            sm._insert_attestation(Connection(), env, {"signed": "doc"}, d("receipt"))
+        assert (exc.value.exit_code, exc.value.code) == (
+            7,
+            "execution_attestation_conflict",
+        )
+    else:
+        result = sm._insert_attestation(
+            Connection(), env, {"signed": "doc"}, d("receipt")
+        )
+        assert (
+            result
+            == {
+                "inserted": sm.RETAINED,
+                "identical": sm.ALREADY_RETAINED,
+                "absent": sm.STORE_ABSENT,
+            }[state]
+        )
+    if state == "absent":
+        assert statements == []
+    else:
+        assert statements[0][1]["d"] == d("receipt")
+        assert statements[0][1]["ad"] == digest
+        assert "ON CONFLICT (receipt_digest) DO NOTHING" in statements[0][0]
+        assert all("UPDATE" not in sql and "DELETE" not in sql for sql, _ in statements)
+        assert len(statements) == (1 if state == "inserted" else 2)
