@@ -541,3 +541,34 @@ Original authorization snapshots and deviations above remain historical facts.
 - No new capability is authorized. The existing offline CUSTOMER-ZERO-RUN3-HUMAN-COST-REVIEW-001 remains authorized, without spending; the selector's I-7 proposal remains PROPOSED and requires founder authorization. Do not begin either assignment as part of this reconciliation. C2.3C stays NOT_AUTHORIZED; all production activation gates remain.
 
 The independent scorecard,16-item dispositions, limits and evidence references are in `docs/audits/FG_C1_PARALLEL_CAMPAIGN_FINAL_RECONCILIATION_003.md`. Customer One NO_GO; production NOT_VERIFIED.
+
+
+**Authorization proposed 2026-12-14 — FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001.**
+Effective only on explicit founder review and merge of the authorization PR,
+required CI and merged-main checker ALLOW (F1); preparation is not effective
+authority. The canonical `roadmap_authority.yaml` entry records NEW scope,
+not REPAIR, beyond the ONE D8/D9 follow-up consumed by #989. Freeze Law
+criteria (1) and (3): the C23B engineering gate remains unmet, and bounded
+source/orchestration isolation reduces the inspection surface with measured
+import/image inventories and focused regression evidence.
+
+The follow-up is limited to proven migrator-only source exclusion from the
+API image and cohesive attestation/retention extraction, including the
+existing migrator COPY closure. Provider construction stays isolated. No
+ORM/provider/trust/recovery redesign, checkpointing, generator, dependency,
+contract, schema, migration, workflow, infrastructure or deployment config
+change. Existing required approved-PR CI replay only may use positively
+verified disposable isolated synthetic PG16/18 services, test credentials and
+existing infrastructure. No local, operational or E1 migration authority;
+backup/copy/decrypt/restore require separate explicit founder F2/F3 approval.
+
+Root must release a separate implementation worktree after F1. At most one
+authorization and one implementation PR; disclosure review before publication;
+no automatic merge. Implementation acceptance requires exact commit/tree,
+required CI, fresh independent non-implementer review BEFORE founder merge,
+weighted >=9.700 with unchanged eight weights/floors, every floor met and no
+veto. Records carry no invented runtime score. Historical C23B 9.655 FAIL,
+I-4 9.640/deviations and #996 postmerge chronology remain unchanged. No gap
+closes. Production NOT_VERIFIED; Customer One NO_GO; C2.3C NOT AUTHORIZED.
+This protects compounding release/evidence integrity without a new commercial
+activation claim.
