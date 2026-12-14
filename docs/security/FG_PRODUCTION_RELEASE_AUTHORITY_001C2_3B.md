@@ -727,7 +727,7 @@ separate implementation ownership. The original authorization review HOLD
 and later postmerge governance acceptance chronology remain preserved; no
 historical acceptance is backdated. Section 16.7's 9.655 FAIL is unchanged.
 
-The API/worker image copies from a filtered intermediate source stage.
+The root API image copies from a filtered intermediate source stage.
 Only six modules are excluded: `schema_migrator`,
 `release_attestation_commands`, `release_continuity`, `release_anchor`,
 `release_anchor_s3` and `release_register_dynamodb` under `api/`. Filtering
@@ -737,6 +737,8 @@ imports and conservative existing module-string references are inventoried
 statically; exclusions must be disjoint from both runtime closures and a
 subset of the migrator closure. Shared `release_protocol` and `release_state`
 remain available. Both runtime closures remain SDK-free.
+The identity worker uses the unchanged `admin_gateway/Dockerfile`; its
+source packaging is not changed by this API-only exclusion.
 
 Attestation signing and retention orchestration live cohesively in
 `api/release_attestation_commands.py`. Per-invocation immutable helper
