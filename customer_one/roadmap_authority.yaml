@@ -97,6 +97,68 @@ active_objective:
     defensible customer-facing release.
 
 next_sequence:
+  - id: "FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001"
+    title: "C2.3B bounded source isolation and attestation orchestration correction"
+    work_class: "FOUNDER_AUTHORIZED"
+    status: NEXT
+    program: "FG-CUSTOMER-ONE-001"
+    milestone: "C1-01"
+    source_gaps: ["C1-GAP-0013", "C1-GAP-0014"]
+    authorized_by: >
+      Founder directive FG-C1-RECOVERY-QUALIFICATION-AND-RELEASE-ENGINEERING-CLOSURE-001,
+      2026-12-14. Effective only on the explicit founder-approved merge of this
+      authorization PR, with required CI and independent review complete.
+      Preparing or opening this PR is not effective implementation authority.
+    baseline: "main 10c3753dfa43bf8fc634cdb22f25a7b74e325e6a, tree dd6ebab845b67ecd964e5b92c9cc6eeaae62af47; rebind if main moves"
+    blocker_closed: >
+      Unmet C2.3B engineering acceptance (9.655 < 9.700) for governed recovery;
+      bounded source/orchestration isolation addresses the residual inspection
+      burden. No open security/correctness defect or score uplift is claimed;
+      only fresh independent implementation review can establish acceptance.
+    freeze_law_basis: >
+      Criterion (1): the recorded C2.3B engineering acceptance gate remains unmet
+      (9.655 against 9.700) for governed recovery. Criterion (3): excluding proven
+      migrator-only source and extracting cohesive orchestration reduce the
+      inspection surface, to be verified by import/image inventories and focused
+      regression evidence. No substantive security/correctness defect or
+      contracted requirement is claimed; this is NEW SCOPE, not REPAIR.
+    architecture_declaration: >
+      This subsystem is NOT standalone. It is governed release support for the
+      tenant-scoped Field Assessment Engagement Substrate; existing authorities
+      remain canonical.
+    scope: >
+      ONE new bounded implementation follow-up beyond the D8/D9 follow-up
+      consumed by #989, not a reopening of that authorization. Inventory API,
+      worker and migrator source closures; exclude only proven migrator-only
+      source from the API image; extract cohesive attestation/retention
+      orchestration from api/schema_migrator.py while preserving behavior,
+      CLI, evidence, errors and transaction boundaries; update the existing
+      deterministic migrator COPY closure and focused regression evidence.
+      Provider construction already lives in release_continuity and stays there.
+      No ORM redesign, generator, checkpointing, provider/trust/recovery redesign,
+      dependency, contract, schema, new or historical migration, CI workflow,
+      infrastructure or deployment configuration change. No production access,
+      credentials, real data, provider calls, procurement, spending, image
+      publication, deployment, promotion, rollback or automatic merge.
+    synthetic_ci_exception: >
+      Only existing required C23B approved-PR CI migration replay may execute
+      on positively verified disposable isolated synthetic PostgreSQL 16 and 18
+      services, using test credentials and existing infrastructure. No local
+      migration execution is authorized. This is NOT operational or E1 authority;
+      backup, copy, decrypt and restore require separate explicit founder F2/F3
+      approval of exact objectives, retention, custody, source, target and resources.
+    implementation_preconditions:
+      - "F1: explicit founder review and merge of this authorization PR, then merged-main authority and checker ALLOW; chat preparation approval is insufficient"
+      - "Root exclusivity and ownership release for a separate isolated implementation worktree; no implementation before F1"
+    implementation_merge_preconditions:
+      - "At most ONE authorization PR and ONE implementation PR; disclosure review before publication; never merge automatically"
+      - "Exact candidate commit/tree, required CI, focused scope evidence and synthetic CI isolation receipt current"
+      - "Independent non-implementer review timestamped BEFORE founder merge: exact weighted score >=9.700, unchanged eight weights and floors, every floor met, no veto"
+    acceptance:
+      - "Historical C23B 9.655 FAIL and I-4 9.640/deviations and #996 postmerge chronology remain unchanged; no forecast score"
+      - "API/worker stay SDK-free; no new provider/release authority; receipt, replay, recovery, idempotency and migration history preserved"
+      - "No runtime score invented for authorization records; implementation acceptance requires separate exact-tree evidence"
+      - "Synthetic acceptance never proves production acceptance; production NOT_VERIFIED and Customer One NO_GO; C2.3C remains NOT AUTHORIZED"
   - id: "CUSTOMER-ZERO-RUN3-HUMAN-COST-REVIEW-001"
     title: "Human cost-authorization review and decision preparation"
     work_class: "OFFLINE_PREPARATION"

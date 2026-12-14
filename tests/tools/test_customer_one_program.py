@@ -288,6 +288,7 @@ def test_executed_audit_is_completed_with_receipt_separate_from_acceptance() -> 
 def test_merged_next_items_are_reconciled_without_claiming_acceptance() -> None:
     _, _, authority = _load()
     assert [e["id"] for e in authority["next_sequence"]] == [
+        "FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001",
         "CUSTOMER-ZERO-RUN3-HUMAN-COST-REVIEW-001",
         "L14",
         "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
@@ -1105,3 +1106,78 @@ def test_parallel_closeout_keeps_postmerge_acceptance_and_original_deviations() 
         == "NOT_VERIFIED"
     )
     assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
+
+
+def test_c23b_new_scope_preserves_f1_and_synthetic_ci_boundary() -> None:
+    """The consumed #989 authorization cannot silently authorize a new refactor."""
+    from tools.ci import check_customer_one_roadmap as roadmap
+
+    program, register, authority = _load()
+    item = "FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001"
+    entries = [e for e in authority["next_sequence"] if e["id"] == item]
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry["work_class"] == "FOUNDER_AUTHORIZED"
+    assert entry["status"] == "NEXT"
+    assert set(entry["source_gaps"]) == {"C1-GAP-0013", "C1-GAP-0014"}
+    assert "NEW SCOPE, not REPAIR" in " ".join(entry["freeze_law_basis"].split())
+    assert "9.655 < 9.700" in entry["blocker_closed"]
+    assert (
+        "No open security/correctness defect or score uplift" in entry["blocker_closed"]
+    )
+    assert "explicit founder-approved merge" in entry["authorized_by"]
+    assert "not effective implementation authority" in entry["authorized_by"]
+    preconditions = " ".join(entry["implementation_preconditions"])
+    for condition in (
+        "F1",
+        "merged-main",
+        "checker ALLOW",
+        "no implementation before F1",
+    ):
+        assert condition in preconditions
+    scope = " ".join(entry["scope"].split())
+    for restriction in (
+        "consumed by #989",
+        "proven migrator-only",
+        "attestation/retention",
+        "Provider construction already lives in release_continuity",
+        "No ORM redesign",
+        "checkpointing",
+        "new or historical migration",
+        "deployment configuration change",
+        "automatic merge",
+    ):
+        assert restriction in scope
+    ci = " ".join(entry["synthetic_ci_exception"].split())
+    for boundary in (
+        "existing required C23B approved-PR CI",
+        "positively verified",
+        "disposable isolated synthetic PostgreSQL 16 and 18",
+        "test credentials and existing infrastructure",
+        "No local migration",
+        "NOT operational or E1 authority",
+        "explicit founder F2/F3",
+    ):
+        assert boundary in ci
+    assert "BEFORE founder merge" in " ".join(
+        entry["implementation_merge_preconditions"]
+    )
+    assert "unchanged eight weights and floors" in " ".join(
+        entry["implementation_merge_preconditions"]
+    )
+    assert "every floor met, no veto" in " ".join(
+        entry["implementation_merge_preconditions"]
+    )
+    assert roadmap._check_item(authority, item)
+    # The predecessor and an unmerged candidate never grant canonical authority:
+    # remove this one new entry and the checker must fail closed again.
+    prior = copy.deepcopy(authority)
+    prior["next_sequence"] = [e for e in prior["next_sequence"] if e["id"] != item]
+    assert not roadmap._check_item(prior, item)
+    mirrors = program["implementation_roadmap"]["operational_items"]
+    assert len([m for m in mirrors if m["id"] == item]) == 1
+    assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
+    gaps = {g["id"]: g for g in register["gaps"]}
+    for gid in entry["source_gaps"]:
+        assert gaps[gid]["status"] == "AUTHORIZED"
+        assert gaps[gid]["production_acceptance_status"] == "NOT_STARTED"

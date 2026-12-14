@@ -683,3 +683,38 @@ behaviour-preserving refactor:
 That is new scope and needs founder authorization. Checkpointing is
 infrastructure expansion and is frozen.
 
+
+### 16.8 Bounded engineering correction authorization (2026-12-14)
+
+FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001 is a NEW scope entry in
+`customer_one/roadmap_authority.yaml`, under the founder's
+FG-C1-RECOVERY-QUALIFICATION-AND-RELEASE-ENGINEERING-CLOSURE-001 directive.
+It becomes effective only after explicit founder review and merge of the
+separate authorization PR and merged-main checker ALLOW (F1). Preparing or
+opening that PR does not authorize implementation. The ONE D8/D9 follow-up
+was consumed by #989; it is not reopened. Section 16.7's historical 9.655
+FAIL, all weights/floors, and the checkpointing freeze remain unchanged.
+
+The bounded follow-up excludes only proven migrator-only source from the
+API image and extracts cohesive attestation/retention orchestration from
+`api/schema_migrator.py`, preserving behavior, CLI, evidence, refusal and
+transaction semantics and the deterministic migrator COPY closure. Provider
+construction stays in `release_continuity`. No ORM, provider, trust or
+recovery redesign, generator, checkpointing, dependency, contract, schema,
+migration, workflow, infrastructure or deployment configuration change.
+
+Only existing required C23B approved-PR CI replay on positively verified,
+disposable isolated synthetic PG16/18 services, using test credentials and
+existing infrastructure, is permitted. No local migrations or operational/E1
+migration authority. Backup/copy/decrypt/restore require separate explicit
+founder F2/F3 approval with exact objectives, retention, custody, source,
+target and resources. No production, provider operation, credentials,
+spending, publication of images, activation or automatic merge is authorized.
+
+Implementation needs a fresh root ownership release after F1, exact
+commit/tree evidence, required CI and independent non-implementer review
+before founder merge: exact weighted >=9.700, unchanged eight weights and
+floors, every floor met and no veto. No runtime acceptance score is assigned
+to these authorization records. Production NOT_VERIFIED; Customer One NO_GO;
+C2.3C NOT AUTHORIZED. Preserving a smaller governed release surface protects
+the compounding integrity of the institutional evidence history.
