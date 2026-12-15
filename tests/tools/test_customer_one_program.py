@@ -1283,3 +1283,111 @@ def test_c23b_final_reconciliation_separates_acceptance_from_governance() -> Non
     for gid in ("C1-GAP-0013", "C1-GAP-0014"):
         assert gaps[gid]["production_acceptance_status"] == "NOT_STARTED"
     assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
+
+
+def test_single_founder_control_is_bounded_and_never_claims_independence() -> None:
+    """FDR-C1-SINGLE-FOUNDER-CONTROL-001 (D-G1, D-G4) amends the D-4 entry for E1
+    synthetic qualification only: technical compensating controls are never
+    recorded as independent human custody or review, residual risks stay on
+    C1-GAP-0036 whose acceptance criteria are unchanged, and the migration
+    exception authorizes no backup, restore or production migration."""
+    program, register, authority = _load()
+    entry = next(
+        e
+        for e in authority["next_sequence"]
+        if e["id"] == "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+    )
+    assert entry["founder_decision"] == "D-4"
+    sf = entry["single_founder_control"]
+    assert sf["founder_decision"].startswith("FDR-C1-SINGLE-FOUNDER-CONTROL-001")
+    assert "founder-approved merge" in sf["effective"]
+    assert sf["scope"] == "E1 SYNTHETIC recovery qualification only"
+    assert "not independent human" in " ".join(sf["fact"].split())
+    assert len(sf["compensating_controls"]) == 10
+    not_claimed = " ".join(sf["not_claimed"].split())
+    for required in (
+        "never recorded as, independent human custody, independent human review",
+        "Technical separation is not human independence",
+        "acceptance criteria are unchanged",
+        "No production recovery acceptance",
+        "obligation is waived",
+    ):
+        assert required in not_claimed, required
+    assert [r["id"] for r in sf["residual_risks"]] == [
+        "SF-R1",
+        "SF-R2",
+        "SF-R3",
+        "SF-R4",
+    ]
+    assert sf["residual_risk_gap"] == "C1-GAP-0036"
+    triggers = " ".join(sf["re_evaluation_triggers"])
+    for trigger in ("DPA", "regulator", "SOC 2", "ISO", "insurer", "OFFER B"):
+        assert trigger in triggers, trigger
+    assert "before any production extraction" in " ".join(
+        sf["custody_assurance_decision"].split()
+    )
+    exception = " ".join(entry["e1_synthetic_source_migration_exception"].split())
+    for required in (
+        "E1 SYNTHETIC only",
+        "existing canonical migrations, unchanged",
+        "ONE positively verified empty",
+        "nonproduction PostgreSQL",
+        "synthetic data, test credentials",
+        "approved F2 ceilings",
+        "controlled teardown",
+        "No execution before this amendment is effective",
+        "target is positively verified",
+        "does NOT authorize backup transfer, decryption, restore, production migration or restored-copy rehearsal",
+        "F3-STATE-PROOF and F3-EXECUTION remain separate",
+    ):
+        assert required in exception, required
+    # the older C23B CI-only boundary is untouched
+    c23b = next(
+        e
+        for e in authority["completed"]
+        if e["id"] == "FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001"
+    )
+    assert "NOT operational or E1 authority" in " ".join(
+        c23b["synthetic_ci_exception"].split()
+    )
+    gap = next(g for g in register["gaps"] if g["id"] == "C1-GAP-0036")
+    assert gap["acceptance_criteria"] == [
+        "Independent encrypted logical backup at a consistent snapshot exists outside Railway with independently held recovery keys",
+        "Isolated restore drill at the current schema passes with same-snapshot completeness proof and measured RTO",
+        "Native backup retention and capacity verified",
+    ]
+    assert gap["status"] == "AUTHORIZED"
+    assert gap["independent_acceptance_status"] == "NOT_STARTED"
+    assert gap["production_acceptance_status"] == "NOT_STARTED"
+    limitations = " ".join(gap["remaining_limitations"])
+    for required in ("SF-R1", "SF-R2", "SF-R3", "SF-R4", "are NOT provided"):
+        assert required in limitations, required
+    decisions = {
+        d["id"]: d for d in program["implementation_roadmap"]["founder_decisions"]
+    }
+    assert decisions["FDR-C1-SINGLE-FOUNDER-CONTROL-001"]["status"].startswith(
+        "DECIDED"
+    )
+    assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
+
+
+def test_d2_retains_accept_001_for_every_offer_and_d1_stays_open() -> None:
+    """Founder decision D-2: CUSTOMER-ZERO-ACCEPT-001 stays mandatory for every
+    offer (R-1 option a). Nothing is unblocked and D-1 is not recorded."""
+    from tools.ci import check_customer_one_roadmap as roadmap
+
+    program, _, authority = _load()
+    decisions = {
+        d["id"]: d for d in program["implementation_roadmap"]["founder_decisions"]
+    }
+    d2 = decisions["D-2"]["status"]
+    assert d2.startswith("DECIDED") and "no OFFER A exemption" in d2
+    assert decisions["D-1"]["status"] == "OPEN"
+    r1 = next(r for r in program["planning_reconciliation"] if r["id"] == "R-1")
+    assert r1["status"].startswith("DECIDED") and "option (a)" in r1["status"]
+    assert (
+        authority["active_objective"]["immediate_prerequisite"]
+        == "CUSTOMER-ZERO-ACCEPT-001"
+    )
+    assert "CUSTOMER-ZERO-ACCEPT-001" in {e["id"] for e in authority["blocked"]}
+    assert not roadmap._check_item(authority, "CUSTOMER-ZERO-ACCEPT-001")

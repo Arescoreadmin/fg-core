@@ -2107,7 +2107,13 @@
       ],
       "production_acceptance_status": "NOT_STARTED",
       "remaining_limitations": [
-        "Synthetic rehearsal PASS only; production extraction (E1) on HOLD"
+        "Synthetic rehearsal PASS only; production extraction (E1) on HOLD",
+        "FDR-C1-SINGLE-FOUNDER-CONTROL-001: E1 synthetic qualification uses technical compensating controls under one human; independent human custody and independent human review are NOT provided and are not claimed; acceptance criteria unchanged; no production recovery acceptance",
+        "Residual risk SF-R1 (sole insider): no second human can veto or detect a founder action",
+        "Residual risk SF-R2 (founder incapacity): no second human can operate recovery or use the recovery key",
+        "Residual risk SF-R3 (shared ultimate identity and control): every separate identity is ultimately controlled by the founder",
+        "Residual risk SF-R4 (self-commissioned review): the accountable party commissions and accepts every review",
+        "A separate founder custody assurance decision is required before any production extraction; re-evaluate on any customer contract or DPA term, regulator, SOC 2 or ISO assurance, insurer requirement, OFFER B or commercial scope change"
       ]
     },
     {
