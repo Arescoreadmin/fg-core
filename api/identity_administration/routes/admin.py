@@ -24,6 +24,7 @@ from api.db_models import TenantUser
 from api.db_models_identity import TenantInvitation
 from api.identity.store import TenantIdentityStore
 from api.identity.workforce_token import generate as generate_workforce_token
+from api.tenant_admin_authority import assert_role_delegatable
 
 router = APIRouter(
     prefix="/identity/admin",
@@ -205,6 +206,21 @@ def _require_tenant(actor: ActorContext) -> str:
     return actor.tenant_id
 
 
+def _enforce_invite_delegation_ceiling(
+    actor: ActorContext, assigned_roles: list[str]
+) -> None:
+    """Apply the canonical tenant-admin delegation ceiling to every role.
+
+    ``user.invite`` is held by customer ``tenant_admin``; such actors may only
+    assign roles allowed by ``api.tenant_admin_authority``. Platform admins are
+    not bound by the tenant ceiling. Must run before any side effect.
+    """
+    if actor.has_permission("platform.admin"):
+        return
+    for role in assigned_roles:
+        assert_role_delegatable(role)
+
+
 def _issue_canonical_invitation(
     *,
     tenant_id: str,
@@ -275,6 +291,7 @@ def invite_user(
     actor: ActorContext = Depends(require_permission("user.invite")),
 ) -> InviteUserResponse:
     tenant_id = _require_tenant(actor)
+    _enforce_invite_delegation_ceiling(actor, body.assigned_roles)
     svc = get_admin_services()
     identity, _, _ = svc.administration_service.invite_user(
         tenant_id=tenant_id,

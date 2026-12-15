@@ -1,3 +1,11 @@
+## fix(identity): FG-C1-TENANT-INVITE-DELEGATION-REPAIR-001 — enforce the delegation ceiling on identity admin invitations
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED (P0 security defect repair). No migration, schema, contract or workflow change.
+- **Defect:** `POST /identity/admin/users/invite` requires only `user.invite`, which customer `tenant_admin` holds. The route wrote `assigned_roles[0]` into `tenant_users.role` and the canonical invitation, and passed all `assigned_roles` to the administration service, without applying the canonical delegation ceiling (`DELEGATABLE_ROLES` / `FORBIDDEN_DELEGATION_ROLES`) that the TENANT-ADMIN-001 invite path enforces. Non-delegatable and unknown roles were persisted.
+- **Fix:** `_enforce_invite_delegation_ceiling` in `api/identity_administration/routes/admin.py` calls the existing `assert_role_delegatable` for every `assigned_roles` entry before any side effect. Actors holding `platform.admin` are not bound by the tenant ceiling (same pattern as `get_client_lifecycle`). Error shape is the existing `ROLE_NOT_DELEGATABLE` (403; 422 for an empty role). No role policy duplicated.
+- **Tests:** `tests/security/test_identity_admin_invite_delegation_ceiling.py` (35): every forbidden role plus unknown/case-variant roles rejected with no `tenant_users`, `tenant_invitations`, identity, invitation or audit record; forbidden role in a non-first position rejected; every delegatable role and the default role accepted; tenant-bound writes; platform admin unchanged. Before fix 22 failed / 13 passed; after 35 passed. Five guard mutations all killed.
+- **Not changed:** the administration service and identity store (no caller authority context; platform-only callers rely on them), the reissue path (copies the stored role, cannot introduce a new one), QA RBAC.
+
 ## fix(testing): FG-TEST-POLICY-DRIFT-HERMETICITY-001 — isolate policy-drift artifacts in signed testing-run API tests
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED (defect repair). Founder Phase 4 approval, 2026-12-08. Separate from I-3.1; does not resolve A33.
