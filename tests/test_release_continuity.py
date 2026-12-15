@@ -8,10 +8,11 @@ tests/test_release_continuity_postgres.py.
 
 from __future__ import annotations
 
+import argparse
 import dataclasses
 import socket
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -1123,13 +1124,13 @@ def test_attestation_command_preserves_signature_and_transaction_boundary(
     )
     ctx = sm.Ctx(
         {},
-        None,
+        argparse.Namespace(),  # attest never reads ctx.args
         sm.Authorities(
             attestor=None if mode == "unsigned" else attestor, host_clock=lambda: clock
         ),
         {"result": "ok"},
         engine=engine,
-    )  # type: ignore[arg-type]
+    )
 
     def insert(conn: Any, env: Any, doc: Any, digest: str) -> str:
         assert conn is engine and engine.active
@@ -1144,9 +1145,16 @@ def test_attestation_command_preserves_signature_and_transaction_boundary(
         return "retained"
 
     monkeypatch.setattr(sm, "_insert_attestation", insert)
-    plan = SimpleNamespace(
-        policy=policy,
-        identity=SimpleNamespace(environment=trust.environment, service=trust.service),
+    # attest reads only plan.policy and plan.identity.{environment,service}; this
+    # minimal stand-in is declared as the Plan it replaces for the type checker.
+    plan = cast(
+        "sm.Plan",
+        SimpleNamespace(
+            policy=policy,
+            identity=SimpleNamespace(
+                environment=trust.environment, service=trust.service
+            ),
+        ),
     )
     if expected_code:
         with pytest.raises(sm.MigratorRefusal) as exc:
@@ -1231,3 +1239,39 @@ def test_attestation_insert_preserves_idempotency_and_conflict_refusal(
         assert "ON CONFLICT (receipt_digest) DO NOTHING" in statements[0][0]
         assert all("UPDATE" not in sql and "DELETE" not in sql for sql, _ in statements)
         assert len(statements) == (1 if state == "inserted" else 2)
+
+
+@pytest.mark.parametrize("path", [None, ""])
+def test_retain_without_attestation_refuses_before_any_database_access(
+    monkeypatch: pytest.MonkeyPatch, path: str | None
+) -> None:
+    """FG-C1-C23B-POSTMERGE-ASSURANCE-REPAIR-001 (independent finding F3): the
+    recovery retain refuses a missing attestation path with
+    execution_attestation_missing / EXIT_REFUSED through the canonical migrator
+    wiring, before loading a document, resolving an identity or opening an
+    engine, and without recording a result."""
+    from api import schema_migrator as sm
+
+    def unreachable(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("retain must refuse before this step")
+
+    monkeypatch.setattr(sm, "_load", unreachable)
+    monkeypatch.setattr(sm, "_identity", unreachable)
+    monkeypatch.setattr(sm, "_engine", unreachable)
+    monkeypatch.setattr(sm, "_insert_attestation", unreachable)
+    ctx = sm.Ctx(
+        {},
+        argparse.Namespace(execution_attestation=path),
+        sm.Authorities(),
+        {},
+    )
+    with pytest.raises(sm.MigratorRefusal) as exc:
+        sm._cmd_retain(ctx, None)
+    assert (exc.value.exit_code, exc.value.code) == (
+        sm.EXIT_REFUSED,
+        "execution_attestation_missing",
+    )
+    assert exc.value.detail == ""
+    assert ctx.engine is None
+    assert "result" not in ctx.evidence
+    assert "execution_evidence_retention" not in ctx.evidence

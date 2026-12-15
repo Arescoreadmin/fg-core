@@ -15,7 +15,7 @@ from unittest.mock import Mock
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import Table, create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -36,7 +36,9 @@ def boundary(monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
-    PolicyChangeRequest.__table__.create(engine)
+    table = PolicyChangeRequest.__table__
+    assert isinstance(table, Table)
+    table.create(engine)
     session = Session(engine)
     identity = SimpleNamespace(
         tenant="tenant-a",

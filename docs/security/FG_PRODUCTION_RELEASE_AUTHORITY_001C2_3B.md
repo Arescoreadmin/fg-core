@@ -761,3 +761,27 @@ verification remain; no checkpointing, redesign, new migration, provider
 operation or deployment configuration change. Production NOT_VERIFIED;
 Customer One NO_GO; C2.3C NOT AUTHORIZED. The narrower release surface
 protects compounding institutional evidence integrity.
+
+### Postmerge disposition of #1002 (FG-C1-C23B-POSTMERGE-ASSURANCE-REPAIR-001)
+
+- **Merge:** #1002 merged at 2026-12-14T21:20:14Z as `798aff955`. Its tree `66575d58` equals the
+  CI-verified candidate `a6b17bf94`. Required CI: 35 passed, one conditional skip; PG16 replay 2014
+  and PG18 replay 1966 passed.
+- **Independent engineering review: POSTMERGE ENGINEERING ACCEPTANCE at 9.720.** Weights and floors
+  unchanged; every floor met; no technical veto. Started 21:20:14Z, completed 21:26:59Z.
+  - The precondition "independent review before founder merge" was **not met**. This is recorded as
+    FG-C1-C23B-MERGE-DEVIATION-001, neither ratified nor waived.
+  - The acceptance is not backdated, grants no threshold exception, and is not production
+    acceptance.
+- **Postmerge findings, repaired by REPAIR follow-up FG-C1-C23B-POSTMERGE-ASSURANCE-REPAIR-001:**
+  - 4 mypy-gate errors (3 in this PR's new test code, 1 from #998);
+  - the `execution_attestation_missing` refusal was not pinned by a test;
+  - `api/release_attestation_commands.py` had no invariant mapping.
+- **Correction (F5):** the identity worker deploys from `admin_gateway/Dockerfile`, which copies
+  `api/`, so the six migrator-only modules remain in that image.
+  - This is unchanged by #1002 and not a regression.
+  - The earlier validation-record statement that they never enter worker image layers was wrong; it
+    is preserved alongside its dated correction in the private evidence.
+  - Worker-image exclusion is not authorized; it is deferred to separately scoped authority.
+- **Status:** C2.3B overall closure stays HOLD until the REPAIR follow-up passes its own premerge
+  independent acceptance. The historical 9.655 FAIL remains preserved.
