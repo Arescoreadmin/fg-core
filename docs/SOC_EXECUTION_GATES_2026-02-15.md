@@ -9923,3 +9923,23 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - Local synthetic evidence only; bytes live on the local filesystem (`FG_ARTIFACTS_DIR`); durable production storage and all production activation prerequisites remain outstanding. Frontend changes affect `apps/portal` and `apps/console`. Release disposition HOLD_FOR_RELEASE_AUTHORITY; the first authorized qualifying frontend merge requires immediate O-3 verification. Automatic production-domain assignment is disabled per the preserved operational archive, while actual staged deployment enforcement remains NOT_VERIFIED.
 
 **Not changed:** release, QA, disclosure, delivery or result truth authority; operator upload behaviour; deployment; production state; commercial gate (NO_GO).
+
+## 2026-12-15 - feat(ops): scheduled production availability monitor, disabled by default (FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001, C1-GAP-0037)
+
+**Change (CI workflow change):**
+- New `.github/workflows/prod-availability-monitor.yml` (schedule every 15 minutes plus `workflow_dispatch` with a boolean `drill` input). Every job is skipped unless the repository variable `PROD_MONITOR_ENABLED` is exactly `true`. The variable is not set by this change, so merging sends no production request, writes no issue and uses no runner minutes.
+- `observe` job (`contents: read`, `actions: read`): runs the unchanged `tools/testing/production/prod_api_readiness_probe.py` with bounded retry (2 attempts, 30 s apart) and reads the age of the last successful `backup-scheduled.yml` (36 h limit) and `restore-drill-monthly.yml` (33 d limit) runs and of the previous monitor run.
+- `alert` job (`contents: read`, `issues: write`; the only writer): one deduplicated issue per incident kind, comments on continued failure, escalation after 4 unacknowledged failing runs, and recovery comment and close.
+- `tools/ci/check_github_repo_security.py`: `WRITE_SCOPE_ALLOWLIST` gains exactly `("prod-availability-monitor.yml", "alert", "issues")`.
+- New `tools/testing/production/prod_availability_monitor.py` (standard library plus the preinstalled `gh` CLI).
+
+**Security effect:**
+- Top-level `permissions: {}`. The job that reaches the network holds no write scope. Only `GITHUB_TOKEN` is used, with no repository secrets. Checkout does not persist credentials, and untrusted event text is not interpolated.
+- Fail-closed: a missing, unparsable or inconsistent probe result, and missing run history, are UNKNOWN, and UNKNOWN alerts. Maintenance uses the probe's existing 24-hour bound and is never healthy.
+
+**Limits:**
+- The repository is public, so incident issues are public. They carry public URLs, HTTP status codes and exception class names only.
+- GitHub schedules can be delayed or dropped. This repository's daily crons ran up to about 15.5 h late between 2026-11-29 and 2026-12-14. Schedules are disabled after 60 days without repository activity. The monitor cannot detect its own non-execution or a GitHub-wide outage.
+- Deployment-failure and unexpected-trigger detection are not included.
+
+**Not changed:** the readiness probe, prod-auth-smoke, the backup and restore workflows, runtime code, deployment and production state.
