@@ -556,3 +556,76 @@ def test_every_job_is_gated_by_opt_in_variable():
         cond = str(job.get("if", ""))
         assert "vars.PROD_MONITOR_ENABLED == 'true'" in cond, name
         assert "!=" not in cond and "||" not in cond, name
+
+
+# ------------------------------------------------- review #1006 corrections
+
+
+def test_flapping_does_not_escalate_without_consecutive_failures():
+    """fail, healthy, fail, ... never reaches ESCALATE_AFTER consecutive failures."""
+    d = mon.decide(AVAIL, "UNAVAILABLE", None)
+    st = d.state
+    for _ in range(mon.ESCALATE_AFTER * 2):
+        h = mon.decide(AVAIL, "HEALTHY", issue(**st))
+        assert h.action == "UPDATE" and h.state["failures"] == 0
+        f = mon.decide(AVAIL, "UNAVAILABLE", issue(**h.state))
+        assert not f.escalate and f.state["failures"] == 1
+        assert "consecutive failing runs: 1" in f.comment
+        st = f.state
+    # Genuinely consecutive failures still escalate at N.
+    for i in range(2, mon.ESCALATE_AFTER + 1):
+        f = mon.decide(AVAIL, "UNAVAILABLE", issue(**st))
+        assert f.escalate == (i == mon.ESCALATE_AFTER)
+        st = f.state
+
+
+@pytest.mark.parametrize("bad", ["7", -3, 2.5, True, None, [1], {"x": 1}])
+def test_tampered_issue_counters_are_coerced_not_crashing(bad):
+    st = {"failures": bad, "healthy": bad, "runs": bad, "escalated": "yes"}
+    d = mon.decide(AVAIL, "UNKNOWN", issue(**st))
+    assert d.state["failures"] == 1 and d.state["runs"] == 1
+    assert d.state["escalated"] is False
+
+
+class FailingGh(FakeGh):
+    def __init__(self, fail_on, **kw):
+        super().__init__(**kw)
+        self.fail_on = fail_on
+
+    def __call__(self, args):
+        if args[:2] == self.fail_on[:2] and (
+            len(self.fail_on) < 3 or self.fail_on[2] in args
+        ):
+            self.calls.append(args)
+            raise RuntimeError("gh issue failed rc=1")
+        return super().__call__(args)
+
+
+def test_alert_side_gh_failure_fails_closed_and_continues(capsys):
+    fake = FailingGh(["issue", "list", "prod-monitor:availability"])
+    code, results = mon.run_alert(_obs("HEALTHY", backup="STALE"), fake, None, NOW)
+    by = {r["kind"]: r for r in results}
+    assert code == 1  # even though availability observed HEALTHY
+    assert by["availability"]["action"] == "ERROR"
+    assert by["availability"]["error"] == "RuntimeError"
+    assert by["backup"]["action"] == "CREATE"  # remaining kinds still processed
+    assert by["restore_drill"]["action"] == "NOOP"
+    assert "::error::availability: could not read or write" in capsys.readouterr().out
+
+
+def test_alert_side_create_failure_fails_closed():
+    fake = FailingGh(["issue", "create"])
+    code, results = mon.run_alert(None, fake, None, NOW)
+    assert code == 1 and {r["action"] for r in results} == {"ERROR"}
+
+
+def test_healthy_run_with_gh_failure_is_not_green():
+    fake = FailingGh(["issue", "list"])
+    code, _ = mon.run_alert(_obs("HEALTHY"), fake, None, NOW)
+    assert code == 1
+
+
+def test_workflow_documents_escalation_login_and_no_dangling_runbook_ref():
+    src = WORKFLOW.read_text(encoding="utf-8")
+    assert "FG_MONITOR_ESCALATION_LOGIN" in src and "repository_owner" in src
+    assert "disaster_recovery.md" not in src

@@ -381,6 +381,13 @@ class Decision:
     escalate: bool = False
 
 
+def _count(raw: Any) -> int:
+    """Non-negative int from untrusted issue-body state; anything else is 0."""
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return 0
+    return raw
+
+
 def decide(
     kind: Kind, cur: str, issue: IssueState | None, *, gap_note: str | None = None
 ) -> Decision:
@@ -400,47 +407,56 @@ def decide(
             },
         )
     prev = dict(issue.state)
-    st = {
-        "failures": int(prev.get("failures", 0)),
-        "healthy": int(prev.get("healthy", 0)),
-        "escalated": bool(prev.get("escalated", False))
-        or LABEL_ESCALATED in issue.labels,
-        "last_state": cur,
-        "runs": int(prev.get("runs", 0)) + 1,
-    }
+    # Counters come from an editable issue body: coerce and validate, never trust.
+    failures = _count(prev.get("failures"))
+    healthy_runs = _count(prev.get("healthy"))
+    runs = _count(prev.get("runs")) + 1
+    escalated = prev.get("escalated") is True or LABEL_ESCALATED in issue.labels
     changed = prev.get("last_state") != cur
     acked = LABEL_ACK in issue.labels
+
+    def state(**kw: Any) -> dict[str, Any]:
+        st: dict[str, Any] = {
+            "failures": failures,
+            "healthy": healthy_runs,
+            "escalated": escalated,
+            "last_state": cur,
+            "runs": runs,
+        }
+        st.update(kw)
+        return st
+
     if alertable:
-        st["failures"] += 1
-        st["healthy"] = 0
-        escalate = (
-            not acked and not st["escalated"] and st["failures"] >= ESCALATE_AFTER
-        )
+        failures += 1  # consecutive: reset to 0 by any healthy run
+        healthy_runs = 0
+        escalate = not acked and not escalated and failures >= ESCALATE_AFTER
         if escalate:
-            st["escalated"] = True
-        speak = (not acked) or changed or st["runs"] % HEARTBEAT_EVERY == 0
-        note = f"still failing: `{cur}` (consecutive failing runs: {st['failures']})"
+            escalated = True
+        speak = (not acked) or changed or runs % HEARTBEAT_EVERY == 0
+        note = f"still failing: `{cur}` (consecutive failing runs: {failures})"
         if gap_note:
             note += f"; {gap_note}"
-        return Decision("UPDATE", st, note if speak else None, escalate)
+        return Decision("UPDATE", state(), note if speak else None, escalate)
     if healthy:
-        st["healthy"] += 1
-        if kind.recover_after is not None and st["healthy"] >= kind.recover_after:
+        healthy_runs += 1
+        failures = 0
+        if kind.recover_after is not None and healthy_runs >= kind.recover_after:
             return Decision(
                 "CLOSE",
-                st,
-                f"recovered: `{cur}` for {st['healthy']} consecutive run(s); closing",
+                state(),
+                f"recovered: `{cur}` for {healthy_runs} consecutive run(s); closing",
             )
         return Decision(
             "UPDATE",
-            st,
-            f"recovering: `{cur}` ({st['healthy']}/{kind.recover_after or '-'} healthy runs)",
+            state(),
+            f"recovering: `{cur}` ({healthy_runs}/{kind.recover_after or '-'} healthy runs)",
         )
-    # MAINTENANCE: neither failure nor recovery.
-    st["healthy"] = 0
+    # MAINTENANCE: neither failure nor recovery; both streaks are left as they were
+    # except the healthy streak, because maintenance is never healthy.
+    healthy_runs = 0
     return Decision(
         "UPDATE",
-        st,
+        state(),
         f"declared maintenance: `{cur}` (not healthy)" if changed else None,
     )
 
@@ -630,23 +646,46 @@ def run_alert(
         if gap.get("state") == "GAP"
         else None
     )
-    results = []
+    results: list[dict[str, Any]] = []
     for key, cur in states.items():
-        results.append(
-            apply(
-                KINDS[key],
-                cur,
-                obs,
-                run,
-                login,
-                now,
-                gap_note if key == "availability" else None,
+        try:
+            results.append(
+                apply(
+                    KINDS[key],
+                    cur,
+                    obs,
+                    run,
+                    login,
+                    now,
+                    gap_note if key == "availability" else None,
+                )
             )
-        )
+        except Exception as exc:  # gh/API failure: record, continue, fail closed
+            print(
+                f"::error::{key}: could not read or write the incident issue "
+                f"({type(exc).__name__}); observed state {cur}"
+            )
+            results.append(
+                {
+                    "kind": key,
+                    "state": cur,
+                    "action": "ERROR",
+                    "issue": None,
+                    "acknowledged": False,
+                    "error": type(exc).__name__,
+                }
+            )
     # Run fails (red, second notification channel) while any alertable incident is
-    # not acknowledged. Acknowledged incidents stay open but do not redden the run.
-    unacked = [r for r in results if is_alertable(r["state"]) and not r["acknowledged"]]
-    return (1 if unacked else 0), results
+    # not acknowledged, or when any issue operation failed (alert delivery is then
+    # unverified, whatever the observed state). Acknowledged incidents stay open but
+    # do not redden the run.
+    failed = [
+        r
+        for r in results
+        if r["action"] == "ERROR"
+        or (is_alertable(r["state"]) and not r["acknowledged"])
+    ]
+    return (1 if failed else 0), results
 
 
 # --------------------------------------------------------------------------- main

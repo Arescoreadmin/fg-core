@@ -7,8 +7,14 @@
 #   previous monitor run. Token: contents read, actions read. No issue access.
 # * alert: the ONLY job with issues: write. One deduplicated issue per incident kind
 #   (labels prod-incident + sev1/sev2 + prod-monitor:<kind>), comment on continued
-#   failure, escalation-2 + @-mention after 4 unacknowledged failing runs, recovery
-#   comment + close after healthy runs. UNKNOWN (no/garbled observation) alerts.
+#   failure, escalation-2 + @-mention after 4 consecutive unacknowledged failing
+#   runs, recovery comment + close after healthy runs. UNKNOWN (no/garbled
+#   observation) alerts. A failed issue read/write is annotated, the remaining kinds
+#   are still processed, and the run fails (red) instead of passing silently.
+#
+# ESCALATION LOGIN: the @-mention and assignee default to github.repository_owner.
+# To alert a different account, set the repository variable
+# FG_MONITOR_ESCALATION_LOGIN to that GitHub login (validated; invalid = no mention).
 #
 # ACTIVATION GATE: every job is skipped unless the repository variable
 # PROD_MONITOR_ENABLED is exactly 'true'. Unset (the default after merge) means no
@@ -20,7 +26,8 @@
 # never printed. Limits: GitHub schedules are sampled, can be delayed or dropped
 # under load, and are disabled after 60 days without repository activity in public
 # repositories; this workflow cannot detect its own non-execution or a GitHub-wide
-# outage (dead-man residual; see docs/operators/disaster_recovery.md).
+# outage (dead-man residual, recorded in the docs/ai/PR_FIX_LOG.md entry for
+# FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 / C1-GAP-0037).
 
 name: prod-availability-monitor
 
