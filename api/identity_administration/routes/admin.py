@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Optional, Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
@@ -207,18 +207,24 @@ def _require_tenant(actor: ActorContext) -> str:
 
 
 def _enforce_invite_delegation_ceiling(
-    actor: ActorContext, assigned_roles: list[str]
-) -> None:
+    actor: ActorContext, assigned_roles: Sequence[str]
+) -> tuple[str, ...]:
     """Apply the canonical tenant-admin delegation ceiling to every role.
 
     ``user.invite`` is held by customer ``tenant_admin``; such actors may only
     assign roles allowed by ``api.tenant_admin_authority``. Platform admins are
     not bound by the tenant ceiling. Must run before any side effect.
+
+    Returns the roles stripped of surrounding whitespace — the exact value
+    ``assert_role_delegatable`` evaluates — so the checked value and the
+    persisted value are identical. Callers must persist the returned roles.
     """
+    normalized = tuple(role.strip() for role in assigned_roles)
     if actor.has_permission("platform.admin"):
-        return
-    for role in assigned_roles:
+        return normalized
+    for role in normalized:
         assert_role_delegatable(role)
+    return normalized
 
 
 def _issue_canonical_invitation(
@@ -291,7 +297,7 @@ def invite_user(
     actor: ActorContext = Depends(require_permission("user.invite")),
 ) -> InviteUserResponse:
     tenant_id = _require_tenant(actor)
-    _enforce_invite_delegation_ceiling(actor, body.assigned_roles)
+    assigned_roles = _enforce_invite_delegation_ceiling(actor, body.assigned_roles)
     svc = get_admin_services()
     identity, _, _ = svc.administration_service.invite_user(
         tenant_id=tenant_id,
@@ -299,11 +305,11 @@ def invite_user(
         actor=actor.subject,
         display_name=body.display_name,
         custom_message=body.custom_message,
-        assigned_roles=tuple(body.assigned_roles),
+        assigned_roles=assigned_roles,
         assigned_capabilities=tuple(body.assigned_capabilities),
         expiry_days=body.expiry_days,
     )
-    role = body.assigned_roles[0] if body.assigned_roles else "user"
+    role = assigned_roles[0] if assigned_roles else "user"
     canonical_id, canonical_token, canonical_created_at = _issue_canonical_invitation(
         tenant_id=tenant_id,
         email=body.email,
@@ -623,6 +629,10 @@ def reissue_invitation(
                 raise HTTPException(
                     status_code=400, detail="Invitation cannot be reissued"
                 )
+            # Delegation ceiling on the stored role, before any side effect:
+            # an invitation written before the ceiling existed must not be
+            # renewable by a tenant_admin.
+            (reissued_role,) = _enforce_invite_delegation_ceiling(actor, [old.role])
             old.status = "revoked"
             old.revoked_at = datetime.now(timezone.utc)
             old.revoked_by_user_id = actor.subject
@@ -632,13 +642,18 @@ def reissue_invitation(
                 db,
                 tenant_id=tenant_id,
                 email=old.email,
-                role=old.role,
+                role=reissued_role,
                 created_by_user_id=actor.subject,
                 expires_at=now + timedelta(days=min(body.expiry_days, 30)),
                 identity_mode_at_invite=old.identity_mode_at_invite or "managed",
                 required_provider=old.required_provider or "auth0",
                 acceptance_token_hash=fingerprint,
             )
+            # Capture before commit: the instance expires on commit and is
+            # detached on close, so post-close attribute access fails.
+            new_email = new_invitation.email
+            new_id = new_invitation.id
+            new_created_at = new_invitation.created_at
             db.commit()
         finally:
             db.close()
@@ -648,11 +663,11 @@ def reissue_invitation(
         raise HTTPException(status_code=400, detail=str(exc))
     return InviteUserResponse(
         subject="",
-        email=new_invitation.email,
+        email=new_email,
         lifecycle_state="INVITED",
-        invitation_id=new_invitation.id,
+        invitation_id=new_id,
         invitation_token=raw_token,
-        invited_at=new_invitation.created_at.isoformat(),
+        invited_at=new_created_at.isoformat(),
     )
 
 

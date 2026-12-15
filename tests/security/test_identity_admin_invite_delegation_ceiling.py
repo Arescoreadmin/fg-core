@@ -242,3 +242,163 @@ class TestPlatformAdminUnchanged:
             _INVITE, json={"email": "platform-default@example.com"}
         )
         assert resp.status_code == 201, resp.text
+
+
+# ---------------------------------------------------------------------------
+# Correction 01 — reissue path (F1) and role normalization (F3)
+# ---------------------------------------------------------------------------
+
+
+def _reissue(invitation_id: str) -> str:
+    return f"/identity/admin/invitations/{invitation_id}/reissue"
+
+
+def _invitation_rows(engine, tenant_id: str, email: str) -> list:
+    with engine.connect() as conn:
+        return list(
+            conn.execute(
+                text(
+                    "SELECT id, role, status FROM tenant_invitations "
+                    "WHERE tenant_id = :t AND email = :e ORDER BY created_at"
+                ),
+                {"t": tenant_id, "e": email},
+            ).fetchall()
+        )
+
+
+def _as_tenant_admin(app) -> None:
+    _install_actor(app, tenant_id=_TENANT_A, role="tenant_admin")
+
+
+def _clear_actor(app) -> None:
+    from api.auth_dispatch import get_actor_context
+
+    app.dependency_overrides.pop(get_actor_context, None)
+
+
+class TestReissueDelegationCeiling:
+    @pytest.mark.parametrize("role", ["qa_reviewer", "platform_admin", "unknown_x"])
+    def test_tenant_admin_cannot_reissue_non_delegatable_stored_role(
+        self, app, platform_client: TestClient, engine, role: str
+    ) -> None:
+        email = f"reissue-forbidden-{role.lower()}@example.com"
+        # Seed an invitation carrying a non-delegatable role (platform path,
+        # equivalent to a row written before the ceiling was enforced).
+        created = platform_client.post(
+            _INVITE, json={"email": email, "assigned_roles": [role]}
+        )
+        assert created.status_code == 201, created.text
+        invitation_id = created.json()["invitation_id"]
+        before = _invitation_rows(engine, _TENANT_A, email)
+        assert [(r.role, r.status) for r in before] == [(role, "pending")]
+
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(_reissue(invitation_id), json={})
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert "invitation_token" not in resp.text
+        # No new invitation, old invitation untouched (not revoked).
+        after = _invitation_rows(engine, _TENANT_A, email)
+        assert [(r.id, r.role, r.status) for r in after] == [
+            (r.id, r.role, r.status) for r in before
+        ]
+
+    def test_platform_admin_reissue_unchanged(
+        self, platform_client: TestClient, engine
+    ) -> None:
+        email = "reissue-platform@example.com"
+        created = platform_client.post(
+            _INVITE, json={"email": email, "assigned_roles": ["qa_reviewer"]}
+        )
+        assert created.status_code == 201, created.text
+        resp = platform_client.post(_reissue(created.json()["invitation_id"]), json={})
+        assert resp.status_code == 201, resp.text
+        rows = _invitation_rows(engine, _TENANT_A, email)
+        assert sorted((r.role, r.status) for r in rows) == [
+            ("qa_reviewer", "pending"),
+            ("qa_reviewer", "revoked"),
+        ]
+
+    def test_tenant_admin_reissue_delegatable_role(
+        self, tenant_admin_client: TestClient, engine
+    ) -> None:
+        email = "reissue-ok@example.com"
+        created = tenant_admin_client.post(
+            _INVITE, json={"email": email, "assigned_roles": ["client_read_only"]}
+        )
+        assert created.status_code == 201, created.text
+        resp = tenant_admin_client.post(
+            _reissue(created.json()["invitation_id"]), json={}
+        )
+        assert resp.status_code == 201, resp.text
+        rows = _invitation_rows(engine, _TENANT_A, email)
+        assert sorted((r.role, r.status) for r in rows) == [
+            ("client_read_only", "pending"),
+            ("client_read_only", "revoked"),
+        ]
+
+    def test_reissue_of_padded_stored_role_persists_normalized(
+        self, tenant_admin_client: TestClient, engine
+    ) -> None:
+        email = "reissue-padded@example.com"
+        created = tenant_admin_client.post(
+            _INVITE, json={"email": email, "assigned_roles": ["client_auditor"]}
+        )
+        assert created.status_code == 201, created.text
+        invitation_id = created.json()["invitation_id"]
+        # Simulate a pre-normalization row with surrounding whitespace.
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE tenant_invitations SET role = :r WHERE id = :i"),
+                {"r": "  client_auditor  ", "i": invitation_id},
+            )
+        resp = tenant_admin_client.post(_reissue(invitation_id), json={})
+        assert resp.status_code == 201, resp.text
+        rows = _invitation_rows(engine, _TENANT_A, email)
+        new = [r for r in rows if r.status == "pending"]
+        assert [r.role for r in new] == ["client_auditor"]
+
+
+class TestRoleNormalization:
+    def test_padded_delegatable_role_persisted_normalized(
+        self, tenant_admin_client: TestClient, engine
+    ) -> None:
+        email = "padded-ok@example.com"
+        resp = tenant_admin_client.post(
+            _INVITE,
+            json={"email": email, "assigned_roles": ["  client_read_only\t"]},
+        )
+        assert resp.status_code == 201, resp.text
+        users, invites = _db_rows(engine, _TENANT_A, email)
+        assert [r.role for r in users] == ["client_read_only"]
+        assert [r.role for r in invites] == ["client_read_only"]
+        svc_invites = get_admin_services().invitation_repo.list_for_tenant(
+            _TENANT_A, 500, 0
+        )
+        assert [i.assigned_roles for i in svc_invites if i.email == email] == [
+            ("client_read_only",)
+        ]
+
+    def test_padded_forbidden_role_rejected(
+        self, tenant_admin_client: TestClient, engine
+    ) -> None:
+        email = "padded-forbidden@example.com"
+        resp = tenant_admin_client.post(
+            _INVITE,
+            json={"email": email, "assigned_roles": ["user", " platform_admin "]},
+        )
+        assert resp.status_code == 403, resp.text
+        _assert_no_side_effects(engine, _TENANT_A, email)
+
+    def test_whitespace_only_role_rejected(
+        self, tenant_admin_client: TestClient, engine
+    ) -> None:
+        email = "padded-blank@example.com"
+        resp = tenant_admin_client.post(
+            _INVITE, json={"email": email, "assigned_roles": ["   "]}
+        )
+        assert resp.status_code == 422, resp.text
+        _assert_no_side_effects(engine, _TENANT_A, email)
