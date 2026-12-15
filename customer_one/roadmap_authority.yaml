@@ -159,6 +159,44 @@ next_sequence:
       - "API/worker stay SDK-free; no new provider/release authority; receipt, replay, recovery, idempotency and migration history preserved"
       - "No runtime score invented for authorization records; implementation acceptance requires separate exact-tree evidence"
       - "Synthetic acceptance never proves production acceptance; production NOT_VERIFIED and Customer One NO_GO; C2.3C remains NOT AUTHORIZED"
+    merge_record:
+      prs: ["#1002"]
+      merged_sha: "798aff95542456148b30f2b9c150fbbf9ca2bc53"
+      merged_tree: "66575d5803d60a85329615c1e44089ea5bfa1b19 (equal to the CI-verified candidate a6b17bf94bfc0a5f24c43897f70c76951f799736)"
+      merged_at: "2026-12-14T21:20:14Z"
+      required_ci: "35 passed, one conditional skip, on a6b17bf94; PG16 replay 2014 passed, PG18 replay 1966 passed, hardening security 1932 passed"
+    independent_review:
+      disposition: "POSTMERGE_ENGINEERING_ACCEPTANCE"
+      score: "9.720 (weighted, unchanged eight weights and floors; every floor met; no technical veto)"
+      reviewer: "Fresh-context, read-only, non-implementer AI reviewer launched by the orchestrator"
+      started_at: "2026-12-14T21:20:14Z"
+      completed_at: "2026-12-14T21:26:59Z"
+      bound_to: "commit a6b17bf94 / tree 66575d58 (identical to merge 798aff955)"
+      note: >
+        Recorded as postmerge engineering acceptance (founder decision F1,
+        FG-C1-C23B-POSTMERGE-ASSURANCE-REPAIR-001). It is not backdated, does not
+        satisfy the premerge implementation_merge_precondition, grants no threshold
+        exception, and is not production acceptance.
+    governance_deviations:
+      - id: "FG-C1-C23B-MERGE-DEVIATION-001"
+        kind: "PREMERGE_INDEPENDENT_REVIEW_NOT_MET"
+        record: >
+          #1002 merged at 2026-12-14T21:20:14Z before any independent review existed;
+          the only independent review started in the same second and completed at
+          21:26:59Z. The precondition "independent non-implementer review timestamped
+          BEFORE founder merge" was not met. Recorded, not ratified, not waived.
+    postmerge_findings:
+      - "mypy gate on main 798aff955: 4 errors (3 in #1002's new tests/test_release_continuity.py code; 1 inherited from #998 in tests/test_inv005_governance_assurance.py); mypy is not a required CI job"
+      - "Untested refusal line: retain's execution_attestation_missing exit code was not pinned (independent finding F3)"
+      - "Missing invariant mapping for api/release_attestation_commands.py in tools/testing/policy/path_to_invariants.yaml (F4)"
+      - "Validation-record correction (F5): the identity worker deploys from admin_gateway/Dockerfile, which copies api/, so the six migrator-only modules remain in that image; unchanged from base, not a regression; worker image exclusion NOT authorized (deferred)"
+    repair_followup: >
+      FG-C1-C23B-POSTMERGE-ASSURANCE-REPAIR-001 (REPAIR class; founder decisions F1-F5,
+      2026-12-14): typing corrections for the four mypy errors, a refusal-path
+      regression test, the invariant mapping, and these records. No runtime,
+      worker-image, migration, workflow or infrastructure change. Its own merge
+      requires an independent review BEFORE founder merge.
+    closure: "HOLD — C2.3B overall closure stays HOLD until the repair follow-up passes its own premerge independent acceptance and canonical reconciliation completes; the historical 9.655 FAIL remains preserved"
   - id: "CUSTOMER-ZERO-RUN3-HUMAN-COST-REVIEW-001"
     title: "Human cost-authorization review and decision preparation"
     work_class: "OFFLINE_PREPARATION"

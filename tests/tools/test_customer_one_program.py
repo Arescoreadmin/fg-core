@@ -1181,3 +1181,42 @@ def test_c23b_new_scope_preserves_f1_and_synthetic_ci_boundary() -> None:
     for gid in entry["source_gaps"]:
         assert gaps[gid]["status"] == "AUTHORIZED"
         assert gaps[gid]["production_acceptance_status"] == "NOT_STARTED"
+
+
+def test_c23b_postmerge_acceptance_is_recorded_not_backdated() -> None:
+    """FG-C1-C23B-POSTMERGE-ASSURANCE-REPAIR-001 (founder decision F1): #1002's
+    independent 9.720 is postmerge engineering acceptance; the premerge review
+    precondition was not met and stays a recorded, unratified deviation; C2.3B
+    closure stays HOLD."""
+    _, _, authority = _load()
+    entry = next(
+        e
+        for e in authority["next_sequence"]
+        if e["id"] == "FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001"
+    )
+    merge = entry["merge_record"]
+    assert merge["prs"] == ["#1002"]
+    assert merge["merged_sha"].startswith("798aff955")
+    review = entry["independent_review"]
+    assert review["disposition"] == "POSTMERGE_ENGINEERING_ACCEPTANCE"
+    assert review["score"].startswith("9.720")
+    # the review never precedes the merge (ISO-8601 UTC strings compare in order)
+    assert review["started_at"] >= merge["merged_at"]
+    assert review["completed_at"] > merge["merged_at"]
+    note = " ".join(review["note"].split())
+    for required in (
+        "not backdated",
+        "does not satisfy the premerge",
+        "not production",
+    ):
+        assert required in note, required
+    (deviation,) = entry["governance_deviations"]
+    assert deviation["kind"] == "PREMERGE_INDEPENDENT_REVIEW_NOT_MET"
+    assert "not ratified" in " ".join(deviation["record"].split())
+    findings = " ".join(entry["postmerge_findings"])
+    assert "admin_gateway/Dockerfile" in findings and "NOT authorized" in findings
+    assert entry["closure"].startswith("HOLD")
+    assert "9.655 FAIL" in entry["closure"]
+    assert any(
+        "BEFORE founder merge" in p for p in entry["implementation_merge_preconditions"]
+    )

@@ -572,3 +572,17 @@ I-4 9.640/deviations and #996 postmerge chronology remain unchanged. No gap
 closes. Production NOT_VERIFIED; Customer One NO_GO; C2.3C NOT AUTHORIZED.
 This protects compounding release/evidence integrity without a new commercial
 activation claim.
+
+**Reconciled 2026-12-14 (HEAD 798aff955 — FG-C1-C23B-POSTMERGE-ASSURANCE-REPAIR-001, REPAIR class).** Effective only on the founder-approved merge. Tests, policy mapping and records only: no runtime, migration, workflow, infrastructure or deployment change.
+
+- **#1002** (C2.3B bounded source/orchestration correction) merged at 2026-12-14T21:20:14Z as `798aff955`; its tree equals the CI-verified candidate.
+- **Independent review: postmerge engineering acceptance at 9.720.** Floors met, no technical veto. The review started in the merge second and completed at 21:26:59Z.
+- **Deviation:** the premerge independent-review precondition was not met. FG-C1-C23B-MERGE-DEVIATION-001 is recorded and not ratified, like the #996 precedent.
+- **Postmerge deficiencies repaired by this follow-up:**
+  - four mypy-gate errors;
+  - an unpinned `execution_attestation_missing` refusal;
+  - a missing invariant mapping for `api/release_attestation_commands.py`.
+- **Worker image:** the identity worker deploys from `admin_gateway/Dockerfile` and still carries the migrator-only modules. This is unchanged and not a regression; exclusion is deferred to separate authority.
+- **C2.3B closure stays HOLD** until this repair passes its own premerge independent acceptance. The historical 9.655 FAIL is preserved.
+
+Production NOT_VERIFIED; Customer One NO_GO; C2.3C NOT AUTHORIZED.
