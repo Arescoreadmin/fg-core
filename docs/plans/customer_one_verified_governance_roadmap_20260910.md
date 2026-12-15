@@ -586,3 +586,15 @@ activation claim.
 - **C2.3B closure stays HOLD** until this repair passes its own premerge independent acceptance. The historical 9.655 FAIL is preserved.
 
 Production NOT_VERIFIED; Customer One NO_GO; C2.3C NOT AUTHORIZED.
+
+**Reconciled 2026-12-15 (HEAD 0ea84728e — FG-C1-C23B-FINAL-ACCEPTANCE-RECONCILIATION-001, REPAIR class).** Effective only on the founder-approved merge. Records and governance tests only.
+
+- **#1003** (postmerge assurance repair) merged at 2026-12-15T10:54:14Z as `0ea84728e`. Its tree `58ea759c` equals the independently reviewed candidate `eb3f75c56`.
+- **Independent review of #1003: premerge engineering acceptance at exactly 9.7375.** Floors met, no technical veto; the review (04:12:48Z–04:16:03Z) completed before the merge.
+- **Authorization timing deficiency:** #1003's required CI ran the synthetic PostgreSQL 16/18 replay at 03:30–03:44Z, before the founder approval arrived. The targets were disposable CI service containers; that is safety evidence, not prior authorization. Recorded, not backdated, not ratified.
+- **Canonical change:** the consumed FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001 authorization moves from `next_sequence` to `completed`. The checker had still returned AUTHORIZED for it.
+- **C2.3B technical engineering acceptance (synthetic scope): reconciled** from two separately scored candidates (#1002 postmerge 9.720; #1003 premerge 9.7375). The scores are not combined.
+- **Preserved:** the historical 9.655 FAIL, FG-C1-C23B-MERGE-DEVIATION-001 and the identity-worker packaging correction. No deviation is ratified.
+- **Not changed:** production acceptance. C1-GAP-0013/0014 stay open under FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 (Lane A).
+
+Production NOT_VERIFIED; Customer One NO_GO; C2.3C NOT AUTHORIZED.

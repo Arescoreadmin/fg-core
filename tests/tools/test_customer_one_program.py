@@ -288,7 +288,6 @@ def test_executed_audit_is_completed_with_receipt_separate_from_acceptance() -> 
 def test_merged_next_items_are_reconciled_without_claiming_acceptance() -> None:
     _, _, authority = _load()
     assert [e["id"] for e in authority["next_sequence"]] == [
-        "FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001",
         "CUSTOMER-ZERO-RUN3-HUMAN-COST-REVIEW-001",
         "L14",
         "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
@@ -1114,7 +1113,10 @@ def test_c23b_new_scope_preserves_f1_and_synthetic_ci_boundary() -> None:
 
     program, register, authority = _load()
     item = "FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001"
-    entries = [e for e in authority["next_sequence"] if e["id"] == item]
+    # FG-C1-C23B-FINAL-ACCEPTANCE-RECONCILIATION-001: the consumed authorization is
+    # preserved verbatim in completed and no longer executable from next_sequence.
+    assert not [e for e in authority["next_sequence"] if e["id"] == item]
+    entries = [e for e in authority["completed"] if e["id"] == item]
     assert len(entries) == 1
     entry = entries[0]
     assert entry["work_class"] == "FOUNDER_AUTHORIZED"
@@ -1168,14 +1170,14 @@ def test_c23b_new_scope_preserves_f1_and_synthetic_ci_boundary() -> None:
     assert "every floor met, no veto" in " ".join(
         entry["implementation_merge_preconditions"]
     )
-    assert roadmap._check_item(authority, item)
-    # The predecessor and an unmerged candidate never grant canonical authority:
-    # remove this one new entry and the checker must fail closed again.
+    # Completed work is never re-executable: the checker fails closed, and it
+    # would also fail closed if the entry were removed entirely.
+    assert not roadmap._check_item(authority, item)
     prior = copy.deepcopy(authority)
-    prior["next_sequence"] = [e for e in prior["next_sequence"] if e["id"] != item]
+    prior["completed"] = [e for e in prior["completed"] if e["id"] != item]
     assert not roadmap._check_item(prior, item)
     mirrors = program["implementation_roadmap"]["operational_items"]
-    assert len([m for m in mirrors if m["id"] == item]) == 1
+    assert not [m for m in mirrors if m["id"] == item]
     assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
     gaps = {g["id"]: g for g in register["gaps"]}
     for gid in entry["source_gaps"]:
@@ -1186,12 +1188,12 @@ def test_c23b_new_scope_preserves_f1_and_synthetic_ci_boundary() -> None:
 def test_c23b_postmerge_acceptance_is_recorded_not_backdated() -> None:
     """FG-C1-C23B-POSTMERGE-ASSURANCE-REPAIR-001 (founder decision F1): #1002's
     independent 9.720 is postmerge engineering acceptance; the premerge review
-    precondition was not met and stays a recorded, unratified deviation; C2.3B
-    closure stays HOLD."""
+    precondition was not met and stays a recorded, unratified deviation; the
+    HOLD that #1003 recorded is preserved in closure_history."""
     _, _, authority = _load()
     entry = next(
         e
-        for e in authority["next_sequence"]
+        for e in authority["completed"]
         if e["id"] == "FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001"
     )
     merge = entry["merge_record"]
@@ -1215,8 +1217,69 @@ def test_c23b_postmerge_acceptance_is_recorded_not_backdated() -> None:
     assert "not ratified" in " ".join(deviation["record"].split())
     findings = " ".join(entry["postmerge_findings"])
     assert "admin_gateway/Dockerfile" in findings and "NOT authorized" in findings
-    assert entry["closure"].startswith("HOLD")
+    # the HOLD recorded by #1003 is preserved as history, not overwritten
+    assert entry["closure_history"][0].startswith("HOLD")
+    assert "9.655 FAIL" in entry["closure_history"][0]
     assert "9.655 FAIL" in entry["closure"]
     assert any(
         "BEFORE founder merge" in p for p in entry["implementation_merge_preconditions"]
     )
+
+
+def test_c23b_final_reconciliation_separates_acceptance_from_governance() -> None:
+    """FG-C1-C23B-FINAL-ACCEPTANCE-RECONCILIATION-001: technical engineering
+    acceptance is reconciled from two separately scored candidates, without
+    ratifying any deviation, backdating any approval, or claiming production."""
+    program, register, authority = _load()
+    entry = next(
+        e
+        for e in authority["completed"]
+        if e["id"] == "FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001"
+    )
+    assert entry["prs"] == ["#1002", "#1003"]
+    assert entry["implementation_status"] == "COMPLETE"
+    assert entry["historical_deviation_disposition"] == "PRESERVED_NOT_RATIFIED"
+    current = entry["engineering_acceptance_current"]
+    assert current["disposition"] == "ENGINEERING_ACCEPTED_SYNTHETIC_SCOPE"
+    assert "never combined" in " ".join(current["candidates"].split())
+    assert current["historical_c23b_score"].startswith("9.655 FAIL")
+    separation = " ".join(current["separation"].split())
+    for required in ("not historical governance", "not production", "NO_GO"):
+        assert required in separation, required
+    # the two candidates keep their own scores and their own chronology
+    assert entry["independent_review"]["score"].startswith("9.720")
+    repair = entry["repair_followup_record"]
+    assert repair["work_class"] == "REPAIR"
+    assert repair["validated_candidate"].startswith("eb3f75c56")
+    assert repair["source_tree"].startswith("58ea759c")
+    assert repair["merged_sha"].startswith("0ea84728e")
+    assert repair["candidate_tree_equals_merge_tree"] is True
+    review = repair["independent_review"]
+    assert review["score"].startswith("9.7375")
+    assert review["disposition"] == "PREMERGE_ENGINEERING_ACCEPTANCE"
+    assert review["completed_at"] < repair["merged_at"]
+    timing = repair["synthetic_ci_authorization"]
+    assert timing["kind"] == "AUTHORIZATION_TIMING_DEFICIENCY"
+    assert timing["status"] == "RECORDED_NOT_RATIFIED"
+    record = " ".join(timing["record"].split())
+    for required in (
+        "received after the replay had completed",
+        "not backdated",
+        "safety evidence, not procedural authorization",
+    ):
+        assert required in record, required
+    assert "not retroactively" in " ".join(repair["main_push_ci_replay"].split())
+    advance = entry["reconciliation_ci_authorization"]
+    assert "before any push" in advance["received_at"]
+    assert "Does not retroactively approve" in " ".join(advance["boundary"].split())
+    assert entry["closure"].startswith("ENGINEERING_RECONCILED")
+    for required in ("NOT_VERIFIED", "C2.3C NOT AUTHORIZED", "NO_GO"):
+        assert required in entry["closure"], required
+    # production recovery stays executable and separate; gaps stay open
+    assert "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001" in {
+        e["id"] for e in authority["next_sequence"]
+    }
+    gaps = {g["id"]: g for g in register["gaps"]}
+    for gid in ("C1-GAP-0013", "C1-GAP-0014"):
+        assert gaps[gid]["production_acceptance_status"] == "NOT_STARTED"
+    assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"

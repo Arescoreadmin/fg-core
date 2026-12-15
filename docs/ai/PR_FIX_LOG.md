@@ -27548,3 +27548,17 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **Invariants (F4):** `api/release_attestation_commands.py` is mapped to INV-RELEASE-EXECUTION-EVIDENCE-001, INV-RELEASE-CONTINUITY-INTEGRATION-001, INV-RELEASE-TRUST-CONTINUITY-001 and INV-RELEASE-AUTHORITY-001. These are the release invariants that already cover the moved code in `api/schema_migrator.py`; INV-SCHEMA-AUTHORITY-001 is excluded because no schema-fingerprint code moved. The 143 enforcing node IDs resolve.
 - **Records (F1/F5):** #1002 merge identity, postmerge engineering acceptance 9.720 (review 21:20:14Z–21:26:59Z, merge 21:20:14Z), deviation FG-C1-C23B-MERGE-DEVIATION-001 (not ratified), postmerge findings, and the corrected identity-worker packaging statement. A program test pins that the record is never backdated and closure stays HOLD.
 - **Not changed:** runtime code, the worker image, migrations, workflows, infrastructure, dependencies and contracts. Customer One NO_GO; production NOT_VERIFIED; C2.3C NOT AUTHORIZED.
+
+## 2026-12-15 — docs(governance): C2.3B final acceptance reconciliation (FG-C1-C23B-FINAL-ACCEPTANCE-RECONCILIATION-001)
+
+- **Problem:** after #1002 and #1003 merged, the consumed C2.3B correction authorization was still in `next_sequence`, and `check_customer_one_roadmap.py --work-item FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001` still returned AUTHORIZED. The canonical closure still read HOLD, although its stated conditions are now met.
+- **Authority:** REPAIR class (fail-open canonical record). Records and governance tests only.
+- **Change:** the entry moves verbatim to `completed`. It adds:
+  - `implementation_status: COMPLETE`;
+  - `engineering_acceptance_current`, which keeps the #1002 postmerge 9.720 and #1003 premerge 9.7375 candidates separate;
+  - `repair_followup_record` for #1003;
+  - the #1003 replay authorization timing deficiency.
+
+  The #1003 HOLD moves to `closure_history`. The program operational-item mirror is removed, because operational items must be executable.
+- **Tests:** existing C2.3B program tests now read the completed entry and assert that the checker fails closed. A new test pins that the two scores stay separate, the deviation and timing deficiency stay unratified, and production recovery stays separate.
+- **Not changed:** runtime, migrations, workflows, infrastructure, worker image or production. Customer One NO_GO; production NOT_VERIFIED; C2.3C NOT AUTHORIZED.

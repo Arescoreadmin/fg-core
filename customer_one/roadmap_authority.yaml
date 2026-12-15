@@ -45,6 +45,11 @@ authority_file: "docs/plans/customer_one_verified_governance_roadmap_20260910.md
 # production prerequisites unchanged. Authorizes I-4.1 FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001
 # (D-6, D-7: migration 0221, bounded FORCE RLS on fa_artifacts, reusable browser harness) for
 # LOCAL SYNTHETIC implementation only. No other directive authorized; no production activation.
+# FG-C1-C23B-FINAL-ACCEPTANCE-RECONCILIATION-001 (2026-12-15, founder directive, REPAIR class,
+# effective on founder-approved merge; records only): the consumed C2.3B correction
+# authorization moves from next_sequence to completed (#1002 798aff955, #1003 0ea84728e).
+# Technical engineering acceptance is reconciled; historical FAIL, deviation and authorization
+# timing records are preserved unratified. No production activation; C2.3C NOT AUTHORIZED.
 customer_one_program: "customer_one/customer_one_program.yaml"
 customer_one_gap_register: "customer_one/customer_one_gap_register.json"
 phase: "Identity Platform Completion → First Paying Client"
@@ -97,106 +102,6 @@ active_objective:
     defensible customer-facing release.
 
 next_sequence:
-  - id: "FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001"
-    title: "C2.3B bounded source isolation and attestation orchestration correction"
-    work_class: "FOUNDER_AUTHORIZED"
-    status: NEXT
-    program: "FG-CUSTOMER-ONE-001"
-    milestone: "C1-01"
-    source_gaps: ["C1-GAP-0013", "C1-GAP-0014"]
-    authorized_by: >
-      Founder directive FG-C1-RECOVERY-QUALIFICATION-AND-RELEASE-ENGINEERING-CLOSURE-001,
-      2026-12-14. Effective only on the explicit founder-approved merge of this
-      authorization PR, with required CI and independent review complete.
-      Preparing or opening this PR is not effective implementation authority.
-    baseline: "main 10c3753dfa43bf8fc634cdb22f25a7b74e325e6a, tree dd6ebab845b67ecd964e5b92c9cc6eeaae62af47; rebind if main moves"
-    blocker_closed: >
-      Unmet C2.3B engineering acceptance (9.655 < 9.700) for governed recovery;
-      bounded source/orchestration isolation addresses the residual inspection
-      burden. No open security/correctness defect or score uplift is claimed;
-      only fresh independent implementation review can establish acceptance.
-    freeze_law_basis: >
-      Criterion (1): the recorded C2.3B engineering acceptance gate remains unmet
-      (9.655 against 9.700) for governed recovery. Criterion (3): excluding proven
-      migrator-only source and extracting cohesive orchestration reduce the
-      inspection surface, to be verified by import/image inventories and focused
-      regression evidence. No substantive security/correctness defect or
-      contracted requirement is claimed; this is NEW SCOPE, not REPAIR.
-    architecture_declaration: >
-      This subsystem is NOT standalone. It is governed release support for the
-      tenant-scoped Field Assessment Engagement Substrate; existing authorities
-      remain canonical.
-    scope: >
-      ONE new bounded implementation follow-up beyond the D8/D9 follow-up
-      consumed by #989, not a reopening of that authorization. Inventory API,
-      worker and migrator source closures; exclude only proven migrator-only
-      source from the API image; extract cohesive attestation/retention
-      orchestration from api/schema_migrator.py while preserving behavior,
-      CLI, evidence, errors and transaction boundaries; update the existing
-      deterministic migrator COPY closure and focused regression evidence.
-      Provider construction already lives in release_continuity and stays there.
-      No ORM redesign, generator, checkpointing, provider/trust/recovery redesign,
-      dependency, contract, schema, new or historical migration, CI workflow,
-      infrastructure or deployment configuration change. No production access,
-      credentials, real data, provider calls, procurement, spending, image
-      publication, deployment, promotion, rollback or automatic merge.
-    synthetic_ci_exception: >
-      Only existing required C23B approved-PR CI migration replay may execute
-      on positively verified disposable isolated synthetic PostgreSQL 16 and 18
-      services, using test credentials and existing infrastructure. No local
-      migration execution is authorized. This is NOT operational or E1 authority;
-      backup, copy, decrypt and restore require separate explicit founder F2/F3
-      approval of exact objectives, retention, custody, source, target and resources.
-    implementation_preconditions:
-      - "F1: explicit founder review and merge of this authorization PR, then merged-main authority and checker ALLOW; chat preparation approval is insufficient"
-      - "Root exclusivity and ownership release for a separate isolated implementation worktree; no implementation before F1"
-    implementation_merge_preconditions:
-      - "At most ONE authorization PR and ONE implementation PR; disclosure review before publication; never merge automatically"
-      - "Exact candidate commit/tree, required CI, focused scope evidence and synthetic CI isolation receipt current"
-      - "Independent non-implementer review timestamped BEFORE founder merge: exact weighted score >=9.700, unchanged eight weights and floors, every floor met, no veto"
-    acceptance:
-      - "Historical C23B 9.655 FAIL and I-4 9.640/deviations and #996 postmerge chronology remain unchanged; no forecast score"
-      - "API/worker stay SDK-free; no new provider/release authority; receipt, replay, recovery, idempotency and migration history preserved"
-      - "No runtime score invented for authorization records; implementation acceptance requires separate exact-tree evidence"
-      - "Synthetic acceptance never proves production acceptance; production NOT_VERIFIED and Customer One NO_GO; C2.3C remains NOT AUTHORIZED"
-    merge_record:
-      prs: ["#1002"]
-      merged_sha: "798aff95542456148b30f2b9c150fbbf9ca2bc53"
-      merged_tree: "66575d5803d60a85329615c1e44089ea5bfa1b19 (equal to the CI-verified candidate a6b17bf94bfc0a5f24c43897f70c76951f799736)"
-      merged_at: "2026-12-14T21:20:14Z"
-      required_ci: "35 passed, one conditional skip, on a6b17bf94; PG16 replay 2014 passed, PG18 replay 1966 passed, hardening security 1932 passed"
-    independent_review:
-      disposition: "POSTMERGE_ENGINEERING_ACCEPTANCE"
-      score: "9.720 (weighted, unchanged eight weights and floors; every floor met; no technical veto)"
-      reviewer: "Fresh-context, read-only, non-implementer AI reviewer launched by the orchestrator"
-      started_at: "2026-12-14T21:20:14Z"
-      completed_at: "2026-12-14T21:26:59Z"
-      bound_to: "commit a6b17bf94 / tree 66575d58 (identical to merge 798aff955)"
-      note: >
-        Recorded as postmerge engineering acceptance (founder decision F1,
-        FG-C1-C23B-POSTMERGE-ASSURANCE-REPAIR-001). It is not backdated, does not
-        satisfy the premerge implementation_merge_precondition, grants no threshold
-        exception, and is not production acceptance.
-    governance_deviations:
-      - id: "FG-C1-C23B-MERGE-DEVIATION-001"
-        kind: "PREMERGE_INDEPENDENT_REVIEW_NOT_MET"
-        record: >
-          #1002 merged at 2026-12-14T21:20:14Z before any independent review existed;
-          the only independent review started in the same second and completed at
-          21:26:59Z. The precondition "independent non-implementer review timestamped
-          BEFORE founder merge" was not met. Recorded, not ratified, not waived.
-    postmerge_findings:
-      - "mypy gate on main 798aff955: 4 errors (3 in #1002's new tests/test_release_continuity.py code; 1 inherited from #998 in tests/test_inv005_governance_assurance.py); mypy is not a required CI job"
-      - "Untested refusal line: retain's execution_attestation_missing exit code was not pinned (independent finding F3)"
-      - "Missing invariant mapping for api/release_attestation_commands.py in tools/testing/policy/path_to_invariants.yaml (F4)"
-      - "Validation-record correction (F5): the identity worker deploys from admin_gateway/Dockerfile, which copies api/, so the six migrator-only modules remain in that image; unchanged from base, not a regression; worker image exclusion NOT authorized (deferred)"
-    repair_followup: >
-      FG-C1-C23B-POSTMERGE-ASSURANCE-REPAIR-001 (REPAIR class; founder decisions F1-F5,
-      2026-12-14): typing corrections for the four mypy errors, a refusal-path
-      regression test, the invariant mapping, and these records. No runtime,
-      worker-image, migration, workflow or infrastructure change. Its own merge
-      requires an independent review BEFORE founder merge.
-    closure: "HOLD — C2.3B overall closure stays HOLD until the repair follow-up passes its own premerge independent acceptance and canonical reconciliation completes; the historical 9.655 FAIL remains preserved"
   - id: "CUSTOMER-ZERO-RUN3-HUMAN-COST-REVIEW-001"
     title: "Human cost-authorization review and decision preparation"
     work_class: "OFFLINE_PREPARATION"
@@ -1509,6 +1414,190 @@ completed:
       - "asset_id cross-reference path from signed report to governance asset no longer reaches operator email"
       - "Existing disclosure, release, QA, delivery and named-user session tests pass unweakened"
       - "Tenant isolation preserved: portal customers see only their tenant's governance assets"
+
+  - id: "FG-C1-C23B-ENGINEERING-ACCEPTANCE-CORRECTION-001"
+    prs: ["#1002", "#1003"]
+    implementation_status: COMPLETE
+    completion_scope: SYNTHETIC_ENGINEERING
+    completion_record: "FG-C1-C23B-FINAL-ACCEPTANCE-RECONCILIATION-001 (REPAIR class records reconciliation; effective only on its founder-approved merge)"
+    historical_deviation_disposition: PRESERVED_NOT_RATIFIED
+    engineering_acceptance_current:
+      disposition: ENGINEERING_ACCEPTED_SYNTHETIC_SCOPE
+      candidates: >
+        Two separately reviewed candidates; their scores are never combined or
+        averaged. (1) #1002 implementation candidate a6b17bf94 / tree 66575d58 (merge
+        798aff955): independent 9.720, POSTMERGE_ENGINEERING_ACCEPTANCE (see
+        independent_review). (2) #1003 REPAIR candidate eb3f75c56 / tree 58ea759c
+        (merge 0ea84728e): independent 9.7375, PREMERGE_ENGINEERING_ACCEPTANCE (see
+        repair_followup_record). Each is at or above 9.700 with the unchanged eight
+        weights and floors, every floor met and no technical veto.
+      historical_c23b_score: "9.655 FAIL against 9.700, unchanged; the independent historical scorer provenance remains unlocated"
+      separation: >
+        Current technical engineering acceptance only. It is not historical governance
+        compliance (FG-C1-C23B-MERGE-DEVIATION-001 and the #1003 synthetic CI
+        authorization timing deficiency stay recorded and unratified), not production
+        operational acceptance (production NOT_VERIFIED; C1-GAP-0013 and C1-GAP-0014
+        stay open under FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001, Lane A) and not
+        customer activation authority (Customer One NO_GO; C2.3C NOT AUTHORIZED).
+    repair_followup_record:
+      id: "FG-C1-C23B-POSTMERGE-ASSURANCE-REPAIR-001"
+      work_class: "REPAIR"
+      prs: ["#1003"]
+      validated_candidate: "eb3f75c563feaf95e61fdbeb559f6f3ba28c7fba"
+      source_tree: "58ea759c2944a439e8ec66512cc9c8b29645ddad"
+      merged_sha: "0ea84728e3c65db360984c0a2d37ace4c5d27d16"
+      merged_at: "2026-12-15T10:54:14Z"
+      candidate_tree_equals_merge_tree: true
+      required_ci: "39 passed, 6 conditional skips (full-suite shards skip without high-risk paths) on eb3f75c56; PostgreSQL 16 and 18 migration replay passed"
+      independent_review:
+        disposition: "PREMERGE_ENGINEERING_ACCEPTANCE"
+        score: "9.7375 (exact weighted; unchanged eight weights and floors; every floor met; no technical veto)"
+        reviewer: "Fresh-context, read-only, non-implementer AI reviewer launched by the orchestrator"
+        started_at: "2026-12-15T04:12:48Z"
+        completed_at: "2026-12-15T04:16:03Z"
+        bound_to: "commit eb3f75c56 / tree 58ea759c (identical to merge 0ea84728e)"
+        precedes_merge: true
+      postmerge_validation: >
+        On 0ea84728e (tree 58ea759c): mypy gate 0 errors in 2454 files; 155 targeted
+        tests passed; ten applicable Make gates passed; Vercel domain continuity PASS
+        (all three frontend production builds canceled by the ignore step; custom
+        domains held on the 35aba28ef baselines); protected workspace unchanged.
+        Main CI all success: frostgate-core-ci run 49523512904 (CI Required success,
+        completed 2026-12-15T11:56:15Z; Portal, Console and Compliance conditional
+        skips), frostgate-release-images 49523513120, frontend-dependency-security
+        49523513329 and Push on main 49523511738.
+      synthetic_ci_authorization:
+        kind: "AUTHORIZATION_TIMING_DEFICIENCY"
+        status: "RECORDED_NOT_RATIFIED"
+        record: >
+          #1003 required PR CI executed the existing PostgreSQL 16 and 18 migration
+          replay jobs from 2026-12-15T03:30:23Z to 03:44:24Z (run 49453413607). The
+          founder approval for that replay ("FOUNDER AUTHORIZATION - PR #1003",
+          2026-12-15) was received after the replay had completed. The approval is not
+          backdated and does not establish that authorization existed before execution.
+          Technical safety evidence, kept separate: the targets were positively verified
+          disposable GitHub Actions service containers (pgvector/pgvector:pg16 and :pg18)
+          with test-only credentials and synthetic data. Target isolation is safety
+          evidence, not procedural authorization.
+      main_push_ci_replay: >
+        The founder merge of #1003 triggered the existing main-branch push CI (run
+        49523512904), which executed the PostgreSQL 16 and 18 replay jobs on
+        disposable GitHub Actions service containers from 2026-12-15T11:17:03Z to
+        11:36:32Z (both success). No explicit replay authorization covers that run; the reconciliation authorization below does not retroactively
+        approve it. Recorded as an observation for founder disposition, not ratified.
+    reconciliation_ci_authorization:
+      decision: "FOUNDER AUTHORIZATION — C2.3B FINAL ACCEPTANCE RECONCILIATION, Decision 1"
+      scope: "Existing required PR CI migration replay, and its reruns, for branch fix/c23b-final-acceptance-reconciliation only"
+      received_at: "2026-12-15T11:07:00Z (agent clock at receipt; recorded before any push or pull request)"
+      boundary: >
+        Positively verified disposable isolated synthetic PostgreSQL 16 and 18 GitHub
+        Actions test containers only; existing workflows; synthetic data and test
+        credentials; fail closed if target identity or isolation cannot be established.
+        No local, Railway development, staging, production, persistent or E1 migration;
+        no migration implementation or historical migration change; no CI workflow
+        change, provisioning or spending. Does not retroactively approve the #1003
+        replay or the main push CI replay.
+    title: "C2.3B bounded source isolation and attestation orchestration correction"
+    work_class: "FOUNDER_AUTHORIZED"
+    status: NEXT
+    program: "FG-CUSTOMER-ONE-001"
+    milestone: "C1-01"
+    source_gaps: ["C1-GAP-0013", "C1-GAP-0014"]
+    authorized_by: >
+      Founder directive FG-C1-RECOVERY-QUALIFICATION-AND-RELEASE-ENGINEERING-CLOSURE-001,
+      2026-12-14. Effective only on the explicit founder-approved merge of this
+      authorization PR, with required CI and independent review complete.
+      Preparing or opening this PR is not effective implementation authority.
+    baseline: "main 10c3753dfa43bf8fc634cdb22f25a7b74e325e6a, tree dd6ebab845b67ecd964e5b92c9cc6eeaae62af47; rebind if main moves"
+    blocker_closed: >
+      Unmet C2.3B engineering acceptance (9.655 < 9.700) for governed recovery;
+      bounded source/orchestration isolation addresses the residual inspection
+      burden. No open security/correctness defect or score uplift is claimed;
+      only fresh independent implementation review can establish acceptance.
+    freeze_law_basis: >
+      Criterion (1): the recorded C2.3B engineering acceptance gate remains unmet
+      (9.655 against 9.700) for governed recovery. Criterion (3): excluding proven
+      migrator-only source and extracting cohesive orchestration reduce the
+      inspection surface, to be verified by import/image inventories and focused
+      regression evidence. No substantive security/correctness defect or
+      contracted requirement is claimed; this is NEW SCOPE, not REPAIR.
+    architecture_declaration: >
+      This subsystem is NOT standalone. It is governed release support for the
+      tenant-scoped Field Assessment Engagement Substrate; existing authorities
+      remain canonical.
+    scope: >
+      ONE new bounded implementation follow-up beyond the D8/D9 follow-up
+      consumed by #989, not a reopening of that authorization. Inventory API,
+      worker and migrator source closures; exclude only proven migrator-only
+      source from the API image; extract cohesive attestation/retention
+      orchestration from api/schema_migrator.py while preserving behavior,
+      CLI, evidence, errors and transaction boundaries; update the existing
+      deterministic migrator COPY closure and focused regression evidence.
+      Provider construction already lives in release_continuity and stays there.
+      No ORM redesign, generator, checkpointing, provider/trust/recovery redesign,
+      dependency, contract, schema, new or historical migration, CI workflow,
+      infrastructure or deployment configuration change. No production access,
+      credentials, real data, provider calls, procurement, spending, image
+      publication, deployment, promotion, rollback or automatic merge.
+    synthetic_ci_exception: >
+      Only existing required C23B approved-PR CI migration replay may execute
+      on positively verified disposable isolated synthetic PostgreSQL 16 and 18
+      services, using test credentials and existing infrastructure. No local
+      migration execution is authorized. This is NOT operational or E1 authority;
+      backup, copy, decrypt and restore require separate explicit founder F2/F3
+      approval of exact objectives, retention, custody, source, target and resources.
+    implementation_preconditions:
+      - "F1: explicit founder review and merge of this authorization PR, then merged-main authority and checker ALLOW; chat preparation approval is insufficient"
+      - "Root exclusivity and ownership release for a separate isolated implementation worktree; no implementation before F1"
+    implementation_merge_preconditions:
+      - "At most ONE authorization PR and ONE implementation PR; disclosure review before publication; never merge automatically"
+      - "Exact candidate commit/tree, required CI, focused scope evidence and synthetic CI isolation receipt current"
+      - "Independent non-implementer review timestamped BEFORE founder merge: exact weighted score >=9.700, unchanged eight weights and floors, every floor met, no veto"
+    acceptance:
+      - "Historical C23B 9.655 FAIL and I-4 9.640/deviations and #996 postmerge chronology remain unchanged; no forecast score"
+      - "API/worker stay SDK-free; no new provider/release authority; receipt, replay, recovery, idempotency and migration history preserved"
+      - "No runtime score invented for authorization records; implementation acceptance requires separate exact-tree evidence"
+      - "Synthetic acceptance never proves production acceptance; production NOT_VERIFIED and Customer One NO_GO; C2.3C remains NOT AUTHORIZED"
+    merge_record:
+      prs: ["#1002"]
+      merged_sha: "798aff95542456148b30f2b9c150fbbf9ca2bc53"
+      merged_tree: "66575d5803d60a85329615c1e44089ea5bfa1b19 (equal to the CI-verified candidate a6b17bf94bfc0a5f24c43897f70c76951f799736)"
+      merged_at: "2026-12-14T21:20:14Z"
+      required_ci: "35 passed, one conditional skip, on a6b17bf94; PG16 replay 2014 passed, PG18 replay 1966 passed, hardening security 1932 passed"
+    independent_review:
+      disposition: "POSTMERGE_ENGINEERING_ACCEPTANCE"
+      score: "9.720 (weighted, unchanged eight weights and floors; every floor met; no technical veto)"
+      reviewer: "Fresh-context, read-only, non-implementer AI reviewer launched by the orchestrator"
+      started_at: "2026-12-14T21:20:14Z"
+      completed_at: "2026-12-14T21:26:59Z"
+      bound_to: "commit a6b17bf94 / tree 66575d58 (identical to merge 798aff955)"
+      note: >
+        Recorded as postmerge engineering acceptance (founder decision F1,
+        FG-C1-C23B-POSTMERGE-ASSURANCE-REPAIR-001). It is not backdated, does not
+        satisfy the premerge implementation_merge_precondition, grants no threshold
+        exception, and is not production acceptance.
+    governance_deviations:
+      - id: "FG-C1-C23B-MERGE-DEVIATION-001"
+        kind: "PREMERGE_INDEPENDENT_REVIEW_NOT_MET"
+        record: >
+          #1002 merged at 2026-12-14T21:20:14Z before any independent review existed;
+          the only independent review started in the same second and completed at
+          21:26:59Z. The precondition "independent non-implementer review timestamped
+          BEFORE founder merge" was not met. Recorded, not ratified, not waived.
+    postmerge_findings:
+      - "mypy gate on main 798aff955: 4 errors (3 in #1002's new tests/test_release_continuity.py code; 1 inherited from #998 in tests/test_inv005_governance_assurance.py); mypy is not a required CI job"
+      - "Untested refusal line: retain's execution_attestation_missing exit code was not pinned (independent finding F3)"
+      - "Missing invariant mapping for api/release_attestation_commands.py in tools/testing/policy/path_to_invariants.yaml (F4)"
+      - "Validation-record correction (F5): the identity worker deploys from admin_gateway/Dockerfile, which copies api/, so the six migrator-only modules remain in that image; unchanged from base, not a regression; worker image exclusion NOT authorized (deferred)"
+    repair_followup: >
+      FG-C1-C23B-POSTMERGE-ASSURANCE-REPAIR-001 (REPAIR class; founder decisions F1-F5,
+      2026-12-14): typing corrections for the four mypy errors, a refusal-path
+      regression test, the invariant mapping, and these records. No runtime,
+      worker-image, migration, workflow or infrastructure change. Its own merge
+      requires an independent review BEFORE founder merge.
+    closure: "ENGINEERING_RECONCILED — C2.3B technical engineering acceptance (synthetic scope) is reconciled from two separately scored candidates (#1002 postmerge 9.720; #1003 premerge 9.7375). The historical 9.655 FAIL, FG-C1-C23B-MERGE-DEVIATION-001 and the #1003 synthetic CI authorization timing deficiency remain preserved, unratified and unwaived. Not production acceptance: production NOT_VERIFIED, C2.3C NOT AUTHORIZED, Customer One NO_GO"
+    closure_history:
+      - "HOLD (recorded by #1003, merged 2026-12-15T10:54:14Z): C2.3B overall closure stays HOLD until the repair follow-up passes its own premerge independent acceptance and canonical reconciliation completes; the historical 9.655 FAIL remains preserved"
 
 precedence:
   - level: 1
