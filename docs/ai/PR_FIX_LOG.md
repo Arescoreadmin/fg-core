@@ -27576,3 +27576,15 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   The #1003 HOLD moves to `closure_history`. The program operational-item mirror is removed, because operational items must be executable.
 - **Tests:** existing C2.3B program tests now read the completed entry and assert that the checker fails closed. A new test pins that the two scores stay separate, the deviation and timing deficiency stay unratified, and production recovery stays separate.
 - **Not changed:** runtime, migrations, workflows, infrastructure, worker image or production. Customer One NO_GO; production NOT_VERIFIED; C2.3C NOT AUTHORIZED.
+
+## 2026-12-15 — docs(governance): single-founder control record and E1 synthetic source exception (FDR-C1-SINGLE-FOUNDER-CONTROL-001)
+
+- **Problem:** FrostGate has one human. The E1 recovery records asked for independent custody and review that nobody else can provide, and no canonical text said which technical controls apply or which risks remain. The current schema for the E1 synthetic source also had no migration authority: the C2.3B exception allows CI replay only and says it is not E1 authority. Program decision D-2 was still OPEN.
+- **Authority:** founder decision record, recorded as an amendment to the existing D-4 entry FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 (`check_customer_one_roadmap.py --work-item FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001` → AUTHORIZED). Same mechanism as the Stage C2.3 amendment. It changes a governance boundary, so it is not REPAIR. Effective only on the founder-approved merge.
+- **Change:**
+  - `roadmap_authority.yaml`: `single_founder_control` (D-G1, E1 SYNTHETIC only: ten technical compensating controls, an explicit `not_claimed` statement, residual risks SF-R1 to SF-R4 on C1-GAP-0036, re-evaluation triggers, a separate custody assurance decision before any production extraction) and `e1_synthetic_source_migration_exception` (D-G4).
+  - `customer_one_program.yaml`: D-2 DECIDED (ACCEPT-001 mandatory for every offer), R-1 status and the commercial scope rule; new founder decision FDR-C1-SINGLE-FOUNDER-CONTROL-001. D-1 stays OPEN.
+  - `customer_one_gap_register.json`: C1-GAP-0036 `remaining_limitations` only. Acceptance criteria, status and acceptance fields are unchanged.
+  - Plan: §9 superseding note for the OFFER A ACCEPT-001 row and a reconciliation entry.
+- **Tests:** two contract tests pin the bounded scope, the unchanged acceptance criteria, the residual risks, the migration-exception exclusions, D-2 and the still-OPEN D-1.
+- **Not changed:** runtime, migrations, workflows, infrastructure, C2.3B/INV-005 records, production. No migration executes. No historical deviation is ratified. Customer One NO_GO; production NOT_VERIFIED; C2.3C NOT AUTHORIZED.

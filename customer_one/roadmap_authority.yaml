@@ -50,6 +50,14 @@ authority_file: "docs/plans/customer_one_verified_governance_roadmap_20260910.md
 # authorization moves from next_sequence to completed (#1002 798aff955, #1003 0ea84728e).
 # Technical engineering acceptance is reconciled; historical FAIL, deviation and authorization
 # timing records are preserved unratified. No production activation; C2.3C NOT AUTHORIZED.
+# FDR-C1-SINGLE-FOUNDER-CONTROL-001 (2026-12-15, founder directive "Single-founder governance
+# and execution authorization", decisions D-G1 and D-G4; effective only on founder-approved
+# merge): amends the D-4 FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 entry with a single-founder
+# compensating control record for E1 SYNTHETIC qualification only and a scoped E1 synthetic
+# source migration exception. Records program decision D-2 (ACCEPT-001 retained for every
+# offer). Not a new directive. No production recovery acceptance, no backup, transfer,
+# decryption, restore, production migration, spending or production activation; C2.3C NOT
+# AUTHORIZED.
 customer_one_program: "customer_one/customer_one_program.yaml"
 customer_one_gap_register: "customer_one/customer_one_gap_register.json"
 phase: "Identity Platform Completion → First Paying Client"
@@ -273,6 +281,61 @@ next_sequence:
       or any migration in production, production image deployment or migrator activation,
       Railway configuration changes, AWS procurement, provisioning or real-service testing
       (C2.3C stays NOT authorized), production credential or role changes.
+    single_founder_control:
+      founder_decision: "FDR-C1-SINGLE-FOUNDER-CONTROL-001 (D-G1)"
+      decided_by: "Founder (Jason Cosat), 2026-12-15"
+      effective: "Only on the founder-approved merge of this amendment; preparing it is not authorization"
+      fact: >
+        FrostGate has exactly one human, the founder. AI agents are not independent human
+        custody, independent human review or legal accountability.
+      scope: "E1 SYNTHETIC recovery qualification only"
+      compensating_controls:
+        - "Separate least-privilege administrative identities for backup writing, destination administration, restore target and production runtime"
+        - "Least privilege for every identity, agent and CI credential"
+        - "Hardware-backed authentication where the provider supports it"
+        - "Backup destination in a failure domain separate from the source host and Railway"
+        - "Encrypted off-site backups; only ciphertext leaves the source host"
+        - "Offline storage of the recovery key, separate from the backup and the primary key"
+        - "Retention and deletion protection on backup and evidence storage"
+        - "Hash-bound verification evidence (manifests and attestations bound to exact results)"
+        - "Non-implementing technical reviewers bound to exact result hashes"
+        - "Automated recovery validation"
+      not_claimed: >
+        These are technical compensating controls. They do not provide, and are never
+        recorded as, independent human custody, independent human review or separation of
+        duties between humans. Technical separation is not human independence. C1-GAP-0036
+        acceptance criteria are unchanged. No production recovery acceptance and no gap
+        closure follow from this record. No external, contractual, regulatory or customer
+        obligation is waived.
+      residual_risks:
+        - {id: SF-R1, risk: "Sole insider: no second human can veto or detect a founder action"}
+        - {id: SF-R2, risk: "Founder incapacity: no second human can operate recovery or use the recovery key"}
+        - {id: SF-R3, risk: "Shared ultimate identity and control: every separate identity is ultimately controlled by the founder"}
+        - {id: SF-R4, risk: "Self-commissioned review: the accountable party commissions and accepts every review"}
+      residual_risk_gap: "C1-GAP-0036"
+      re_evaluation_triggers:
+        - "Any executed customer contract or DPA term on custody, independence or recovery"
+        - "Any regulator requirement or inquiry"
+        - "Any SOC 2 or ISO assurance engagement"
+        - "Any insurer requirement"
+        - "OFFER B activation or any other commercial scope change"
+      custody_assurance_decision: >
+        A separate founder custody assurance decision is returned and recorded before any
+        production extraction. This record is not that decision.
+    e1_synthetic_source_migration_exception: >
+      FDR-C1-SINGLE-FOUNDER-CONTROL-001 (D-G4), E1 SYNTHETIC only. The repository's existing
+      canonical migrations, unchanged, may be applied to bring ONE positively verified empty,
+      disposable, isolated, nonproduction PostgreSQL instance to the current schema as the E1
+      synthetic source. It uses synthetic data, test credentials and existing infrastructure,
+      within the approved F2 ceilings (2 CPU, 4 GiB RAM, 2 GiB added disk, 5400 seconds; 2
+      tenants, 4 engagements, 12 artifacts, 16 MiB artifacts, 10 MiB database, 10,000 rows;
+      no new spending), and ends with controlled teardown under the approved retention and
+      holds. No execution before this amendment is effective on the founder-approved merge,
+      the merged-main checker allows it, and the target is positively verified. No production
+      or persistent database, no new or changed migration, no reuse of the instance beyond
+      the E1 run. It does NOT authorize backup transfer, decryption, restore, production
+      migration or restored-copy rehearsal. F3-STATE-PROOF and F3-EXECUTION remain separate
+      founder approvals.
     merge_preconditions:
       - "No automatic merge; founder approval required"
       - "Customer-one program and roadmap checks pass"
