@@ -13,6 +13,7 @@ from typing import Optional, Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy.orm import Session
 
 from api.actor_context import ActorContext
 from api.auth_dispatch import require_permission
@@ -227,8 +228,46 @@ def _enforce_invite_delegation_ceiling(
     return normalized
 
 
+def _enforce_existing_membership_ceiling(
+    actor: ActorContext, db: Session, tenant_id: str, email: str
+) -> None:
+    """Apply the delegation ceiling to an existing unbound membership row.
+
+    Invitation acceptance (api/identity_acceptance.py) binds the existing
+    unbound ``tenant_users`` row and never rewrites its role, so that row's
+    role — not the invitation label — becomes the effective authority. A
+    non-platform actor must not issue a usable invitation for a row whose
+    role is outside the ceiling. Platform admins are not bound by it.
+    """
+    if actor.has_permission("platform.admin"):
+        return
+    user = (
+        db.query(TenantUser)
+        .filter(TenantUser.tenant_id == tenant_id, TenantUser.email == email.strip())
+        .first()
+    )
+    if user is not None and user.identity_binding_status != "bound":
+        assert_role_delegatable(user.role)
+
+
+def _precheck_existing_membership_ceiling(
+    actor: ActorContext, tenant_id: str, email: str
+) -> None:
+    """Read-only pre-check so rejection happens before any side effect."""
+    if actor.has_permission("platform.admin"):
+        return
+    db = get_sessionmaker()()
+    try:
+        set_tenant_context(db, tenant_id)
+        _enforce_existing_membership_ceiling(actor, db, tenant_id, email)
+    finally:
+        db.rollback()
+        db.close()
+
+
 def _issue_canonical_invitation(
     *,
+    actor: ActorContext,
     tenant_id: str,
     email: str,
     display_name: str,
@@ -242,6 +281,8 @@ def _issue_canonical_invitation(
     db = get_sessionmaker()()
     try:
         set_tenant_context(db, tenant_id)
+        # Re-checked inside the writing transaction (defence in depth).
+        _enforce_existing_membership_ceiling(actor, db, tenant_id, email)
         user = (
             db.query(TenantUser)
             .filter(
@@ -298,6 +339,7 @@ def invite_user(
 ) -> InviteUserResponse:
     tenant_id = _require_tenant(actor)
     assigned_roles = _enforce_invite_delegation_ceiling(actor, body.assigned_roles)
+    _precheck_existing_membership_ceiling(actor, tenant_id, body.email)
     svc = get_admin_services()
     identity, _, _ = svc.administration_service.invite_user(
         tenant_id=tenant_id,
@@ -311,6 +353,7 @@ def invite_user(
     )
     role = assigned_roles[0] if assigned_roles else "user"
     canonical_id, canonical_token, canonical_created_at = _issue_canonical_invitation(
+        actor=actor,
         tenant_id=tenant_id,
         email=body.email,
         display_name=body.display_name,
@@ -633,6 +676,9 @@ def reissue_invitation(
             # an invitation written before the ceiling existed must not be
             # renewable by a tenant_admin.
             (reissued_role,) = _enforce_invite_delegation_ceiling(actor, [old.role])
+            # Acceptance binds the existing unbound row; its role must also
+            # be within the ceiling.
+            _enforce_existing_membership_ceiling(actor, db, tenant_id, old.email)
             old.status = "revoked"
             old.revoked_at = datetime.now(timezone.utc)
             old.revoked_by_user_id = actor.subject

@@ -402,3 +402,119 @@ class TestRoleNormalization:
         )
         assert resp.status_code == 422, resp.text
         _assert_no_side_effects(engine, _TENANT_A, email)
+
+
+# ---------------------------------------------------------------------------
+# Correction 02 — G1: acceptance binds the existing unbound tenant_users row,
+# so the row's role (not the invitation label) is the effective authority.
+# ---------------------------------------------------------------------------
+
+
+def _user_roles(engine, tenant_id: str, email: str) -> list[str]:
+    users, _ = _db_rows(engine, tenant_id, email)
+    return [r.role for r in users]
+
+
+def _seed_platform_membership(platform_client: TestClient, email: str, role: str):
+    resp = platform_client.post(
+        _INVITE, json={"email": email, "assigned_roles": [role]}
+    )
+    assert resp.status_code == 201, resp.text
+    # Simulate another worker / restart: the administration service is
+    # in-memory and per-process, so it must not act as the control.
+    reset_admin_services()
+    return resp.json()["invitation_id"]
+
+
+class TestExistingMembershipCeiling:
+    @pytest.mark.parametrize("stored", ["qa_reviewer", "platform_admin", "unknown_x"])
+    def test_tenant_admin_reinvite_of_non_delegatable_unbound_row_rejected(
+        self, app, platform_client: TestClient, engine, stored: str
+    ) -> None:
+        email = f"reinvite-{stored.lower()}@example.com"
+        _seed_platform_membership(platform_client, email, stored)
+        before = _invitation_rows(engine, _TENANT_A, email)
+
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _INVITE, json={"email": email, "assigned_roles": ["user"]}
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert "invitation_token" not in resp.text
+        # Row unchanged, no new invitation, no in-memory side effects.
+        assert _user_roles(engine, _TENANT_A, email) == [stored]
+        after = _invitation_rows(engine, _TENANT_A, email)
+        assert [(r.id, r.role, r.status) for r in after] == [
+            (r.id, r.role, r.status) for r in before
+        ]
+        svc = get_admin_services()
+        assert svc.identity_repo.get_by_email(_TENANT_A, email) is None
+        assert svc.invitation_repo.list_for_tenant(_TENANT_A, 500, 0) == []
+        assert svc.audit_repo.list_for_tenant(_TENANT_A, 500, 0) == []
+
+    def test_platform_admin_reinvite_unaffected(
+        self, platform_client: TestClient, engine
+    ) -> None:
+        email = "reinvite-platform@example.com"
+        _seed_platform_membership(platform_client, email, "qa_reviewer")
+        resp = platform_client.post(
+            _INVITE, json={"email": email, "assigned_roles": ["user"]}
+        )
+        assert resp.status_code == 201, resp.text
+        assert len(_invitation_rows(engine, _TENANT_A, email)) == 2
+
+    def test_tenant_admin_reinvite_of_delegatable_unbound_row_allowed(
+        self, tenant_admin_client: TestClient, engine
+    ) -> None:
+        email = "reinvite-ok@example.com"
+        first = tenant_admin_client.post(
+            _INVITE, json={"email": email, "assigned_roles": ["client_read_only"]}
+        )
+        assert first.status_code == 201, first.text
+        reset_admin_services()
+        resp = tenant_admin_client.post(
+            _INVITE, json={"email": email, "assigned_roles": ["client_read_only"]}
+        )
+        assert resp.status_code == 201, resp.text
+        assert "invitation_token" in resp.json()
+        assert _user_roles(engine, _TENANT_A, email) == ["client_read_only"]
+
+    def test_tenant_admin_reissue_blocked_when_unbound_row_non_delegatable(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        email = "reissue-row-forbidden@example.com"
+        _seed_platform_membership(platform_client, email, "qa_reviewer")
+        # Platform re-invite yields a delegatable invitation label while the
+        # row that acceptance binds still carries the non-delegatable role.
+        relabel = platform_client.post(
+            _INVITE, json={"email": email, "assigned_roles": ["user"]}
+        )
+        assert relabel.status_code == 201, relabel.text
+        invitation_id = relabel.json()["invitation_id"]
+        before = _invitation_rows(engine, _TENANT_A, email)
+
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(_reissue(invitation_id), json={})
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert "invitation_token" not in resp.text
+        after = _invitation_rows(engine, _TENANT_A, email)
+        assert [(r.id, r.role, r.status) for r in after] == [
+            (r.id, r.role, r.status) for r in before
+        ]
+        assert _user_roles(engine, _TENANT_A, email) == ["qa_reviewer"]
+
+    def test_platform_admin_reissue_with_non_delegatable_row_unaffected(
+        self, platform_client: TestClient, engine
+    ) -> None:
+        email = "reissue-row-platform@example.com"
+        invitation_id = _seed_platform_membership(platform_client, email, "qa_reviewer")
+        resp = platform_client.post(_reissue(invitation_id), json={})
+        assert resp.status_code == 201, resp.text
