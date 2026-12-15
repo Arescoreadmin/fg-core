@@ -1,3 +1,24 @@
+## feat(ops): FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 — scheduled production availability monitor (C1-GAP-0037)
+
+- **Authorization:** `check_customer_one_roadmap.py --work-item FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001` → AUTHORIZED. The scope (`customer_one/roadmap_authority.yaml` line 236) includes "production availability monitoring workflows". Founder decision D-G5 (2026-12-15) approved a bounded monitoring proposal with a 15-minute cadence. It did not authorize activation, new scheduled production requests, alert dispatch or spend.
+- **CI workflow change:** new `.github/workflows/prod-availability-monitor.yml`. Every job is skipped unless the repository variable `PROD_MONITOR_ENABLED` is `true`. The variable is not set, so merging sends nothing. Activation is a separate founder decision after usage and cost approval. Cost note: GitHub's billing docs say standard GitHub-hosted runners are free in public repositories; this is per the docs and not verified against the account's billing.
+- **CI tool change:** `tools/ci/check_github_repo_security.py` allowlists `issues: write` for the `alert` job only.
+- **What:**
+  - `tools/testing/production/prod_availability_monitor.py` runs the unchanged readiness probe as a subprocess with bounded retry (2 attempts, 30 s apart).
+  - It also checks backup freshness (36 h) and restore-drill freshness (33 d) from the last successful run's `createdAt`, and reports a monitor-gap hint.
+  - It keeps one deduplicated issue per kind, with its state stored in the issue body. While an incident is unacknowledged, it comments on every failing run. After 4 consecutive unacknowledged failing runs it adds `escalation-2` and an @-mention. Any healthy run resets the failure streak. An `ack` label switches comments to state changes and a heartbeat every 16 runs. The issue closes after 2 healthy runs (1 for freshness).
+  - The run is red while any incident is unacknowledged.
+  - The @-mention and assignee default to `github.repository_owner`. To alert a different account, set the repository variable `FG_MONITOR_ESCALATION_LOGIN` to that GitHub login. An invalid value means no mention.
+- **Fail-closed:**
+  - In observe, a missing, unparsable or exit-code-inconsistent probe result is UNKNOWN, and so are gh errors and missing run history.
+  - A missing observation makes every kind UNKNOWN. UNKNOWN always alerts.
+  - In alert, an issue read or write failure gets an `::error` annotation, the remaining kinds are still processed, and the run fails (red). The issue may then not have been written, so the red run (notification to the user who last edited the cron) is the remaining signal.
+  - Issue-body counters are validated (non-negative integers, otherwise 0).
+- **Tests:** `tests/tools/test_prod_availability_monitor.py` covers the flapping case (no escalation without consecutive failures), alert-side gh failure, tampered counters, probe parsing, retry bounds, the real probe against a refused loopback, freshness, the state machine, dedup, escalation, ack, recovery, no token in gh arguments, least privilege, the opt-in gate and repo-security hygiene.
+- **Type gate:** strict `tools/ci/mypy_gate.sh` passes.
+- **Dead-man residual:** the monitor cannot detect its own non-execution (dropped or delayed schedule, 60-day inactivity disable) or a GitHub-wide outage. The `monitor_gap` field only reports a gap after the fact.
+- **Not done:** deployment-failure and unexpected-trigger detection (needs a provider read authorization); production acceptance; the alert-delivery drill record; an external dead-man check. Activation is not done either.
+
 ## fix(testing): FG-TEST-POLICY-DRIFT-HERMETICITY-001 — isolate policy-drift artifacts in signed testing-run API tests
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED (defect repair). Founder Phase 4 approval, 2026-12-08. Separate from I-3.1; does not resolve A33.

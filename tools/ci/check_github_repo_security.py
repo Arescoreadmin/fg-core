@@ -63,6 +63,8 @@ WRITE_SCOPE_ALLOWLIST = {
     ("release-images.yml", "build-and-push", "attestations"),
     ("frontend-dependency-security.yml", "durable-finding", "issues"),
     ("repo-security-drift.yml", "record-drift", "issues"),
+    # C1-GAP-0037 (D-4, D-G5): the single job that opens/updates incident issues.
+    ("prod-availability-monitor.yml", "alert", "issues"),
 }
 UNTRUSTED_EXPR = re.compile(
     r"\$\{\{\s*github\.(?:head_ref|event\.(?:pull_request|issue|comment|review|"

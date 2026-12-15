@@ -1,0 +1,135 @@
+# FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 / C1-GAP-0037 — scheduled production
+# availability monitor (founder decision D-G5: bounded monitoring, 15-minute cadence).
+#
+# * observe: runs the unchanged readiness probe (tools/testing/production/
+#   prod_api_readiness_probe.py) with bounded retry, and reads the age of the last
+#   successful backup-scheduled.yml / restore-drill-monthly.yml runs and of the
+#   previous monitor run. Token: contents read, actions read. No issue access.
+# * alert: the ONLY job with issues: write. One deduplicated issue per incident kind
+#   (labels prod-incident + sev1/sev2 + prod-monitor:<kind>), comment on continued
+#   failure, escalation-2 + @-mention after 4 consecutive unacknowledged failing
+#   runs, recovery comment + close after healthy runs. UNKNOWN (no/garbled
+#   observation) alerts. A failed issue read/write is annotated, the remaining kinds
+#   are still processed, and the run fails (red) instead of passing silently.
+#
+# ESCALATION LOGIN: the @-mention and assignee default to github.repository_owner.
+# To alert a different account, set the repository variable
+# FG_MONITOR_ESCALATION_LOGIN to that GitHub login (validated; invalid = no mention).
+#
+# ACTIVATION GATE: every job is skipped unless the repository variable
+# PROD_MONITOR_ENABLED is exactly 'true'. Unset (the default after merge) means no
+# production request, no issue write and no runner minutes: scheduled and manual runs
+# complete with all jobs skipped (DISABLED). Setting the variable is a separate
+# founder decision after usage/cost approval.
+#
+# No secrets beyond GITHUB_TOKEN. No customer data. Request headers and tokens are
+# never printed. Limits: GitHub schedules are sampled, can be delayed or dropped
+# under load, and are disabled after 60 days without repository activity in public
+# repositories; this workflow cannot detect its own non-execution or a GitHub-wide
+# outage (dead-man residual, recorded in the docs/ai/PR_FIX_LOG.md entry for
+# FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 / C1-GAP-0037).
+
+name: prod-availability-monitor
+
+on:
+  schedule:
+    # Every 15 minutes, off the top of the hour (GitHub load guidance).
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      drill:
+        description: "Synthetic alert-delivery drill: skip the probe and force UNKNOWN on a separate drill issue"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: prod-availability-monitor
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  observe:
+    name: Observe production availability
+    # Opt-in gate (see header). Unset/any other value: skipped, nothing is sent.
+    if: ${{ vars.PROD_MONITOR_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      observation_b64: ${{ steps.observe.outputs.observation_b64 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Observe (probe with bounded retry + backup/restore freshness)
+        id: observe
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          FG_PROD_API_URL: https://api.frostgate.ai
+          FG_PROD_MAINTENANCE_UNTIL: ${{ vars.FG_PROD_MAINTENANCE_UNTIL || '' }}
+          DRILL: ${{ github.event_name == 'workflow_dispatch' && inputs.drill && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          drill_flag=""
+          if [ "${DRILL}" = "true" ]; then drill_flag="--drill"; fi
+          python tools/testing/production/prod_availability_monitor.py observe \
+            --out artifacts/prod-monitor/observation.json ${drill_flag}
+
+      - name: Upload observation evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: prod-availability-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/prod-monitor/
+          if-no-files-found: warn
+          retention-days: 30
+
+  alert:
+    name: Record or escalate incidents
+    needs: observe
+    # Runs even when observe failed or was cancelled (a missing observation is
+    # UNKNOWN), but only while the opt-in gate is enabled.
+    if: ${{ always() && vars.PROD_MONITOR_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Open, update, escalate or close incident issues
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OBSERVATION_B64: ${{ needs.observe.outputs.observation_b64 }}
+          ESCALATION_LOGIN: ${{ vars.FG_MONITOR_ESCALATION_LOGIN || github.repository_owner }}
+        run: |
+          set -euo pipefail
+          python tools/testing/production/prod_availability_monitor.py alert
