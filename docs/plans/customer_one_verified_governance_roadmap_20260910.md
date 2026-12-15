@@ -341,6 +341,13 @@ L14 for **OFFER A** may proceed when ALL of the following are complete:
 
 CUSTOMER-ZERO-TRUST-003 and CUSTOMER-ZERO-ACCEPT-001 are NOT prerequisites for OFFER A.
 
+> **Superseded in part by founder decision D-2 (2026-12-15, effective on the founder-approved
+> merge; program R-1 option a):** CUSTOMER-ZERO-ACCEPT-001 is retained as a mandatory
+> prerequisite for every offer, including OFFER A. There is no OFFER A exemption from it. The
+> ACCEPT-001 row of the OFFER B-specific table above and the matching row in
+> `docs/commercial/production_delivery_boundary.md` no longer govern. ACCEPT-001's own blocker
+> chain (CUSTOMER-ZERO-TRUST-003) is unchanged and is not re-decided here.
+
 L14 for **OFFER B** additionally requires CUSTOMER-ZERO-TRUST-003 (cost NOT_AUTHORIZED)
 and CUSTOMER-ZERO-ACCEPT-001.
 
@@ -598,3 +605,13 @@ Production NOT_VERIFIED; Customer One NO_GO; C2.3C NOT AUTHORIZED.
 - **Not changed:** production acceptance. C1-GAP-0013/0014 stay open under FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 (Lane A).
 
 Production NOT_VERIFIED; Customer One NO_GO; C2.3C NOT AUTHORIZED.
+
+**Reconciled 2026-12-15 (HEAD e2ae2146a — FDR-C1-SINGLE-FOUNDER-CONTROL-001, founder decisions D-G1, D-G4 and D-2).** Effective only on the founder-approved merge. Records and governance tests only: no runtime, migration, workflow, infrastructure or deployment change.
+
+- **Authority:** a founder-recorded amendment to the existing D-4 entry FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001, the same mechanism as the Stage C2.3 amendment. It is not REPAIR and not a new directive.
+- **Single-founder control (D-G1, E1 SYNTHETIC only):** FrostGate has one human; AI agents are not independent human custody. Technical compensating controls are recorded: separate least-privilege admin identities, hardware-backed authentication where available, a separate backup failure domain, encrypted off-site backups, offline recovery-key storage, retention protection, hash-bound verification evidence, non-implementing technical reviewers and automated recovery validation. Technical separation is not human independence, and independent human custody and review are not claimed.
+- **Residual risks on C1-GAP-0036:** SF-R1 sole insider, SF-R2 founder incapacity, SF-R3 shared ultimate identity and control, SF-R4 self-commissioned review. The gap's acceptance criteria are unchanged. Re-evaluation triggers: a customer contract or DPA term, a regulator, SOC 2 or ISO assurance, an insurer, OFFER B or another commercial scope change. A separate custody assurance decision comes before any production extraction.
+- **E1 synthetic source migration exception (D-G4):** existing canonical migrations only, applied to one positively verified empty, disposable, nonproduction PostgreSQL with synthetic data, test credentials and the approved F2 ceilings, followed by controlled teardown. Nothing runs before this amendment is effective and the target is verified. It does not authorize backup transfer, decryption, restore, production migration or restored-copy rehearsal. F3-STATE-PROOF and F3-EXECUTION stay separate.
+- **D-2:** CUSTOMER-ZERO-ACCEPT-001 is retained as mandatory for every offer; there is no OFFER A exemption (see the §9 note). D-1 is not recorded here.
+
+No gap closes. Production NOT_VERIFIED; Customer One NO_GO; C2.3C NOT AUTHORIZED.
