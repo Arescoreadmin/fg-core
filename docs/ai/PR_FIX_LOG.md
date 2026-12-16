@@ -1,3 +1,18 @@
+## fix(deps): FG-DEP-002 — console and portal minimatch 11.0.10+ via the existing scoped override
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED (dependency vulnerability repair). Founder-approved bounded scope: raise the scoped override only. No ESLint major, no `--force` / `--legacy-peer-deps`, no change to the frontend dependency-security gate.
+- **Defect:** Dependabot alerts for minimatch 11.0.8 (GHSA-3924-r96c-gp9w, fixed in 11.0.10) in `apps/console` and `apps/portal`. The vulnerable copy is the nested `@typescript-eslint/typescript-estree/node_modules/minimatch`, which is development-only and pinned by the scoped override from #860.
+- **Why not #963/#962:** their Dependabot groups also bump `eslint` ^8.57.0 → ^10.17.0. `eslint-config-next@15.5.29` peers `eslint ^7.23.0 || ^8 || ^9`, so `npm ci` fails with ERESOLVE. Those PRs stay open; closing them needs separate authorization.
+- **Fix:** `apps/console/package.json` and `apps/portal/package.json` change the override `minimatch` `^11.0.8` → `^11.0.10`. Each lockfile changes one entry (11.0.8 → 11.0.13; resolved from registry.npmjs.org; integrity matches the registry; the package is signed with SLSA provenance).
+- **Verification:**
+  - Lockfile regeneration is byte-identical on Node 20.20.2 (CI) and 22.22.2.
+  - Clean `npm ci --ignore-scripts` passes on Node 20, and the installed nested minimatch is 11.0.13.
+  - `tools/ci/frontend_dependency_audit.py audit` PASS (prod crit/high 0/0).
+  - `npm audit` drops the minimatch finding with no new findings; the remaining moderate findings (eslint 8 → glob chain, semver) are unchanged from main.
+  - `npm audit signatures` verified.
+  - console lint/typecheck/test/build and portal lint/test/build pass.
+- **Not changed:** root minimatch (Dependabot #964, queued). glob 7.2.3 alerts #196/#198 stay OPEN: the only path is flat-cache → `rimraf.sync(file, { glob: false })`, so glob is never invoked. A glob 14 override would break rimraf 3; the real fix is ESLint 9 (queued, not authorized). No alert dismissed.
+
 ## fix(identity): FG-C1-INVITATION-APPROVAL-AUTHORITY-REPAIR-001 — enforce invitation approval authority (P1)
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED (governs; P1 security defect repair). `--work-item FG-C1-INVITATION-APPROVAL-AUTHORITY-REPAIR-001` → BLOCKED (unknown-ID fail-closed default; the item is in neither the deferred nor the blocked list). The BLOCKED result is preserved, not bypassed; `customer_one/roadmap_authority.yaml` is not modified. Basis: the #1008 independent review item (b)/I-2 and the approved Lane B proposal §8. No migration, schema, contract/OpenAPI, workflow, infra or auth-config change.
