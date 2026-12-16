@@ -9938,7 +9938,7 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - Fail-closed: a missing, unparsable or inconsistent probe result, and missing run history, are UNKNOWN, and UNKNOWN alerts. Maintenance uses the probe's existing 24-hour bound and is never healthy.
 
 **Limits:**
-- The repository is public, so incident issues are public. They carry public URLs, HTTP status codes and exception class names only.
+- The repository is public, so incident issues are public. Corrected by FG-C1-PROD-MONITOR-STATE-INTEGRITY-001: they can carry the run URL, the classification (state, HTTP status codes, exception class names and the production-controlled health `status` values, neutralised), the probe JSON (same fields plus the declared maintenance window), backup and restore run URLs, timestamps and ages, and the monitor gap. No tokens, request headers, secrets or customer data.
 - GitHub schedules can be delayed or dropped. This repository's daily crons ran up to about 15.5 h late between 2026-11-29 and 2026-12-14. Schedules are disabled after 60 days without repository activity. The monitor cannot detect its own non-execution or a GitHub-wide outage.
 - Deployment-failure and unexpected-trigger detection are not included.
 

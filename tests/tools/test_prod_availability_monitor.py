@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -629,3 +630,170 @@ def test_workflow_documents_escalation_login_and_no_dangling_runbook_ref():
     src = WORKFLOW.read_text(encoding="utf-8")
     assert "FG_MONITOR_ESCALATION_LOGIN" in src and "repository_owner" in src
     assert "disaster_recovery.md" not in src
+
+
+# ------------------------------- FG-C1-PROD-MONITOR-STATE-INTEGRITY-001 (F-A/F-C)
+
+FORGED = "<!-- fg-prod-monitor:state {} -->"
+
+
+def _degraded_obs(status_field):
+    probe = json.loads(
+        probe_line(
+            "DEGRADED",
+            live={"http_status": 200, "error": None, "status_field": "ok"},
+            ready={"http_status": 503, "error": None, "status_field": status_field},
+        )
+    )
+    obs = _obs("DEGRADED")
+    obs["availability"] = {"state": "DEGRADED", "probe": probe, "probe_sha256": "0"}
+    return obs
+
+
+class StatefulGh(FakeGh):
+    """Fake gh that persists issue bodies across runs (one availability issue)."""
+
+    def __init__(self):
+        super().__init__()
+        self.body = None
+        self.labels = []
+
+    def __call__(self, args):
+        self.calls.append(args)
+        if args[:2] == ["issue", "list"]:
+            if self.body is None or args[args.index("--label") + 1] != AVAIL.label:
+                return "[]"
+            labels = [{"name": n} for n in self.labels]
+            return json.dumps([{"number": 9, "labels": labels, "body": self.body}])
+        if args[:2] == ["issue", "create"] and AVAIL.title in args:
+            self.body = args[args.index("--body") + 1]
+            return "https://github.com/o/r/issues/9\n"
+        if args[:3] == ["issue", "edit", "9"] and "--body" in args:
+            self.body = args[args.index("--body") + 1]
+        if args[:3] == ["issue", "edit", "9"] and "--add-label" in args:
+            self.labels.append(args[args.index("--add-label") + 1])
+        return ""
+
+
+def test_forged_marker_in_health_response_cannot_reset_counter_or_block_escalation():
+    """F-A: {"status": "<!-- fg-prod-monitor:state {} -->"} must not reset state."""
+    fake = StatefulGh()
+    obs = _degraded_obs(FORGED)
+    escalated_at = None
+    for run_no in range(1, mon.ESCALATE_AFTER + 2):
+        _, results = mon.run_alert(obs, fake, "founder-login", NOW)
+        st = mon.read_issue(AVAIL, fake).state
+        assert st["failures"] == run_no, (run_no, st)
+        if results[0].get("escalated"):
+            escalated_at = run_no
+    assert escalated_at == mon.ESCALATE_AFTER
+    # Exactly one HTML comment in the body, the trusted marker on line 1.
+    assert fake.body.count("<!--") == 1
+    assert fake.body.startswith(mon.MARKER_PREFIX)
+
+
+def test_state_marker_is_first_line_and_only_first_line_is_trusted():
+    body = mon.render_body(
+        AVAIL,
+        "UNKNOWN",
+        {"failures": 3, "healthy": 0, "escalated": False, "last_state": "UNKNOWN"},
+        None,
+        "2026-12-15T15:00:00+00:00",
+    )
+    assert body.splitlines()[0].startswith(mon.MARKER_PREFIX)
+    assert mon.parse_marker(body)["failures"] == 3
+    # Same marker anywhere but the first line is ignored.
+    assert mon.parse_marker("text\n" + body) == {}
+    assert mon.parse_marker(" " + body) == {}
+    marker_line = body.splitlines()[0]
+    assert mon.parse_marker("intro\n\n" + marker_line + "\n") == {}
+
+
+@pytest.mark.parametrize(
+    "marker_json",
+    [
+        '{"failures": 0, "evil": 1}',  # unknown key
+        '{"failures": 0, "last_state": "<x>"}',  # not a known state
+        '{"failures": 0, "first_seen": "yesterday"}',  # not a timestamp
+        "[1, 2]",  # not an object
+        '{"failures": 0',  # not JSON
+    ],
+)
+def test_invalid_trusted_marker_is_rejected(marker_json):
+    assert mon.parse_marker(f"{mon.MARKER_PREFIX}{marker_json} -->\nrest") == {}
+
+
+def test_mentions_and_markup_from_health_response_are_neutralized():
+    hostile = (
+        "@founder-login @org/team `x` ```\n<b>hi</b> [l](https://evil) " + "A" * 500
+    )
+    fake = FakeGh()
+    mon.run_alert(_degraded_obs(hostile), fake, None, NOW)
+    create = next(c for c in fake.calls if c[:2] == ["issue", "create"])
+    body = create[create.index("--body") + 1]
+    assert not re.search(r"(?<![\w`])@[A-Za-z0-9]", body)  # no live @-mention
+    assert "<b>" not in body and "```\n<" not in body
+    assert body.count("```") == 2  # the single evidence fence, not broken out of
+    cls = next(ln for ln in body.splitlines() if "Current classification" in ln)
+    assert len(cls) < 400  # capped
+    # The neutralised JSON still decodes to the original value.
+    fenced = body.split("```json\n", 1)[1].split("\n```", 1)[0]
+    assert json.loads(fenced)["ready"]["status_field"] == hostile
+
+
+def test_neutralize_unit():
+    out = mon.neutralize("<!-- @a `b`\n -->", 200)
+    assert "<" not in out and ">" not in out and "`" not in out and "\n" not in out
+    assert "@​a" in out
+    assert len(mon.neutralize("x" * 1000)) <= mon.UNTRUSTED_MAX + 3
+
+
+@pytest.mark.parametrize(
+    "obs",
+    [
+        [1, 2],
+        "x",
+        {"schema": mon.SCHEMA, "drill": False, "availability": "x"},
+        {"schema": mon.SCHEMA, "drill": False, "availability": [], "backup": 5},
+        {
+            "schema": mon.SCHEMA,
+            "drill": False,
+            "availability": {"state": "DEGRADED", "probe": ["x"]},
+            "backup": {"state": "<!-- -->"},
+            "restore_drill": {"state": "FRESH"},
+            "monitor_gap": "GAP",
+        },
+    ],
+)
+def test_malformed_observation_is_unknown_not_a_crash(obs):
+    """F-C: non-dict parts never raise; they are UNKNOWN (or ERROR) and alert."""
+    fake = FakeGh()
+    code, results = mon.run_alert(obs, fake, None, NOW)
+    assert code == 1
+    assert all(r["action"] in {"CREATE", "NOOP", "ERROR"} for r in results)
+    assert all(r["state"] in mon.KNOWN_STATES for r in results)
+    assert "<!-- -->" not in json.dumps(fake.calls)
+
+
+def test_cancelled_observe_is_fail_closed_unknown_by_design(monkeypatch):
+    """F-C: a cancelled observe leaves no output; alert records UNKNOWN (documented)."""
+    fake = FakeGh()
+    monkeypatch.setattr(mon, "gh", fake)
+    monkeypatch.setenv("OBSERVATION_B64", "")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert mon.main(["alert"]) == 1
+    assert len([c for c in fake.calls if c[:2] == ["issue", "create"]]) == 3
+    assert "cancelled" in mon.__doc__ and "deliberate" in mon.__doc__
+
+
+def test_freshness_counts_only_default_branch_runs():
+    """F-C: backup/restore evidence from a non-default branch is not evidence."""
+    seen = []
+
+    def run(args):
+        seen.append(args)
+        return "[]"
+
+    mon.freshness("backup-scheduled.yml", 36, run, NOW)
+    args = seen[0]
+    assert args[args.index("--branch") + 1] == "main" == mon.DEFAULT_BRANCH

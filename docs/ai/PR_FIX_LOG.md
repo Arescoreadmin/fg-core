@@ -1,3 +1,22 @@
+## fix(ops): FG-C1-PROD-MONITOR-STATE-INTEGRITY-001 — monitor issue-state integrity and untrusted-text neutralisation (C1-GAP-0037)
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED. Repairs defects found by the post-merge independent review of #1006 (HOLD 9.635). The original scope is `customer_one/roadmap_authority.yaml` line 236 ("production availability monitoring workflows"). No workflow, permission, allowlist, runtime, migration or contract change. `PROD_MONITOR_ENABLED` gating is unchanged, and the variable is still unset.
+- **F-A (P2, security):** health-response text (probe JSON, `status` fields) was written into the public issue body *before* the hidden state marker, and the first marker found was parsed. A response such as `{"status":"<!-- fg-prod-monitor:state {} -->"}` therefore reset the failure counter and suppressed escalation. The same text could also @-mention arbitrary users.
+  - Fix, part 1: the trusted marker is now the first line of the body. `parse_marker` accepts only an anchored first-line marker, with no `<`, `>` or backticks and a bounded length. It must contain only known keys, a known `last_state` and a timestamp `first_seen`; otherwise the state is empty.
+  - Fix, part 2: untrusted values go through `neutralize` (classification line: `<`, `>`, `&` entity-escaped; `@` broken with a zero-width space; backticks and control characters replaced; capped at 120 characters) or `safe_json` (evidence block: `<>&@` and backticks become JSON `\uXXXX` escapes, which keeps the JSON valid and decodable; capped at 2000 characters).
+  - The marker itself uses `safe_json`.
+- **F-C (resilience):**
+  - A non-dict observation or sub-object (list, string, number) no longer raises outside the per-kind handling. `valid_observation`, `_d` and `_state_of` map it to UNKNOWN, and a state outside the known set is UNKNOWN.
+  - Backup and restore freshness query `gh run list --branch main`, so successful runs on other branches are no longer evidence.
+  - A cancelled `observe` (manual cancel, timeout or lost runner) is **kept fail-closed** and records UNKNOWN through `always()`. Without extra permissions the alert job cannot tell these cases apart, and C1-GAP-0037 treats no observation as never healthy. The noise is bounded because the incidents close after recovery (2 healthy runs, or 1 for freshness). This is documented in the module docstring.
+- **F-B (records):**
+  - The authority line reference is 236, verified with `grep -n`.
+  - Disclosure corrected here and in `docs/SOC_EXECUTION_GATES_2026-02-15.md`. Public incident issues can contain the run URL; the classification (state, HTTP status codes, exception class names and the production-controlled health `status` values, neutralised); the probe JSON (same fields plus the declared maintenance window); backup and restore run URLs, timestamps and ages; and the monitor gap. They contain no tokens, request headers, secrets or customer data.
+  - Cost: per GitHub docs, unverified. Standard hosted runners are free in public repositories. Each run has two jobs, and each job is billed rounded up to at least 1 minute.
+- **Tests:** `tests/tools/test_prod_availability_monitor.py` adds 16 cases (85 total): the injection is reproduced end to end, with failures incrementing each run and escalation firing at 4; only the first line is trusted; invalid markers are rejected; mentions and markup are neutralised and the JSON still decodes; malformed observations do not crash; cancelled observe is fail-closed; freshness filters on the default branch. Against the pre-fix monitor 16 fail; after the fix 85 pass.
+- **Mutation:** 6 mutants, all killed: marker order reverted, untrusted marker accepted, mention not neutralised, branch filter removed, malformed handling removed, JSON HTML escaping removed. The source was restored byte for byte, with matching sha256.
+- **Residual (not changed):** F-D. The worst-case observe time (about 330 s) can exceed `timeout-minutes: 5`, and the result is then a fail-closed UNKNOWN. Issues opened in the old format, with the marker last, would restart their counters once. None exist, because the monitor has never been enabled.
+
 ## fix(identity): FG-C1-TENANT-INVITE-DELEGATION-REPAIR-001 — enforce the delegation ceiling on identity admin invitations
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED (P0 security defect repair). No migration, schema, contract or workflow change.
