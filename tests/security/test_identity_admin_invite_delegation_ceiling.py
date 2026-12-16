@@ -518,3 +518,435 @@ class TestExistingMembershipCeiling:
         invitation_id = _seed_platform_membership(platform_client, email, "qa_reviewer")
         resp = platform_client.post(_reissue(invitation_id), json={})
         assert resp.status_code == 201, resp.text
+
+
+# ---------------------------------------------------------------------------
+# FG-C1-INVITE-CEILING-COMPLETION-001 — H1: acceptance binds the unbound row
+# whose email equals the invitation email stripped and lower-cased, while the
+# (tenant_id, email) uniqueness is case-sensitive. The existing-membership
+# ceiling must evaluate every unbound row in the tenant that matches the
+# acceptance-normalized email, not only an exact-case match.
+# ---------------------------------------------------------------------------
+
+
+def _all_user_rows(engine, tenant_id: str, normalized: str) -> list:
+    with engine.connect() as conn:
+        return sorted(
+            (r.email, r.role, r.identity_binding_status)
+            for r in conn.execute(
+                text(
+                    "SELECT email, role, identity_binding_status FROM tenant_users "
+                    "WHERE tenant_id = :t AND lower(trim(email)) = :e"
+                ),
+                {"t": tenant_id, "e": normalized},
+            ).fetchall()
+        )
+
+
+def _all_invitation_rows(engine, tenant_id: str, normalized: str) -> list:
+    with engine.connect() as conn:
+        return sorted(
+            (r.id, r.email, r.role, r.status, r.acceptance_token_hash, r.expires_at)
+            for r in conn.execute(
+                text(
+                    "SELECT id, email, role, status, acceptance_token_hash, "
+                    "expires_at FROM tenant_invitations "
+                    "WHERE tenant_id = :t AND lower(trim(email)) = :e"
+                ),
+                {"t": tenant_id, "e": normalized},
+            ).fetchall()
+        )
+
+
+def _assert_no_in_memory_side_effects() -> None:
+    svc = get_admin_services()
+    assert svc.invitation_repo.list_for_tenant(_TENANT_A, 500, 0) == []
+    assert svc.audit_repo.list_for_tenant(_TENANT_A, 500, 0) == []
+
+
+def _insert_unbound_row(engine, tenant_id: str, email: str, role: str) -> None:
+    import uuid as _uuid
+
+    from api.db import get_sessionmaker, set_tenant_context
+    from api.db_models import TenantUser
+
+    db = get_sessionmaker()()
+    try:
+        set_tenant_context(db, tenant_id)
+        db.add(
+            TenantUser(
+                id=str(_uuid.uuid4()),
+                tenant_id=tenant_id,
+                email=email,
+                display_name=email,
+                role=role,
+                identity_type="human",
+                identity_binding_status="unbound",
+                active=True,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
+class TestCaseVariantMembershipCeiling:
+    @pytest.mark.parametrize(
+        "variant",
+        [
+            "Victim-H1@Example.com",
+            "VICTIM-H1@EXAMPLE.COM",
+            "  victim-h1@example.com  ",
+            "\tVictim-H1@example.COM ",
+        ],
+    )
+    def test_case_variant_reinvite_of_non_delegatable_row_rejected(
+        self, app, platform_client: TestClient, engine, variant: str
+    ) -> None:
+        email = "victim-h1@example.com"
+        _seed_platform_membership(platform_client, email, "qa_reviewer")
+        users_before = _all_user_rows(engine, _TENANT_A, email)
+        invites_before = _all_invitation_rows(engine, _TENANT_A, email)
+
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _INVITE, json={"email": variant, "assigned_roles": ["user"]}
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert "invitation_token" not in resp.text
+        assert _all_user_rows(engine, _TENANT_A, email) == users_before
+        assert _all_invitation_rows(engine, _TENANT_A, email) == invites_before
+        _assert_no_in_memory_side_effects()
+
+    def test_any_non_delegatable_case_variant_row_rejects(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        email = "multi-h1@example.com"
+        # Delegatable exact row first, non-delegatable case variant second.
+        _insert_unbound_row(engine, _TENANT_A, email, "user")
+        _insert_unbound_row(engine, _TENANT_A, "Multi-H1@example.com", "qa_reviewer")
+        users_before = _all_user_rows(engine, _TENANT_A, email)
+
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _INVITE, json={"email": email, "assigned_roles": ["user"]}
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert _all_user_rows(engine, _TENANT_A, email) == users_before
+        assert _all_invitation_rows(engine, _TENANT_A, email) == []
+        _assert_no_in_memory_side_effects()
+
+    def test_variant_exact_row_delegatable_but_bindable_row_forbidden(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        email = "bindable-h1@example.com"
+        _insert_unbound_row(engine, _TENANT_A, email, "qa_reviewer")
+        _insert_unbound_row(engine, _TENANT_A, "Bindable-H1@example.com", "user")
+
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _INVITE,
+                json={"email": "Bindable-H1@example.com", "assigned_roles": ["user"]},
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert _all_invitation_rows(engine, _TENANT_A, email) == []
+
+    def test_case_variant_reissue_rejected(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        email = "reissue-h1@example.com"
+        _seed_platform_membership(platform_client, email, "qa_reviewer")
+        # Platform invite to a case variant inserts a second, delegatable row
+        # and an invitation whose acceptance still binds the original row.
+        variant = platform_client.post(
+            _INVITE,
+            json={"email": "Reissue-H1@Example.com", "assigned_roles": ["user"]},
+        )
+        assert variant.status_code == 201, variant.text
+        invitation_id = variant.json()["invitation_id"]
+        users_before = _all_user_rows(engine, _TENANT_A, email)
+        invites_before = _all_invitation_rows(engine, _TENANT_A, email)
+
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(_reissue(invitation_id), json={})
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert "invitation_token" not in resp.text
+        assert _all_user_rows(engine, _TENANT_A, email) == users_before
+        assert _all_invitation_rows(engine, _TENANT_A, email) == invites_before
+
+    def test_case_variant_reinvite_of_delegatable_row_allowed(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        email = "ok-h1@example.com"
+        _seed_platform_membership(platform_client, email, "client_read_only")
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _INVITE,
+                json={"email": " OK-H1@Example.com ", "assigned_roles": ["user"]},
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 201, resp.text
+        assert "invitation_token" in resp.json()
+
+    def test_platform_admin_case_variant_reinvite_unaffected(
+        self, platform_client: TestClient, engine
+    ) -> None:
+        email = "platform-h1@example.com"
+        _seed_platform_membership(platform_client, email, "qa_reviewer")
+        resp = platform_client.post(
+            _INVITE,
+            json={"email": "Platform-H1@Example.com", "assigned_roles": ["user"]},
+        )
+        assert resp.status_code == 201, resp.text
+
+    def test_other_tenant_rows_do_not_affect_ceiling(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        email = "isolated-h1@example.com"
+        _insert_unbound_row(engine, _TENANT_B, email, "qa_reviewer")
+        b_before = _all_user_rows(engine, _TENANT_B, email)
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _INVITE,
+                json={"email": "Isolated-H1@example.com", "assigned_roles": ["user"]},
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 201, resp.text
+        assert _all_user_rows(engine, _TENANT_B, email) == b_before
+        assert _all_invitation_rows(engine, _TENANT_B, email) == []
+
+
+# ---------------------------------------------------------------------------
+# FG-C1-INVITE-CEILING-COMPLETION-001 — G2: api/admin_identity.py create and
+# resend invitation routes (scope admin:write + permission user.invite) are
+# reachable by a delegated customer tenant_admin through the console BFF and
+# must apply the same delegation ceiling. platform.admin stays exempt.
+# ---------------------------------------------------------------------------
+
+
+def _g2_create(tenant_id: str) -> str:
+    return f"/admin/identity/tenants/{tenant_id}/invitations"
+
+
+def _g2_resend(invitation_id: str) -> str:
+    return f"/admin/identity/invitations/{invitation_id}/resend"
+
+
+def _ready_identity_config(platform_client: TestClient, tenant_id: str) -> None:
+    resp = platform_client.put(
+        f"/admin/identity/tenants/{tenant_id}/config",
+        json={
+            "identity_mode": "managed",
+            "provider": "auth0",
+            "provisioning_status": "ready",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def _identity_audit_rows(engine, tenant_id: str, normalized: str) -> list:
+    with engine.connect() as conn:
+        return sorted(
+            (r.event_type, r.affected_email)
+            for r in conn.execute(
+                text(
+                    "SELECT event_type, affected_email FROM "
+                    "tenant_identity_audit_events WHERE tenant_id = :t "
+                    "AND lower(trim(affected_email)) = :e"
+                ),
+                {"t": tenant_id, "e": normalized},
+            ).fetchall()
+        )
+
+
+class TestAdminIdentityCreateCeiling:
+    @pytest.mark.parametrize(
+        "role",
+        ["qa_reviewer", "platform_admin", "tenant_admin", "admin", " qa_reviewer "],
+    )
+    def test_tenant_admin_create_non_delegatable_role_rejected(
+        self, app, platform_client: TestClient, engine, role: str
+    ) -> None:
+        _ready_identity_config(platform_client, _TENANT_A)
+        email = f"g2-create-{role.strip()}@example.com"
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _g2_create(_TENANT_A), json={"email": email, "role": role}
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert _all_invitation_rows(engine, _TENANT_A, email) == []
+        assert _identity_audit_rows(engine, _TENANT_A, email) == []
+
+    def test_tenant_admin_create_blocked_by_non_delegatable_unbound_row(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        _ready_identity_config(platform_client, _TENANT_A)
+        email = "g2-create-row@example.com"
+        _insert_unbound_row(engine, _TENANT_A, email, "qa_reviewer")
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _g2_create(_TENANT_A),
+                json={"email": "G2-Create-Row@Example.com", "role": "user"},
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert _all_invitation_rows(engine, _TENANT_A, email) == []
+
+    def test_tenant_admin_create_delegatable_role_allowed(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        _ready_identity_config(platform_client, _TENANT_A)
+        email = "g2-create-ok@example.com"
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _g2_create(_TENANT_A),
+                json={"email": email, "role": "client_read_only"},
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 200, resp.text
+        assert [r[2] for r in _all_invitation_rows(engine, _TENANT_A, email)] == [
+            "client_read_only"
+        ]
+
+    def test_platform_admin_create_unaffected(
+        self, platform_client: TestClient, engine
+    ) -> None:
+        _ready_identity_config(platform_client, _TENANT_A)
+        email = "g2-create-platform@example.com"
+        resp = platform_client.post(
+            _g2_create(_TENANT_A), json={"email": email, "role": "qa_reviewer"}
+        )
+        assert resp.status_code == 200, resp.text
+
+    def test_tenant_admin_cannot_create_in_other_tenant(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        email = "g2-create-cross@example.com"
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _g2_create(_TENANT_B), json={"email": email, "role": "user"}
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code in (401, 403, 404), resp.text
+        assert _all_invitation_rows(engine, _TENANT_B, email) == []
+
+
+class TestAdminIdentityResendCeiling:
+    @pytest.mark.parametrize("stored", ["qa_reviewer", "platform_admin"])
+    def test_tenant_admin_resend_non_delegatable_invitation_rejected(
+        self, app, platform_client: TestClient, engine, stored: str
+    ) -> None:
+        email = f"g2-resend-{stored}@example.com"
+        invitation_id = _seed_platform_membership(platform_client, email, stored)
+        invites_before = _all_invitation_rows(engine, _TENANT_A, email)
+        audit_before = _identity_audit_rows(engine, _TENANT_A, email)
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(_g2_resend(invitation_id))
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert "invitation_url" not in resp.text
+        assert _all_invitation_rows(engine, _TENANT_A, email) == invites_before
+        assert _identity_audit_rows(engine, _TENANT_A, email) == audit_before
+
+    def test_tenant_admin_resend_blocked_by_bindable_row_role(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        email = "g2-resend-row@example.com"
+        _seed_platform_membership(platform_client, email, "qa_reviewer")
+        # Delegatable invitation label; the row acceptance binds is not.
+        relabel = platform_client.post(
+            _INVITE, json={"email": email, "assigned_roles": ["user"]}
+        )
+        assert relabel.status_code == 201, relabel.text
+        invitation_id = relabel.json()["invitation_id"]
+        invites_before = _all_invitation_rows(engine, _TENANT_A, email)
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(_g2_resend(invitation_id))
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert "invitation_url" not in resp.text
+        assert _all_invitation_rows(engine, _TENANT_A, email) == invites_before
+
+    def test_tenant_admin_resend_case_variant_invitation_rejected(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        email = "g2-resend-variant@example.com"
+        _seed_platform_membership(platform_client, email, "qa_reviewer")
+        variant = platform_client.post(
+            _INVITE,
+            json={"email": "G2-Resend-Variant@Example.com", "assigned_roles": ["user"]},
+        )
+        assert variant.status_code == 201, variant.text
+        invitation_id = variant.json()["invitation_id"]
+        invites_before = _all_invitation_rows(engine, _TENANT_A, email)
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(_g2_resend(invitation_id))
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert "invitation_url" not in resp.text
+        assert _all_invitation_rows(engine, _TENANT_A, email) == invites_before
+
+    def test_tenant_admin_resend_delegatable_invitation_allowed(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        email = "g2-resend-ok@example.com"
+        _as_tenant_admin(app)
+        try:
+            created = platform_client.post(
+                _INVITE, json={"email": email, "assigned_roles": ["client_read_only"]}
+            )
+            assert created.status_code == 201, created.text
+            resp = platform_client.post(_g2_resend(created.json()["invitation_id"]))
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["resent"] is True
+        assert "invitation_url" in resp.json()
+
+    def test_platform_admin_resend_unaffected(
+        self, platform_client: TestClient, engine
+    ) -> None:
+        email = "g2-resend-platform@example.com"
+        invitation_id = _seed_platform_membership(platform_client, email, "qa_reviewer")
+        resp = platform_client.post(_g2_resend(invitation_id))
+        assert resp.status_code == 200, resp.text
+        assert "invitation_url" in resp.json()
