@@ -716,9 +716,9 @@ class TenantIdentityStore:
         invitation.status = to_status
         invitation.updated_at = now
         if to_status == "accepted_identity_pending_binding":
+            # Acceptance is not an approval: approver fields are owned by the
+            # approval workflow and must survive acceptance unchanged.
             invitation.accepted_at = now
-            invitation.approved_by_user_id = actor_user_id
-            invitation.approved_at = now
         if to_status == "bound":
             invitation.bound_at = now
         if to_status == "revoked":

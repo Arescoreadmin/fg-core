@@ -885,7 +885,8 @@ def test_tenant_a_cannot_approve_tenant_b_invitation(build_app) -> None:
         json={},
         headers={"x-api-key": key_a},
     )
-    assert r.status_code in {400, 403}
+    # Tenant-first lookup: another tenant's invitation is a uniform 404.
+    assert r.status_code == 404
 
 
 def test_tenant_a_cannot_reject_tenant_b_invitation(build_app) -> None:
@@ -906,7 +907,8 @@ def test_tenant_a_cannot_reject_tenant_b_invitation(build_app) -> None:
         json={},
         headers={"x-api-key": key_a},
     )
-    assert r.status_code in {400, 403}
+    # Tenant-first lookup: another tenant's invitation is a uniform 404.
+    assert r.status_code == 404
 
 
 def test_tenant_a_cannot_request_approval_for_tenant_b(build_app) -> None:
@@ -922,7 +924,8 @@ def test_tenant_a_cannot_request_approval_for_tenant_b(build_app) -> None:
         json={},
         headers={"x-api-key": key_a},
     )
-    assert r.status_code in {400, 403}
+    # Tenant-first lookup: another tenant's invitation is a uniform 404.
+    assert r.status_code == 404
 
 
 # ── Approval state machine ────────────────────────────────────────────────────
@@ -944,16 +947,26 @@ def test_approval_flow_request_then_approve(build_app) -> None:
     assert r.status_code == 200
     assert r.json()["approval_state"] == "pending"
 
-    # approve
+    # A body approver that is not the authenticated actor is refused
+    # (FG-C1-INVITATION-APPROVAL-AUTHORITY-REPAIR-001).
     r = c.post(
         f"/admin/identity/invitations/{inv_id}/approve",
         json={"approver_user_id": "admin-1"},
         headers={"x-api-key": key},
     )
+    assert r.status_code == 422
+
+    # approve: the approver is the authenticated actor
+    r = c.post(
+        f"/admin/identity/invitations/{inv_id}/approve",
+        json={},
+        headers={"x-api-key": key},
+    )
     assert r.status_code == 200
     body = r.json()
     assert body["approval_state"] == "approved"
-    assert body["approved_by_user_id"] == "admin-1"
+    assert body["approved_by_user_id"]
+    assert body["approved_by_user_id"] != "admin-1"
     assert body["approved_at"] is not None
 
     # invitation list reflects state
@@ -1464,7 +1477,7 @@ def test_audit_events_emitted_for_approval_lifecycle(build_app) -> None:
     )
     c.post(
         f"/admin/identity/invitations/{inv_id}/approve",
-        json={"approver_user_id": "u-1"},
+        json={},
         headers={"x-api-key": key},
     )
 
