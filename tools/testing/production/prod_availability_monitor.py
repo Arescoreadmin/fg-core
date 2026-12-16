@@ -28,14 +28,20 @@ runner. The resulting UNKNOWN incidents close on their own after recovery.
 
 Issue-state integrity: the hidden state marker is always the FIRST line of the
 issue body and only a marker on that line is parsed (strict, validated). Text
-derived from the production health response (probe JSON, ``status`` fields) is
-neutralised before it reaches an issue: ``<``, ``>``, ``@`` and backticks are
-escaped or broken, control characters removed and the length capped, so it can
-neither forge a state marker nor @-mention anyone.
+derived from the production health response is made inert before it reaches an
+issue. In the classification line (``status``/``error`` fields, HTTP status) it
+is passed through ``neutralize``: control characters removed, length capped at
+120, ``&``/``<``/``>`` entity-escaped, backticks replaced, Markdown punctuation
+(backslash and ``[ ] ( ) ! # * _ | ~``) backslash-escaped, and a zero-width space
+inserted after ``@`` and ``#`` and into ``://`` and ``www.``, so it cannot form an
+HTML comment, state marker, @-mention, link, image, autolink, issue reference
+(``#N``, ``owner/repo#N``) or emphasis. The probe JSON is shown only inside a fenced code
+block (``safe_json``: ``<>&@`` and backticks JSON-escaped, so the fence cannot be
+closed), where Markdown is not rendered.
 
 This tool never prints request headers or tokens. Public issues can contain: the
 run URL, the classification (state, HTTP status codes, exception class names and
-the neutralised health ``status`` values), the probe JSON (same fields plus the
+the health ``status`` values, made inert as above), the probe JSON (same fields plus the
 declared maintenance window), backup and restore run URLs, timestamps and ages,
 and the monitor gap.
 
@@ -180,25 +186,31 @@ def _d(raw: Any) -> dict[str, Any]:
 
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_MD_RE = re.compile(r"[\\\[\]()!#*_|~]")
+_WWW_RE = re.compile(r"www\.", re.IGNORECASE)
 
 
 def neutralize(raw: Any, limit: int = UNTRUSTED_MAX) -> str:
     """Render untrusted text (e.g. from the health response) inert in an issue.
 
-    HTML comment / tag delimiters are entity-escaped, ``@`` is followed by a
-    zero-width space (no mention), backticks and control characters are replaced,
-    and the result is capped at ``limit`` characters.
+    Control characters are replaced and the result is capped at ``limit``
+    characters. HTML delimiters are entity-escaped, backticks replaced, Markdown
+    punctuation backslash-escaped, and a zero-width space breaks ``@`` mentions,
+    ``#N`` / ``owner/repo#N`` references and ``://`` / ``www.`` autolinks.
     """
     text = _CTRL_RE.sub(" ", str(raw))
     if len(text) > limit:
         text = text[:limit] + "..."
-    return (
+    text = (
         text.replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace("`", "'")
-        .replace("@", "@\u200b")
     )
+    text = _MD_RE.sub(r"\\\g<0>", text)
+    text = text.replace("@", "@\u200b").replace("#", "#\u200b")
+    text = text.replace("://", ":\u200b//")
+    return _WWW_RE.sub(lambda m: m.group(0)[:3] + "\u200b.", text)
 
 
 def safe_json(raw: Any, limit: int = 2000) -> str:
@@ -626,7 +638,9 @@ def parse_marker(body: str) -> dict[str, Any]:
     Unknown keys, a non-state ``last_state`` or a non-timestamp ``first_seen``
     reject the whole marker; counters are coerced later by ``decide``.
     """
-    m = MARKER_RE.match(body if isinstance(body, str) else "")
+    # Web-UI edits may save CRLF line endings; normalise before the anchored match.
+    text = body.replace("\r\n", "\n") if isinstance(body, str) else ""
+    m = MARKER_RE.match(text)
     if not m:
         return {}
     try:

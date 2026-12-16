@@ -736,6 +736,10 @@ def test_mentions_and_markup_from_health_response_are_neutralized():
     assert body.count("```") == 2  # the single evidence fence, not broken out of
     cls = next(ln for ln in body.splitlines() if "Current classification" in ln)
     assert len(cls) < 400  # capped
+    # The Markdown-link input is not a live link outside the code fence.
+    outside = body.split("```json\n", 1)[0]
+    assert "[l](" not in outside and "](" not in outside.replace("\\](", "")
+    assert "https://evil" not in outside
     # The neutralised JSON still decodes to the original value.
     fenced = body.split("```json\n", 1)[1].split("\n```", 1)[0]
     assert json.loads(fenced)["ready"]["status_field"] == hostile
@@ -797,3 +801,80 @@ def test_freshness_counts_only_default_branch_runs():
     mon.freshness("backup-scheduled.yml", 36, run, NOW)
     args = seen[0]
     assert args[args.index("--branch") + 1] == "main" == mon.DEFAULT_BRANCH
+
+
+# ------------------------- #1009 review V1 corrections (R-1 Markdown, R-2 CRLF)
+
+MD_HOSTILE = "[x](https://evil.example) ![i](https://evil.example/p.png) o/r#12 #3 www.evil.io **b**"
+LIVE_MD = [
+    re.compile(r"(?<!\\)\]\("),  # link / image target
+    re.compile(r"(?<!\\)!\["),  # image
+    re.compile(r"[\w.-]+/[\w.-]+#\d"),  # owner/repo#N backlink
+    re.compile(r"(?<![\w\\])#\d"),  # #N reference
+    re.compile(r"https?://evil|www\.evil"),  # autolink
+    re.compile(r"(?<!\\)\*\*b"),  # emphasis
+]
+
+
+def _outside_fence(body):
+    parts = body.split("```")
+    return "".join(parts[0::2])  # drop fenced (Markdown-inert) segments
+
+
+def _body_for(obs):
+    fake = FakeGh()
+    mon.run_alert(obs, fake, None, NOW)
+    create = next(c for c in fake.calls if c[:2] == ["issue", "create"])
+    return create[create.index("--body") + 1]
+
+
+def test_hostile_status_field_leaves_no_live_markdown():
+    body = _body_for(_degraded_obs(MD_HOSTILE))
+    cls = next(ln for ln in body.splitlines() if "Current classification" in ln)
+    assert "status" in cls and "evil" in cls  # the value is shown, inert
+    outside = _outside_fence(body)
+    for pat in LIVE_MD:
+        assert not pat.search(outside), (pat.pattern, cls)
+
+
+def test_hostile_error_field_leaves_no_live_markdown():
+    probe = json.loads(
+        probe_line(
+            "UNAVAILABLE",
+            live={"http_status": None, "error": MD_HOSTILE, "status_field": None},
+            ready={"http_status": None, "error": MD_HOSTILE, "status_field": None},
+        )
+    )
+    obs = _obs("UNAVAILABLE")
+    obs["availability"] = {"state": "UNAVAILABLE", "probe": probe, "probe_sha256": "0"}
+    body = _body_for(obs)
+    cls = next(ln for ln in body.splitlines() if "Current classification" in ln)
+    assert "no HTTP answer" in cls and "evil" in cls
+    outside = _outside_fence(body)
+    for pat in LIVE_MD:
+        assert not pat.search(outside), (pat.pattern, cls)
+
+
+def test_neutralize_escapes_markdown_punctuation():
+    out = mon.neutralize("a\\b [c](d) !e #1 *f* _g_ |h| ~i~")
+    for ch in "[]()!#*_|~":
+        assert f"\\{ch}" in out, ch
+    assert "a\\\\b" in out
+    assert "#\u200b1" in out
+
+
+def test_state_survives_crlf_body():
+    body = mon.render_body(
+        AVAIL,
+        "UNKNOWN",
+        {"failures": 3, "healthy": 0, "escalated": False, "last_state": "UNKNOWN"},
+        None,
+        "2026-12-15T15:00:00+00:00",
+    )
+    crlf = body.replace("\n", "\r\n")
+    assert mon.parse_marker(crlf)["failures"] == 3
+    # Still anchored: a CRLF body with text before the marker is not trusted.
+    assert mon.parse_marker("text\r\n" + crlf) == {}
+    fake = FakeGh({AVAIL.label: [{"number": 9, "labels": [], "body": crlf}]})
+    _, results = mon.run_alert(_obs("UNAVAILABLE"), fake, "founder-login", NOW)
+    assert results[0]["escalated"] is True  # 4th consecutive failure

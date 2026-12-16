@@ -15,6 +15,12 @@
   - Cost: per GitHub docs, unverified. Standard hosted runners are free in public repositories. Each run has two jobs, and each job is billed rounded up to at least 1 minute.
 - **Tests:** `tests/tools/test_prod_availability_monitor.py` adds 16 cases (85 total): the injection is reproduced end to end, with failures incrementing each run and escalation firing at 4; only the first line is trusted; invalid markers are rejected; mentions and markup are neutralised and the JSON still decodes; malformed observations do not crash; cancelled observe is fail-closed; freshness filters on the default branch. Against the pre-fix monitor 16 fail; after the fix 85 pass.
 - **Mutation:** 6 mutants, all killed: marker order reverted, untrusted marker accepted, mention not neutralised, branch filter removed, malformed handling removed, JSON HTML escaping removed. The source was restored byte for byte, with matching sha256.
+- **Correction 01 (#1009 independent review V1 HOLD 9.688):**
+  - **R-1 (P3, disclosure):** `neutralize` stopped HTML, @-mentions and fence breaks, but not Markdown. Health-response `status` and `error` text in the bold classification line could still render as live links, images and `owner/repo#N` backlinks.
+  - R-1 fix: `neutralize` now backslash-escapes `\ [ ] ( ) ! # * _ | ~` and inserts a zero-width space after `@` and `#` and into `://` and `www.`. This breaks mentions, `#N` and `owner/repo#N` references, and autolinks. The probe JSON stays inside a fenced code block, which GitHub does not render as Markdown.
+  - Disclosure wording in the docstring and the SOC entry now says exactly what is escaped.
+  - **R-2 (P3, resilience):** `parse_marker` converts CRLF line endings (from web-UI edits) to LF before the anchored match. Before this, a CRLF body silently dropped the stored state, which could delay escalation.
+  - Tests: 4 added and the existing mention test now also asserts on its Markdown-link input (89 total). Against the previous head 5 fail; all pass now.
 - **Residual (not changed):** F-D. The worst-case observe time (about 330 s) can exceed `timeout-minutes: 5`, and the result is then a fail-closed UNKNOWN. Issues opened in the old format, with the marker last, would restart their counters once. None exist, because the monitor has never been enabled.
 
 ## fix(identity): FG-C1-TENANT-INVITE-DELEGATION-REPAIR-001 — enforce the delegation ceiling on identity admin invitations
