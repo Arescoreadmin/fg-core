@@ -779,6 +779,47 @@ def _identity_audit_rows(engine, tenant_id: str, normalized: str) -> list:
         )
 
 
+# Acceptance binds normalize_invite_email (casefold) of the invitation
+# email: "STRAßE-x@..." binds the row stored as "strasse-x@...".
+_CASEFOLD_ROW = "strasse-x@example.com"
+_CASEFOLD_INVITE = "STRAßE-x@example.com"
+
+
+def _casefold_invitations(engine) -> list:
+    with engine.connect() as conn:
+        return list(
+            conn.execute(
+                text(
+                    "SELECT id FROM tenant_invitations WHERE tenant_id = :t "
+                    "AND (normalized_email = :n OR email = :e)"
+                ),
+                {"t": _TENANT_A, "n": _CASEFOLD_ROW, "e": _CASEFOLD_INVITE},
+            ).fetchall()
+        )
+
+
+class TestCasefoldMembershipCeiling:
+    def test_casefold_bindable_row_blocks_identity_admin_invite(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        _insert_unbound_row(engine, _TENANT_A, _CASEFOLD_ROW, "qa_reviewer")
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _INVITE,
+                json={"email": _CASEFOLD_INVITE, "assigned_roles": ["user"]},
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert _casefold_invitations(engine) == []
+        assert _all_user_rows(engine, _TENANT_A, _CASEFOLD_ROW) == [
+            (_CASEFOLD_ROW, "qa_reviewer", "unbound")
+        ]
+        _assert_no_in_memory_side_effects()
+
+
 class TestAdminIdentityCreateCeiling:
     @pytest.mark.parametrize(
         "role",
@@ -860,6 +901,41 @@ class TestAdminIdentityCreateCeiling:
             _clear_actor(app)
         assert resp.status_code in (401, 403, 404), resp.text
         assert _all_invitation_rows(engine, _TENANT_B, email) == []
+
+    def test_ceiling_precedes_identity_config_check(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        # No identity config: the ceiling must reject (403) before the
+        # configuration check, so no blocked-configuration audit event.
+        email = "g2-create-noconfig@example.com"
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _g2_create(_TENANT_A), json={"email": email, "role": "tenant_admin"}
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert _all_invitation_rows(engine, _TENANT_A, email) == []
+        assert _identity_audit_rows(engine, _TENANT_A, email) == []
+
+    def test_casefold_bindable_row_blocks_create(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        _ready_identity_config(platform_client, _TENANT_A)
+        _insert_unbound_row(engine, _TENANT_A, _CASEFOLD_ROW, "qa_reviewer")
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _g2_create(_TENANT_A),
+                json={"email": _CASEFOLD_INVITE, "role": "user"},
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert _casefold_invitations(engine) == []
 
 
 class TestAdminIdentityResendCeiling:
@@ -950,3 +1026,27 @@ class TestAdminIdentityResendCeiling:
         resp = platform_client.post(_g2_resend(invitation_id))
         assert resp.status_code == 200, resp.text
         assert "invitation_url" in resp.json()
+
+    def test_tenant_admin_resend_non_delegatable_role_without_membership(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        # No tenant_users row: only the stored-role check can reject.
+        _ready_identity_config(platform_client, _TENANT_A)
+        email = "g2-resend-role-only@example.com"
+        created = platform_client.post(
+            _g2_create(_TENANT_A), json={"email": email, "role": "qa_reviewer"}
+        )
+        assert created.status_code == 200, created.text
+        invitation_id = created.json()["id"]
+        assert _all_user_rows(engine, _TENANT_A, email) == []
+        invites_before = _all_invitation_rows(engine, _TENANT_A, email)
+        audit_before = _identity_audit_rows(engine, _TENANT_A, email)
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(_g2_resend(invitation_id))
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert _all_invitation_rows(engine, _TENANT_A, email) == invites_before
+        assert _identity_audit_rows(engine, _TENANT_A, email) == audit_before
