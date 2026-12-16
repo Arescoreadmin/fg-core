@@ -937,6 +937,81 @@ class TestAdminIdentityCreateCeiling:
         assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
         assert _casefold_invitations(engine) == []
 
+    def test_tenant_admin_create_padded_delegatable_role_persisted_normalized(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        _ready_identity_config(platform_client, _TENANT_A)
+        email = "g2-create-padded@example.com"
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _g2_create(_TENANT_A), json={"email": email, "role": " user "}
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["role"] == "user"
+        assert [r[2] for r in _all_invitation_rows(engine, _TENANT_A, email)] == [
+            "user"
+        ]
+
+    def test_tenant_admin_cross_tenant_create_denied_by_tenant_boundary(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        # The tenant boundary must be decided before the role ceiling, so a
+        # foreign tenant's request never yields ROLE_NOT_DELEGATABLE.
+        email = "g2-create-cross-forbidden@example.com"
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(
+                _g2_create(_TENANT_B), json={"email": email, "role": "qa_reviewer"}
+            )
+        finally:
+            _clear_actor(app)
+        assert resp.status_code in (401, 403, 404), resp.text
+        assert _error_code(resp) != ROLE_NOT_DELEGATABLE
+        assert _all_invitation_rows(engine, _TENANT_B, email) == []
+        assert _identity_audit_rows(engine, _TENANT_B, email) == []
+
+    def test_platform_admin_padded_admin_role_requires_approval(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        resp = platform_client.put(
+            f"/admin/identity/tenants/{_TENANT_A}/config",
+            json={
+                "identity_mode": "managed",
+                "provider": "auth0",
+                "provisioning_status": "ready",
+                "capability_flags": {"require_approval_admin": True},
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        email = "g2-create-approval@example.com"
+        resp = platform_client.post(
+            _g2_create(_TENANT_A), json={"email": email, "role": " admin "}
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["role"] == "admin"
+        assert body["approval_required"] is True
+
+
+def _platform_client_for(app, tenant_id: str) -> TestClient:
+    key = mint_key(
+        "governance:read",
+        "governance:write",
+        "admin:read",
+        "admin:write",
+        tenant_id=tenant_id,
+        ttl_seconds=3600,
+    )
+    return TestClient(app, headers={"x-api-key": key})
+
+
+def _error_code(resp) -> object:
+    detail = resp.json().get("detail")
+    return detail.get("code") if isinstance(detail, dict) else detail
+
 
 class TestAdminIdentityResendCeiling:
     @pytest.mark.parametrize("stored", ["qa_reviewer", "platform_admin"])
@@ -1050,3 +1125,107 @@ class TestAdminIdentityResendCeiling:
         assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
         assert _all_invitation_rows(engine, _TENANT_A, email) == invites_before
         assert _identity_audit_rows(engine, _TENANT_A, email) == audit_before
+
+    def test_tenant_admin_cannot_resend_other_tenant_invitation(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        email = "g2-resend-cross@example.com"
+        with _platform_client_for(app, _TENANT_B) as platform_b:
+            _ready_identity_config(platform_b, _TENANT_B)
+            created = platform_b.post(
+                _g2_create(_TENANT_B), json={"email": email, "role": "qa_reviewer"}
+            )
+        assert created.status_code == 200, created.text
+        invitation_id = created.json()["id"]
+        invites_before = _all_invitation_rows(engine, _TENANT_B, email)
+        audit_before = _identity_audit_rows(engine, _TENANT_B, email)
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(_g2_resend(invitation_id))
+        finally:
+            _clear_actor(app)
+        assert resp.status_code in (401, 403, 404), resp.text
+        assert _error_code(resp) != ROLE_NOT_DELEGATABLE
+        assert _all_invitation_rows(engine, _TENANT_B, email) == invites_before
+        assert _identity_audit_rows(engine, _TENANT_B, email) == audit_before
+
+
+# ---------------------------------------------------------------------------
+# Correction 02 (R4): a stored invitation normalized_email written by a legacy
+# writer as strip().lower() can diverge from normalize_invite_email (casefold).
+# Reissue writes the new invitation with the casefold value, so the casefold
+# target must always be checked, not only when normalized_email is absent.
+# ---------------------------------------------------------------------------
+
+_R4_INVITE = "STRAßE-r4@example.com"
+_R4_LEGACY_NORMALIZED = "straße-r4@example.com"
+_R4_CASEFOLD_ROW = "strasse-r4@example.com"
+
+
+class TestDivergentStoredNormalizedEmail:
+    def test_tenant_admin_reissue_checks_casefold_target(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        created = platform_client.post(
+            _INVITE, json={"email": _R4_INVITE, "assigned_roles": ["user"]}
+        )
+        assert created.status_code == 201, created.text
+        invitation_id = created.json()["invitation_id"]
+        reset_admin_services()
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE tenant_invitations SET normalized_email = :n WHERE id = :i"
+                ),
+                {"n": _R4_LEGACY_NORMALIZED, "i": invitation_id},
+            )
+        _insert_unbound_row(engine, _TENANT_A, _R4_CASEFOLD_ROW, "qa_reviewer")
+        users_before = _all_user_rows(engine, _TENANT_A, _R4_CASEFOLD_ROW)
+        invites_before = _all_invitation_rows(engine, _TENANT_A, _R4_CASEFOLD_ROW)
+        legacy_before = _all_invitation_rows(engine, _TENANT_A, _R4_LEGACY_NORMALIZED)
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(_reissue(invitation_id), json={})
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert "invitation_token" not in resp.text
+        assert _all_user_rows(engine, _TENANT_A, _R4_CASEFOLD_ROW) == users_before
+        assert (
+            _all_invitation_rows(engine, _TENANT_A, _R4_CASEFOLD_ROW) == invites_before
+        )
+        assert (
+            _all_invitation_rows(engine, _TENANT_A, _R4_LEGACY_NORMALIZED)
+            == legacy_before
+        )
+
+    def test_tenant_admin_resend_checks_casefold_target(
+        self, app, platform_client: TestClient, engine
+    ) -> None:
+        created = platform_client.post(
+            _INVITE, json={"email": _R4_INVITE, "assigned_roles": ["user"]}
+        )
+        assert created.status_code == 201, created.text
+        invitation_id = created.json()["invitation_id"]
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE tenant_invitations SET normalized_email = :n WHERE id = :i"
+                ),
+                {"n": _R4_LEGACY_NORMALIZED, "i": invitation_id},
+            )
+        _insert_unbound_row(engine, _TENANT_A, _R4_CASEFOLD_ROW, "qa_reviewer")
+        legacy_before = _all_invitation_rows(engine, _TENANT_A, _R4_LEGACY_NORMALIZED)
+        _as_tenant_admin(app)
+        try:
+            resp = platform_client.post(_g2_resend(invitation_id))
+        finally:
+            _clear_actor(app)
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["code"] == ROLE_NOT_DELEGATABLE
+        assert "invitation_url" not in resp.text
+        assert (
+            _all_invitation_rows(engine, _TENANT_A, _R4_LEGACY_NORMALIZED)
+            == legacy_before
+        )

@@ -246,11 +246,13 @@ def _acceptance_binding_emails(email: str, normalized_email: str | None) -> set[
     targets = {_acceptance_normalize_email(email)}
     if normalized_email:
         targets.add(_acceptance_normalize_email(normalized_email))
-    else:
-        try:
-            targets.add(_acceptance_normalize_email(normalize_invite_email(email)))
-        except IdentityPolicyError:
-            pass
+    # Always include the casefold target: a stored ``normalized_email`` from a
+    # legacy writer (strip().lower()) can diverge from it, and a reissued
+    # invitation is written with ``normalize_invite_email(email)``.
+    try:
+        targets.add(_acceptance_normalize_email(normalize_invite_email(email)))
+    except IdentityPolicyError:
+        pass
     return targets
 
 
