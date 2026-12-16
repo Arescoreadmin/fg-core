@@ -138,6 +138,7 @@ All Phase 0 tasks are complete (tasks 1.1 – 18.6).
 
 | # | Item | Owner | PR | Status |
 |---|------|-------|----|--------|
+| TENANT-INVITE-CEILING-01 | FG-C1-TENANT-INVITE-DELEGATION-REPAIR-001: `POST /identity/admin/users/invite` now applies the canonical tenant-admin delegation ceiling (`assert_role_delegatable`) to every `assigned_roles` entry, to the stored role on reissue and to an existing unbound membership row (the role acceptance binds), before any side effect; persisted roles normalized to the checked value; platform admins unchanged. Follow-up: existing-row review (F2); `api/admin_identity.py` create/resend ceiling (G2) | Security engineering | — | CANDIDATE — independent review and required CI pending |
 | INV005-ASSURANCE-01 | Governance required-test repair: effective route guards; synthetic tenant, authority, declared audit and failure checks; runtime unchanged | Security engineering | — | CANDIDATE — independent review and required CI pending; production assurance partial |
 | 1 | **Portal authentication** — `middleware.ts` login gate; portal currently has no auth | — | PR 24 | ✅ done — HMAC-SHA256 session cookies, `/login` page, `PORTAL_PASSWORD` + `PORTAL_SESSION_SECRET` |
 | 2 | **Scan trigger UI** — operator needs to initiate MS Graph device-code scan from console without running CLI | — | PR 25 | ✅ done — `ScanTriggerPanel` component; device-code flow with polling; status display in console engagement workspace |

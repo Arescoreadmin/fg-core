@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Optional, Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy.orm import Session
 
 from api.actor_context import ActorContext
 from api.auth_dispatch import require_permission
@@ -24,6 +25,7 @@ from api.db_models import TenantUser
 from api.db_models_identity import TenantInvitation
 from api.identity.store import TenantIdentityStore
 from api.identity.workforce_token import generate as generate_workforce_token
+from api.tenant_admin_authority import assert_role_delegatable
 
 router = APIRouter(
     prefix="/identity/admin",
@@ -205,8 +207,67 @@ def _require_tenant(actor: ActorContext) -> str:
     return actor.tenant_id
 
 
+def _enforce_invite_delegation_ceiling(
+    actor: ActorContext, assigned_roles: Sequence[str]
+) -> tuple[str, ...]:
+    """Apply the canonical tenant-admin delegation ceiling to every role.
+
+    ``user.invite`` is held by customer ``tenant_admin``; such actors may only
+    assign roles allowed by ``api.tenant_admin_authority``. Platform admins are
+    not bound by the tenant ceiling. Must run before any side effect.
+
+    Returns the roles stripped of surrounding whitespace — the exact value
+    ``assert_role_delegatable`` evaluates — so the checked value and the
+    persisted value are identical. Callers must persist the returned roles.
+    """
+    normalized = tuple(role.strip() for role in assigned_roles)
+    if actor.has_permission("platform.admin"):
+        return normalized
+    for role in normalized:
+        assert_role_delegatable(role)
+    return normalized
+
+
+def _enforce_existing_membership_ceiling(
+    actor: ActorContext, db: Session, tenant_id: str, email: str
+) -> None:
+    """Apply the delegation ceiling to an existing unbound membership row.
+
+    Invitation acceptance (api/identity_acceptance.py) binds the existing
+    unbound ``tenant_users`` row and never rewrites its role, so that row's
+    role — not the invitation label — becomes the effective authority. A
+    non-platform actor must not issue a usable invitation for a row whose
+    role is outside the ceiling. Platform admins are not bound by it.
+    """
+    if actor.has_permission("platform.admin"):
+        return
+    user = (
+        db.query(TenantUser)
+        .filter(TenantUser.tenant_id == tenant_id, TenantUser.email == email.strip())
+        .first()
+    )
+    if user is not None and user.identity_binding_status != "bound":
+        assert_role_delegatable(user.role)
+
+
+def _precheck_existing_membership_ceiling(
+    actor: ActorContext, tenant_id: str, email: str
+) -> None:
+    """Read-only pre-check so rejection happens before any side effect."""
+    if actor.has_permission("platform.admin"):
+        return
+    db = get_sessionmaker()()
+    try:
+        set_tenant_context(db, tenant_id)
+        _enforce_existing_membership_ceiling(actor, db, tenant_id, email)
+    finally:
+        db.rollback()
+        db.close()
+
+
 def _issue_canonical_invitation(
     *,
+    actor: ActorContext,
     tenant_id: str,
     email: str,
     display_name: str,
@@ -220,6 +281,8 @@ def _issue_canonical_invitation(
     db = get_sessionmaker()()
     try:
         set_tenant_context(db, tenant_id)
+        # Re-checked inside the writing transaction (defence in depth).
+        _enforce_existing_membership_ceiling(actor, db, tenant_id, email)
         user = (
             db.query(TenantUser)
             .filter(
@@ -275,6 +338,8 @@ def invite_user(
     actor: ActorContext = Depends(require_permission("user.invite")),
 ) -> InviteUserResponse:
     tenant_id = _require_tenant(actor)
+    assigned_roles = _enforce_invite_delegation_ceiling(actor, body.assigned_roles)
+    _precheck_existing_membership_ceiling(actor, tenant_id, body.email)
     svc = get_admin_services()
     identity, _, _ = svc.administration_service.invite_user(
         tenant_id=tenant_id,
@@ -282,12 +347,13 @@ def invite_user(
         actor=actor.subject,
         display_name=body.display_name,
         custom_message=body.custom_message,
-        assigned_roles=tuple(body.assigned_roles),
+        assigned_roles=assigned_roles,
         assigned_capabilities=tuple(body.assigned_capabilities),
         expiry_days=body.expiry_days,
     )
-    role = body.assigned_roles[0] if body.assigned_roles else "user"
+    role = assigned_roles[0] if assigned_roles else "user"
     canonical_id, canonical_token, canonical_created_at = _issue_canonical_invitation(
+        actor=actor,
         tenant_id=tenant_id,
         email=body.email,
         display_name=body.display_name,
@@ -606,6 +672,13 @@ def reissue_invitation(
                 raise HTTPException(
                     status_code=400, detail="Invitation cannot be reissued"
                 )
+            # Delegation ceiling on the stored role, before any side effect:
+            # an invitation written before the ceiling existed must not be
+            # renewable by a tenant_admin.
+            (reissued_role,) = _enforce_invite_delegation_ceiling(actor, [old.role])
+            # Acceptance binds the existing unbound row; its role must also
+            # be within the ceiling.
+            _enforce_existing_membership_ceiling(actor, db, tenant_id, old.email)
             old.status = "revoked"
             old.revoked_at = datetime.now(timezone.utc)
             old.revoked_by_user_id = actor.subject
@@ -615,13 +688,18 @@ def reissue_invitation(
                 db,
                 tenant_id=tenant_id,
                 email=old.email,
-                role=old.role,
+                role=reissued_role,
                 created_by_user_id=actor.subject,
                 expires_at=now + timedelta(days=min(body.expiry_days, 30)),
                 identity_mode_at_invite=old.identity_mode_at_invite or "managed",
                 required_provider=old.required_provider or "auth0",
                 acceptance_token_hash=fingerprint,
             )
+            # Capture before commit: the instance expires on commit and is
+            # detached on close, so post-close attribute access fails.
+            new_email = new_invitation.email
+            new_id = new_invitation.id
+            new_created_at = new_invitation.created_at
             db.commit()
         finally:
             db.close()
@@ -631,11 +709,11 @@ def reissue_invitation(
         raise HTTPException(status_code=400, detail=str(exc))
     return InviteUserResponse(
         subject="",
-        email=new_invitation.email,
+        email=new_email,
         lifecycle_state="INVITED",
-        invitation_id=new_invitation.id,
+        invitation_id=new_id,
         invitation_token=raw_token,
-        invited_at=new_invitation.created_at.isoformat(),
+        invited_at=new_created_at.isoformat(),
     )
 
 
