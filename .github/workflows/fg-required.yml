@@ -280,6 +280,7 @@ jobs:
             artifacts/gates/**
             artifacts/docker/**
             artifacts/testing/**
+            artifacts/ci/fg-security-shards/**
             artifacts/**/_upload_notice.txt
           if-no-files-found: warn
           retention-days: 7

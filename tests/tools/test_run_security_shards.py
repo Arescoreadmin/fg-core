@@ -699,3 +699,54 @@ def _write_junit(path: Path, nodeids: list[str]) -> None:
         for c, n in (rss.junit_key(x) for x in nodeids)
     )
     path.write_text(f"<testsuites><testsuite>{cases}</testsuite></testsuites>")
+
+
+def test_qualification_receipts_have_exact_outcomes_and_verified_hashes(
+    harness,
+) -> None:
+    import hashlib
+
+    code, junit = harness()
+    assert code == rss.EXIT_PASS
+    work = junit.parent.parent / "work"
+    outcomes = json.loads((work / "outcomes.json").read_text())
+    assert set(outcomes) == set(INVENTORY)
+    assert outcomes == {
+        n: "skipped" if n == ALLOWED_SKIP else "passed" for n in INVENTORY
+    }
+    assert (work / "executed.txt").read_text().splitlines() == sorted(INVENTORY)
+    entries = (work / "SHA256SUMS").read_text().splitlines()
+    paths = []
+    for entry in entries:
+        digest, name = entry.split("  ", 1)
+        assert hashlib.sha256((work / name).read_bytes()).hexdigest() == digest
+        paths.append(name)
+    assert {"manifest.json", "inventory.txt", "executed.txt", "outcomes.json"} <= set(
+        paths
+    )
+    for i in range(3):
+        assert {
+            f"shard-{i}/{n}" for n in ("nodeids.txt", "pytest.log", "junit.xml")
+        } <= set(paths)
+
+
+def test_reversed_file_order_keeps_membership_outcomes_and_within_file_order(
+    harness,
+) -> None:
+    code, junit = harness()
+    assert code == rss.EXIT_PASS
+    work = junit.parent.parent / "work"
+    before = json.loads((work / "outcomes.json").read_text())
+    canonical = [
+        (work / f"shard-{i}/nodeids.txt").read_text().splitlines() for i in range(3)
+    ]
+    code, junit = harness(extra_args=("--reverse-file-order",))
+    assert code == rss.EXIT_PASS
+    assert _manifest(junit)["file_order"] == "reversed"
+    assert json.loads((work / "outcomes.json").read_text()) == before
+    for i, original in enumerate(canonical):
+        groups = {}
+        for node in original:
+            groups.setdefault(node.split("::", 1)[0], []).append(node)
+        expected = [node for group in reversed(list(groups.values())) for node in group]
+        assert (work / f"shard-{i}/nodeids.txt").read_text().splitlines() == expected

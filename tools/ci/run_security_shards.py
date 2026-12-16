@@ -1036,6 +1036,7 @@ def run(args: argparse.Namespace, extra: list[str]) -> int:
         "extra_args": extra,
         "pytest_addopts": os.environ.get("PYTEST_ADDOPTS", ""),
         "requested_shards": args.shards,
+        "file_order": "reversed" if args.reverse_file_order else "canonical",
         "skip_allowlist": sorted(SKIP_ALLOWLIST),
     }
     manifest_path = work_dir / "manifest.json"
@@ -1066,7 +1067,33 @@ def run(args: argparse.Namespace, extra: list[str]) -> int:
                 "aggregate_wall_seconds": round(wall, 3),
             }
         )
+        if acct is not None:
+            # Exact node/outcome mapping, independent of execution order. Retain
+            # failures as well as successes; accounting remains the authority.
+            outcomes = dict(sorted(acct.outcomes.items()))
+            outcome_bytes = (json.dumps(outcomes, indent=2) + "\n").encode()
+            (work_dir / "outcomes.json").write_bytes(outcome_bytes)
+            manifest["outcomes_sha256"] = hashlib.sha256(outcome_bytes).hexdigest()
+            (work_dir / "executed.txt").write_text("\n".join(outcomes) + "\n")
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+        # Hash only qualification receipts, never temporary databases/state or
+        # arbitrary environment values. SHA256SUMS itself is excluded.
+        receipts = [
+            manifest_path,
+            *sorted(work_dir.glob("*.txt")),
+            *sorted(work_dir.glob("outcomes.json")),
+        ]
+        for shard in shards:
+            receipts.extend(sorted(shard.art_dir.glob("*")))
+        sums = []
+        for receipt in receipts:
+            if receipt.is_file():
+                sums.append(
+                    hashlib.sha256(receipt.read_bytes()).hexdigest()
+                    + "  "
+                    + str(receipt.relative_to(work_dir))
+                )
+        (work_dir / "SHA256SUMS").write_text("\n".join(sums) + "\n")
         verdict = "PASS" if code == EXIT_PASS else "FAIL"
         print(
             f"[fg-security-shards] {verdict}: tests={stats['tests']} "
@@ -1141,6 +1168,16 @@ def run(args: argparse.Namespace, extra: list[str]) -> int:
             print(f"[fg-security-shards] WARNING: {warn}", flush=True)
             manifest["durations_warning"] = warn
         parts, loads = partition(expected, n, durations)
+        if args.reverse_file_order:
+            # Reverse whole file groups, retaining intra-file node order and
+            # ownership. This qualifies order sensitivity without repartitioning.
+            for i, part in enumerate(parts):
+                groups: dict[str, list[str]] = {}
+                for nodeid in part:
+                    groups.setdefault(nodeid.split("::", 1)[0], []).append(nodeid)
+                parts[i] = [
+                    node for group in reversed(list(groups.values())) for node in group
+                ]
         for i, (part, weight) in enumerate(zip(parts, loads, strict=True)):
             shards.append(
                 Shard(
@@ -1343,6 +1380,11 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="+",
         default=None,
         help="pytest invocation (default: this interpreter -m pytest)",
+    )
+    p.add_argument(
+        "--reverse-file-order",
+        action="store_true",
+        help="qualify reversed file-group order without changing membership",
     )
     p.add_argument("--keep-tmp", action="store_true")
     p.add_argument("--skip-recollect", action="store_true", help=argparse.SUPPRESS)

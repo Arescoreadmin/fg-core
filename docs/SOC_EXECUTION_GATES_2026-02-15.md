@@ -9974,3 +9974,8 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 **Limits:** CI speedup is measured by the PR run. The local figure is 2.5x on 32 CPUs, with identical 2019 node IDs and outcomes in serial and sharded runs; it is not a CI number. Timeouts are not claimed eliminated. 48 synthetic coordinator tests; 46/46 guard mutants killed.
 
 **Not changed:** workflows, required checks, harness lane list, timeouts and budgets, tests, runtime code, deployment and production state.
+
+
+## 2026-12-16 — PR #1011 targeted acceptance evidence correction
+
+Founder-authorized Option A follow-up preserves independent HOLD 9.615 and the first hosted 1320 s security-lane measurement. Optional reversed file-group execution preserves ownership and intra-file order; complete hosted receipts are prerequisite to an evidence-supported performance correction. Full collected/executed node inventories, outcomes, per-shard logs/JUnit, timing/resources and a hash manifest are retained. The only workflow change adds the coordinator receipt directory to the existing artifact upload; permissions and seven-day retention are unchanged. No fixture caching, test removal, timeout change, runner expansion, runtime/migration/dependency change or production operation. Final-candidate timing/repeatability and independent acceptance require actual subsequent evidence.
