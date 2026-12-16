@@ -68,7 +68,17 @@ def _reset_singletons() -> None:
 
 @pytest.fixture
 def app(build_app, monkeypatch):
+    import api.ratelimit as ratelimit
+
     monkeypatch.setenv("FG_AUTH0_DOMAIN", "test.auth0.example.com")
+    # Hermetic rate limiting (same contract as tests/test_p1139_invitation_resend.py):
+    # the public request-resend route is rate limited and fails closed without
+    # a reachable backend, so use the in-memory limiter with a fresh authority
+    # per test. The production limiter and its fail-closed behaviour are
+    # unchanged.
+    monkeypatch.setenv("FG_RL_ENABLED", "1")
+    monkeypatch.setenv("FG_RL_BACKEND", "memory")
+    monkeypatch.setattr(ratelimit, "_memory_limiter", ratelimit.MemoryRateLimiter())
     return build_app(auth_enabled=True, api_key="")
 
 
