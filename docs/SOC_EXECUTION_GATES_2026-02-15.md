@@ -9943,3 +9943,19 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - Deployment-failure and unexpected-trigger detection are not included.
 
 **Not changed:** the readiness probe, prod-auth-smoke, the backup and restore workflows, runtime code, deployment and production state.
+
+## 2026-12-15 - fix(ci): scope runner apt refresh to verified official Ubuntu sources (FG-CI-RUNNER-APT-SOURCE-SCOPE-001)
+
+**Change (CI tool change):**
+- `tools/ci/ensure_apt_packages.sh` now runs every `apt-get update`, `apt-get install` and `apt-cache policy` against a generated source set in a private temporary directory, using `-o Dir::Etc::sourcelist=`, `-o Dir::Etc::sourceparts=` and `APT::Get::List-Cleanup=0`. The temporary directory is removed on exit.
+- The set holds only official Ubuntu entries: entries whose single `Signed-By` value is the Ubuntu archive keyring, or entries with no `Signed-By` that use only recognised official archive URIs (every URI, including continuation lines). Image-shipped third-party sources (`packages.microsoft.com` on `ubuntu-26.04`) are excluded. So are entries signed by another key, entries with multiple or embedded (multi-line) keys, and entries carrying `trusted`, `allow-insecure`, `allow-weak` or `allow-downgrade-to-insecure` (deb822 fields or one-line options, case-insensitive).
+- Root cause: on 2026-12-15 the image's Microsoft source returned 403 / "no longer signed" three times (runs 49595911702 and 49650945860). That made `apt-get update` exit non-zero although the Ubuntu archives refreshed.
+
+**Security effect:**
+- Narrower trust: apt metadata now comes only from official entries. Those signed by the Ubuntu archive keyring are verified against it. Official-URI entries without `Signed-By` are verified by apt against its configured trusted keys, not exclusively the Ubuntu archive keyring.
+- Signature checking is unchanged. There is no `trusted=yes`, no insecure or unauthenticated option, and no key import.
+- Image source files are only read. A failure of the official sources still fails closed after bounded retries and prints diagnostics, including the scoped set.
+
+**Limits:** 59 synthetic tests. Mutations (each run under gawk and mawk; script restored and hash-checked): 15 filter mutations; 14 killed. Killed: M11 (deb822 URI allowlist), F1 initialisation, M12 (no-URIs guard), M21 (no-colon reject), M25 (leading-continuation reject), CR strip, trailing-whitespace strip, continuation-URI check, multi-line Signed-By, deb822 relaxing fields, multi-value Signed-By, duplicate Signed-By, one-line relaxing options, one-line URI allowlist. Survived as equivalent: the one-line comma-list check (a comma-joined value can never equal an allowed key path). Runner proof of the scoped path: run 49715838732 (head `66f5923c4`) and run 49725898624 (head `9d8bc9c50`, after the filter rewrite: 16 scoped executions, only `ubuntu.sources` kept, 0 `packages.microsoft.com` fetches). The final head's own CI run is the binding proof and is recorded in the merge packet. The runner where the Microsoft source returns 403 cannot be chosen. Symlinked source files are not read (`find -type f`), so they are excluded from the scope; this fails closed and is accepted.
+
+**Not changed:** workflows, triggers, permissions, required checks, package lists, the archive-repair path, runtime code, deployment and production state.

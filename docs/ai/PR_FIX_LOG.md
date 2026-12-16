@@ -27664,3 +27664,38 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - Plan: §9 superseding note for the OFFER A ACCEPT-001 row and a reconciliation entry.
 - **Tests:** two contract tests pin the bounded scope, the unchanged acceptance criteria, the residual risks, the migration-exception exclusions, D-2 and the still-OPEN D-1.
 - **Not changed:** runtime, migrations, workflows, infrastructure, C2.3B/INV-005 records, production. No migration executes. No historical deviation is ratified. Customer One NO_GO; production NOT_VERIFIED; C2.3C NOT AUTHORIZED.
+
+## 2026-12-15 — fix(ci): scope runner apt refresh to verified official Ubuntu sources (FG-CI-RUNNER-APT-SOURCE-SCOPE-001)
+
+- **Problem:** `tools/ci/ensure_apt_packages.sh` ran `apt-get update` over every configured source. On some `ubuntu-26.04` runners the image's `packages.microsoft.com` source returned `403 Forbidden` / "no longer signed". apt-get exited non-zero, so the step failed after three retries even though the Ubuntu archives refreshed. This happened three times on 2026-12-15: run 49595911702 (Enforcement Mode Matrix) and run 49650945860 (Admin Gateway, Migrations Replay). FrostGate installs nothing from that source.
+- **Authority:** REPAIR class (CI tooling defect). **CI tool change:** `tools/ci/ensure_apt_packages.sh` only. No workflow, trigger, permission, required-check, migration, contract or runtime change.
+- **Change:**
+  - Before each refresh the script builds a private source set in a temporary directory: an empty `sources.list` plus filtered copies of the verified official entries.
+  - An entry is kept when its `Signed-By` is the Ubuntu archive keyring, or when it has no `Signed-By` and uses only recognised official archive URIs. Third-party entries are left out, including entries signed by another key that point at an official URI.
+  - `apt-get update`, `apt-get install` and `apt-cache policy` use `-o Dir::Etc::sourcelist=`, `-o Dir::Etc::sourceparts=` and `APT::Get::List-Cleanup=0`.
+  - The set is rebuilt after the script adds `fg-ubuntu-archive.sources`.
+  - Diagnostics now also print the scoped set apt used. The temporary directory is removed on exit.
+  - Image source files are only read. Signature checking is never relaxed (no `trusted=yes`, no insecure options), and a failure of the official sources still fails closed.
+- **Tests:** `tests/test_ci_apt_package_resilience.py` grows from 28 to 35 (offline). The stubs now read sources the way apt does (honouring `Dir::Etc::*`) and can model a source that fails to refresh. New cases:
+  - a failing Microsoft source no longer fails the run;
+  - the same with no archive configured still repairs;
+  - an official source failure (mirror+file or azure) still fails closed with diagnostics;
+  - every apt call is scoped and the scope directory is cleaned up;
+  - the added source is part of the second refresh;
+  - entry filtering.
+  - Seven source mutations were each caught; tests also pass with `mawk` as `awk`.
+- **Review V1 corrections (HOLD, 9.460):**
+  - F1: per-stanza state is now initialised in `BEGIN`. The first deb822 stanza without `Signed-By` used to be dropped, which masked the mixed-URI test.
+  - F2: URIs on continuation lines are checked, and a multi-line `Signed-By` (embedded key) is rejected.
+  - F3/F4: `trusted`, `allow-insecure`, `allow-weak` and `allow-downgrade-to-insecure` are rejected in both formats. `Signed-By` must be a single value, one field or one option, in the allowed keys.
+  - F5: records corrected.
+  - Tests now number 53. Reviewer mutation M11 (URI allowlist removed) and removal of the F1 initialisation are both caught.
+- **Review V2 corrections (HOLD, 9.655, no veto):**
+  - N1: CR line endings and trailing whitespace are stripped, so CRLF and trailing-space official stanzas are kept.
+  - N2: tests added for a stanza with no URIs, a line without a colon, and a stanza starting with a continuation line. These kill M12, M21 and M25.
+  - N3: records corrected.
+  - N4: the symlinked-source exclusion is recorded as an accepted limit.
+  - Tests now number 59.
+- **Mutations:** Mutations (each run under gawk and mawk; script restored and hash-checked): 15 filter mutations; 14 killed. Killed: M11 (deb822 URI allowlist), F1 initialisation, M12 (no-URIs guard), M21 (no-colon reject), M25 (leading-continuation reject), CR strip, trailing-whitespace strip, continuation-URI check, multi-line Signed-By, deb822 relaxing fields, multi-value Signed-By, duplicate Signed-By, one-line relaxing options, one-line URI allowlist. Survived as equivalent: the one-line comma-list check (a comma-joined value can never equal an allowed key path).
+- **Limits:** official-URI entries without `Signed-By` are verified by apt against its configured trusted keys, not exclusively the Ubuntu archive keyring. Symlinked source files are excluded (fail closed). Runner proof of the scoped path: run 49715838732 (head `66f5923c4`) and run 49725898624 (head `9d8bc9c50`, after the filter rewrite: 16 scoped executions, only `ubuntu.sources` kept, 0 `packages.microsoft.com` fetches). The final head's own CI run is the binding proof and is recorded in the merge packet.
+- **Not changed:** the workflows that call the script, package lists, the archive-repair path, PostgreSQL steps, release workflows.
