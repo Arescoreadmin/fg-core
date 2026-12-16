@@ -14,6 +14,13 @@
 #    edited or removed.
 # 4. Installs the packages (bounded retries), or fails closed with diagnostics.
 #
+# FG-CI-RUNNER-APT-SOURCE-SCOPE-001: every apt-get update / install and
+# apt-cache query runs against a private, generated source set that holds only
+# verified official Ubuntu entries (signed by the Ubuntu archive keyring, or
+# unsigned-by entries for a recognised official archive URI). Image-shipped
+# third-party sources (e.g. packages.microsoft.com) are left untouched on disk
+# but cannot fail the run; a failure of the official sources still fails it.
+#
 # Never disables signature checking: no trusted=yes, no allow-insecure, no
 # unauthenticated packages, no imported keys, no downloaded install scripts.
 #
@@ -23,7 +30,8 @@ set -euo pipefail
 OS_RELEASE="${FG_APT_OS_RELEASE:-/etc/os-release}"
 SOURCES_DIR="${FG_APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
 SOURCES_LIST="${FG_APT_SOURCES_LIST:-/etc/apt/sources.list}"
-KEYRING="${FG_APT_KEYRING:-/usr/share/keyrings/ubuntu-archive-keyring.gpg}"
+UBUNTU_KEYRING="/usr/share/keyrings/ubuntu-archive-keyring.gpg"
+KEYRING="${FG_APT_KEYRING:-$UBUNTU_KEYRING}"
 APT_GET="${FG_APT_GET:-sudo apt-get}"
 APT_CACHE="${FG_APT_CACHE:-apt-cache}"
 DPKG="${FG_APT_DPKG:-dpkg}"
@@ -79,21 +87,97 @@ case "$arch" in
     # Archives recognised as already-configured official sources (the Azure
     # mirror is what GitHub-hosted images ship by default).
     known_uris="${archive_uri} http://azure.archive.ubuntu.com/ubuntu https://archive.ubuntu.com/ubuntu"
+    official_uris="${known_uris} ${security_uri} https://security.ubuntu.com/ubuntu"
     ;;
   arm64)
     archive_uri="http://ports.ubuntu.com/ubuntu-ports"
     security_uri="http://ports.ubuntu.com/ubuntu-ports"
     known_uris="${archive_uri} https://ports.ubuntu.com/ubuntu-ports"
+    official_uris="${known_uris}"
     ;;
   *) die "unsupported architecture '${arch}' (amd64, arm64)" ;;
 esac
 echo "ensure_apt_packages: ubuntu ${codename} ${arch}; packages: $*"
 
+# --- scoped source set ---------------------------------------------------
+# apt reads sources only from SCOPE_DIR: an empty sources.list plus filtered
+# copies of the verified official entries. Image files are only read.
+SCOPE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fg-apt-scope.XXXXXX")"
+trap 'rm -rf "$SCOPE_DIR"' EXIT
+chmod 0755 "$SCOPE_DIR"
+APT_SCOPE=(
+  -o "Dir::Etc::sourcelist=${SCOPE_DIR}/sources.list"
+  -o "Dir::Etc::sourceparts=${SCOPE_DIR}/parts"
+  -o "APT::Get::List-Cleanup=0"
+)
+
+# Print only the verified official entries of one source file: deb822 stanzas
+# or one-line entries whose Signed-By is the Ubuntu archive keyring, or which
+# have no Signed-By and use only recognised official archive URIs.
+official_entries() {
+  local f="$1" fmt=list
+  case "$f" in *.sources) fmt=deb822 ;; esac
+  awk -v fmt="$fmt" -v uris="$official_uris" -v k1="$KEYRING" -v k2="$UBUNTU_KEYRING" '
+    BEGIN { nu = split(uris, u, " "); for (i = 1; i <= nu; i++) known[u[i]] = 1; keys[k1] = 1; keys[k2] = 1 }
+    function norm(x) { sub(/\/$/, "", x); return x }
+    function flush() {
+      if (nlines && nuri && ((has_sb && sb_ok) || (!has_sb && all_known))) {
+        if (printed) print ""
+        for (i = 1; i <= nlines; i++) print lines[i]
+        printed = 1
+      }
+      nlines = 0; nuri = 0; has_sb = 0; sb_ok = 0; all_known = 1
+    }
+    fmt == "deb822" && /^[ \t]*$/ { flush(); next }
+    fmt == "deb822" && /^[ \t]*#/ { next }
+    fmt == "deb822" {
+      lines[++nlines] = $0
+      key = tolower($1)
+      if (key == "uris:") for (i = 2; i <= NF; i++) { nuri++; if (!(norm($i) in known)) all_known = 0 }
+      if (key == "signed-by:") { has_sb = 1; if (NF >= 2 && ($2 in keys)) sb_ok = 1 }
+      next
+    }
+    /^[ \t]*deb(-src)?[ \t]/ {
+      line = $0; opts = ""
+      if (match(line, /\[[^]]*\]/)) { opts = substr(line, RSTART + 1, RLENGTH - 2); sub(/\[[^]]*\]/, "", line) }
+      n = split(line, w, /[ \t]+/); if (w[1] == "") { for (i = 1; i < n; i++) w[i] = w[i + 1]; n-- }
+      sb = 0; ok = 0; no = split(opts, o, /[ \t]+/)
+      for (i = 1; i <= no; i++) if (o[i] ~ /^signed-by=/) { sb = 1; v = o[i]; sub(/^signed-by=/, "", v); if (v in keys) ok = 1 }
+      if ((sb && ok) || (!sb && (norm(w[2]) in known))) print $0
+    }
+    END { if (fmt == "deb822") flush() }
+  ' "$f"
+}
+
+build_scope() {
+  local f i=0 entries kept="" skipped=""
+  rm -rf "${SCOPE_DIR}/parts"
+  mkdir -m 0755 "${SCOPE_DIR}/parts"
+  : >"${SCOPE_DIR}/sources.list"
+  while read -r f; do
+    [ -n "$f" ] || continue
+    i=$((i + 1))
+    entries="$(official_entries "$f")"
+    if [ -n "$entries" ]; then
+      case "$f" in
+        *.sources) printf '%s\n' "$entries" >"${SCOPE_DIR}/parts/$(printf '%02d' "$i")-fg-scope.sources" ;;
+        *) printf '%s\n' "$entries" >"${SCOPE_DIR}/parts/$(printf '%02d' "$i")-fg-scope.list" ;;
+      esac
+      kept="${kept} ${f}"
+    else
+      skipped="${skipped} ${f}"
+    fi
+  done < <(source_files)
+  chmod 0644 "${SCOPE_DIR}"/parts/* "${SCOPE_DIR}/sources.list" 2>/dev/null || true
+  echo "ensure_apt_packages: apt source scope (official Ubuntu only):${kept:- (none)}"
+  [ -z "$skipped" ] || echo "ensure_apt_packages: not refreshed (no verified official entries):${skipped}"
+}
+
 # --- helpers -------------------------------------------------------------
 missing_packages() {
   local p cand
   for p in "$@"; do
-    cand="$($APT_CACHE policy "$p" 2>/dev/null | awk '/Candidate:/ {print $2; exit}')"
+    cand="$($APT_CACHE "${APT_SCOPE[@]}" policy "$p" 2>/dev/null | awk '/Candidate:/ {print $2; exit}')"
     if [ -z "$cand" ] || [ "$cand" = "(none)" ]; then
       echo "$p"
     fi
@@ -115,6 +199,12 @@ diagnose() {
     echo "## $f" >&2
     grep -vE '^\s*(#|$)' "$f" >&2 || echo "(no active entries)" >&2
   done < <(source_files)
+  echo "---- scoped official source set used by apt ----" >&2
+  for f in "${SCOPE_DIR}"/parts/*; do
+    [ -f "$f" ] || { echo "(empty)" >&2; break; }
+    echo "## scope/$(basename "$f")" >&2
+    cat "$f" >&2
+  done
   echo "---- end diagnostics ----" >&2
 }
 
@@ -176,11 +266,12 @@ has_official_archive() {
 }
 
 install_packages() {
-  retry $APT_GET install -y --no-install-recommends "$@"
+  retry $APT_GET "${APT_SCOPE[@]}" install -y --no-install-recommends "$@"
 }
 
 # --- main ----------------------------------------------------------------
-retry $APT_GET update || { diagnose; die "package index refresh failed"; }
+build_scope
+retry $APT_GET "${APT_SCOPE[@]}" update || { diagnose; die "package index refresh failed"; }
 
 mapfile -t missing < <(missing_packages "$@")
 if [ "${#missing[@]}" -eq 0 ]; then
@@ -217,7 +308,8 @@ Components: ${COMPONENTS}
 Signed-By: ${KEYRING}
 EOF
 
-retry $APT_GET update || { diagnose; die "package index refresh failed after adding ${fg_source}"; }
+build_scope
+retry $APT_GET "${APT_SCOPE[@]}" update || { diagnose; die "package index refresh failed after adding ${fg_source}"; }
 mapfile -t still < <(missing_packages "$@")
 if [ "${#still[@]}" -ne 0 ]; then
   diagnose

@@ -27611,3 +27611,25 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - Plan: §9 superseding note for the OFFER A ACCEPT-001 row and a reconciliation entry.
 - **Tests:** two contract tests pin the bounded scope, the unchanged acceptance criteria, the residual risks, the migration-exception exclusions, D-2 and the still-OPEN D-1.
 - **Not changed:** runtime, migrations, workflows, infrastructure, C2.3B/INV-005 records, production. No migration executes. No historical deviation is ratified. Customer One NO_GO; production NOT_VERIFIED; C2.3C NOT AUTHORIZED.
+
+## 2026-12-15 — fix(ci): scope runner apt refresh to verified official Ubuntu sources (FG-CI-RUNNER-APT-SOURCE-SCOPE-001)
+
+- **Problem:** `tools/ci/ensure_apt_packages.sh` ran `apt-get update` over every configured source. On some `ubuntu-26.04` runners the image's `packages.microsoft.com` source returned `403 Forbidden` / "no longer signed". apt-get exited non-zero, so the step failed after three retries even though the Ubuntu archives refreshed. This happened three times on 2026-12-15: run 49595911702 (Enforcement Mode Matrix) and run 49650945860 (Admin Gateway, Migrations Replay). FrostGate installs nothing from that source.
+- **Authority:** REPAIR class (CI tooling defect). **CI tool change:** `tools/ci/ensure_apt_packages.sh` only. No workflow, trigger, permission, required-check, migration, contract or runtime change.
+- **Change:**
+  - Before each refresh the script builds a private source set in a temporary directory: an empty `sources.list` plus filtered copies of the verified official entries.
+  - An entry is kept when its `Signed-By` is the Ubuntu archive keyring, or when it has no `Signed-By` and uses only recognised official archive URIs. Third-party entries are left out, including entries signed by another key that point at an official URI.
+  - `apt-get update`, `apt-get install` and `apt-cache policy` use `-o Dir::Etc::sourcelist=`, `-o Dir::Etc::sourceparts=` and `APT::Get::List-Cleanup=0`.
+  - The set is rebuilt after the script adds `fg-ubuntu-archive.sources`.
+  - Diagnostics now also print the scoped set apt used. The temporary directory is removed on exit.
+  - Image source files are only read. Signature checking is never relaxed (no `trusted=yes`, no insecure options), and a failure of the official sources still fails closed.
+- **Tests:** `tests/test_ci_apt_package_resilience.py` grows from 28 to 35 (offline). The stubs now read sources the way apt does (honouring `Dir::Etc::*`) and can model a source that fails to refresh. New cases:
+  - a failing Microsoft source no longer fails the run;
+  - the same with no archive configured still repairs;
+  - an official source failure (mirror+file or azure) still fails closed with diagnostics;
+  - every apt call is scoped and the scope directory is cleaned up;
+  - the added source is part of the second refresh;
+  - entry filtering.
+  - Seven source mutations were each caught; tests also pass with `mawk` as `awk`.
+- **Limits:** the synthetic stubs do not prove apt behaviour on a real runner. Remote proof needs a CI run on an affected image.
+- **Not changed:** the workflows that call the script, package lists, the archive-repair path, PostgreSQL steps, release workflows.

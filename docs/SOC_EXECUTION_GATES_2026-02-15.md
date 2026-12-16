@@ -9943,3 +9943,19 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - Deployment-failure and unexpected-trigger detection are not included.
 
 **Not changed:** the readiness probe, prod-auth-smoke, the backup and restore workflows, runtime code, deployment and production state.
+
+## 2026-12-15 - fix(ci): scope runner apt refresh to verified official Ubuntu sources (FG-CI-RUNNER-APT-SOURCE-SCOPE-001)
+
+**Change (CI tool change):**
+- `tools/ci/ensure_apt_packages.sh` now runs every `apt-get update`, `apt-get install` and `apt-cache policy` against a generated source set in a private temporary directory, using `-o Dir::Etc::sourcelist=`, `-o Dir::Etc::sourceparts=` and `APT::Get::List-Cleanup=0`. The temporary directory is removed on exit.
+- The set holds only verified official Ubuntu entries: entries whose `Signed-By` is the Ubuntu archive keyring, or entries with no `Signed-By` that use only recognised official archive URIs. Image-shipped third-party sources (`packages.microsoft.com` on `ubuntu-26.04`) are excluded, and so are entries signed by another key.
+- Root cause: on 2026-12-15 the image's Microsoft source returned 403 / "no longer signed" three times (runs 49595911702 and 49650945860). That made `apt-get update` exit non-zero although the Ubuntu archives refreshed.
+
+**Security effect:**
+- Narrower trust: apt metadata now comes only from sources authenticated by the Ubuntu archive keyring.
+- Signature checking is unchanged. There is no `trusted=yes`, no insecure or unauthenticated option, and no key import.
+- Image source files are only read. A failure of the official sources still fails closed after bounded retries and prints diagnostics, including the scoped set.
+
+**Limits:** synthetic tests only (35; 7 mutations caught). Behaviour on a real runner is proven only by a CI run on an affected image.
+
+**Not changed:** workflows, triggers, permissions, required checks, package lists, the archive-repair path, runtime code, deployment and production state.

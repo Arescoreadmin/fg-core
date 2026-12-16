@@ -4,6 +4,10 @@ apt-get, apt-cache and dpkg are replaced by stubs that model a runner: the
 package index only offers universe packages when an enabled official archive
 entry with the universe component exists. No real apt configuration is read
 or written.
+
+FG-CI-RUNNER-APT-SOURCE-SCOPE-001: like apt, the stubs read sources from
+Dir::Etc::sourcelist / Dir::Etc::sourceparts when given, and can model a
+source that fails to refresh (403 / "no longer signed").
 """
 
 from __future__ import annotations
@@ -37,6 +41,21 @@ Components: main universe restricted multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 """
 MICROSOFT_LIST = "deb [arch=amd64,arm64,armhf] https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n"
+# As shipped on ubuntu-26.04 runners (run 49650945860 diagnostics).
+MICROSOFT_SIGNED_LIST = (
+    "deb [arch=amd64,arm64,armhf signed-by=/usr/share/keyrings/microsoft-prod.gpg] "
+    "https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n"
+)
+MIRROR_UBUNTU_SOURCES = """Types: deb
+URIs: mirror+file:/etc/apt/apt-mirrors.txt
+Suites: {c} {c}-updates {c}-backports {c}-security
+Components: main universe restricted multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+"""
+MICROSOFT_403 = (
+    "E: Failed to fetch https://packages.microsoft.com/ubuntu/26.04/prod/dists/resolute/InRelease  403  Forbidden\n"
+    "E: The repository 'https://packages.microsoft.com/ubuntu/26.04/prod resolute InRelease' is no longer signed.\n"
+)
 
 # The stub decides what the index offers from the source files present at
 # `apt-get update` time, mimicking apt: universe packages need an enabled
@@ -47,15 +66,35 @@ state = pathlib.Path(os.environ["STUB_STATE"])
 log = state / "calls.log"
 with log.open("a") as fh:
     fh.write("apt-get " + " ".join(sys.argv[1:]) + "\n")
-if sys.argv[1] == "update":
+args, opts = [], {}
+it = iter(sys.argv[1:])
+for a in it:
+    if a == "-o":
+        k, _, v = next(it).partition("=")
+        opts[k] = v
+    else:
+        args.append(a)
+parts = pathlib.Path(opts.get("Dir::Etc::sourceparts", os.environ["FG_APT_SOURCES_DIR"]))
+srclist = pathlib.Path(opts.get("Dir::Etc::sourcelist", os.environ["FG_APT_SOURCES_LIST"]))
+files = ([srclist] if srclist.is_file() else []) + (sorted(parts.iterdir()) if parts.is_dir() else [])
+if args[0] == "update":
+    n = len(list(state.glob("scope_seen_*")))
+    (state / f"scope_seen_{n}").write_text("".join(f.read_text() for f in files))
     if (state / "update_fail").exists():
         sys.stderr.write((state / "update_fail").read_text())
         sys.exit(100)
+    fail_uris = (state / "fail_uris").read_text().split() if (state / "fail_uris").exists() else []
+    for f in files:
+        active = [l for l in f.read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]
+        bad = [u for u in fail_uris if any(u in l for l in active)]
+        if bad:
+            sys.stderr.write((state / "fail_message").read_text() if (state / "fail_message").exists() else "E: failed " + bad[0] + "\n")
+            sys.exit(100)
     avail = set(os.environ["STUB_PREINSTALLED"].split())
     codename = os.environ["STUB_CODENAME"]
-    official = ("archive.ubuntu.com/ubuntu", "ports.ubuntu.com/ubuntu-ports")
+    official = ("archive.ubuntu.com/ubuntu", "ports.ubuntu.com/ubuntu-ports", "mirror+file:")
     if not (state / "universe_withdrawn").exists():
-        for f in pathlib.Path(os.environ["FG_APT_SOURCES_DIR"]).iterdir():
+        for f in files:
             for stanza in f.read_text().split("\n\n"):
                 if re.search(r"(?im)^Enabled:\s*no", stanza):
                     continue
@@ -65,9 +104,9 @@ if sys.argv[1] == "update":
                     avail |= set(os.environ["STUB_UNIVERSE"].split())
     (state / "available").write_text("\n".join(sorted(avail)))
     sys.exit(0)
-if sys.argv[1] == "install":
+if args[0] == "install":
     avail = set((state / "available").read_text().split()) if (state / "available").exists() else set()
-    pkgs = [a for a in sys.argv[2:] if not a.startswith("-")]
+    pkgs = [a for a in args[1:] if not a.startswith("-")]
     bad = [p for p in pkgs if p not in avail]
     if bad:
         print("E: Unable to locate package " + bad[0], file=sys.stderr)
@@ -79,8 +118,10 @@ sys.exit(2)
 APT_CACHE_STUB = r"""#!/usr/bin/env python3
 import os, sys, pathlib
 state = pathlib.Path(os.environ["STUB_STATE"])
+with (state / "cache_calls.log").open("a") as fh:
+    fh.write("apt-cache " + " ".join(sys.argv[1:]) + "\n")
 avail = set((state / "available").read_text().split()) if (state / "available").exists() else set()
-pkg = sys.argv[2]
+pkg = sys.argv[-1]
 print(f"{pkg}:")
 print("  Installed: (none)")
 print("  Candidate: " + ("1.0-1" if pkg in avail else "(none)"))
@@ -109,8 +150,11 @@ class Runner:
         self.keyring.write_bytes(b"synthetic keyring")
         bin_dir = tmp / "bin"
         bin_dir.mkdir()
+        self.scratch = tmp / "scratch"
+        self.scratch.mkdir()
         self.env = {
             "PATH": os.environ["PATH"],
+            "TMPDIR": str(self.scratch),
             "STUB_STATE": str(self.state),
             "STUB_CODENAME": codename,
             "STUB_ARCH": arch,
@@ -142,6 +186,21 @@ class Runner:
         log = self.state / "calls.log"
         return log.read_text().splitlines() if log.exists() else []
 
+    def subcommands(self) -> list[str]:
+        out = []
+        for c in self.calls():
+            words = c.split()[1:]
+            while words and words[0] == "-o":
+                words = words[2:]
+            out.append(words[0])
+        return out
+
+    def scope_seen(self) -> list[str]:
+        return [
+            (self.state / f"scope_seen_{i}").read_text()
+            for i in range(len(list(self.state.glob("scope_seen_*"))))
+        ]
+
     def installed(self) -> str | None:
         f = self.state / "installed"
         return f.read_text() if f.exists() else None
@@ -170,7 +229,7 @@ def test_healthy_sources_install_without_adding_a_source(runner: Runner) -> None
     assert runner.installed() == " ".join(PACKAGES)
     assert not runner.fg_source.exists()
     assert runner.snapshot() == before
-    assert [c.split()[1] for c in runner.calls()] == ["update", "install"]
+    assert runner.subcommands() == ["update", "install"]
 
 
 def _assert_fg_source(runner: Runner, codename: str, uri: str, security: str) -> None:
@@ -208,7 +267,7 @@ def test_missing_archive_adds_one_signed_official_source(runner: Runner) -> None
     after.pop("fg-ubuntu-archive.sources")
     assert after == before, "existing source files must not be edited"
     assert "apt source diagnostics" in r.stderr
-    assert [c.split()[1] for c in runner.calls()] == ["update", "update", "install"]
+    assert runner.subcommands() == ["update", "update", "install"]
 
 
 def test_disabled_archive_is_not_treated_as_configured(runner: Runner) -> None:
@@ -284,7 +343,7 @@ def test_index_refresh_failure_is_bounded_and_fails_closed(runner: Runner) -> No
     r = runner.run()
     assert r.returncode == 1
     assert "package index refresh failed" in r.stderr
-    assert [c.split()[1] for c in runner.calls()] == ["update"] * 3
+    assert runner.subcommands() == ["update"] * 3
     assert runner.installed() is None
     assert not runner.fg_source.exists()
 
@@ -416,3 +475,128 @@ def test_no_workflow_weakens_apt_authentication() -> None:
         text = path.read_text().lower()
         for forbidden in ("trusted=yes", "allow-unauthenticated", "allow-insecure"):
             assert forbidden not in text, f"{path}: {forbidden}"
+
+
+# --- FG-CI-RUNNER-APT-SOURCE-SCOPE-001 ------------------------------------
+
+
+def _microsoft_403(runner: Runner) -> None:
+    (runner.state / "fail_uris").write_text("packages.microsoft.com\n")
+    (runner.state / "fail_message").write_text(MICROSOFT_403)
+
+
+def test_unrelated_failing_source_does_not_fail_refresh(runner: Runner) -> None:
+    # Runs 49595911702 / 49650945860: the image Microsoft repository returns 403.
+    (runner.sources / "ubuntu.sources").write_text(
+        MIRROR_UBUNTU_SOURCES.format(c="resolute")
+    )
+    (runner.sources / "microsoft-prod.list").write_text(MICROSOFT_SIGNED_LIST)
+    _microsoft_403(runner)
+    before = runner.snapshot()
+    r = runner.run()
+    assert r.returncode == 0, r.stderr
+    assert runner.installed() == " ".join(PACKAGES)
+    assert runner.subcommands() == ["update", "install"]
+    assert runner.snapshot() == before, "image source files must not be modified"
+    assert not runner.fg_source.exists()
+    assert "not refreshed (no verified official entries):" in r.stdout
+    assert "microsoft-prod.list" in r.stdout
+
+
+def test_unrelated_failing_source_with_no_archive_still_repairs(
+    runner: Runner,
+) -> None:
+    (runner.sources / "microsoft-prod.list").write_text(MICROSOFT_SIGNED_LIST)
+    _microsoft_403(runner)
+    r = runner.run()
+    assert r.returncode == 0, r.stderr
+    assert runner.fg_source.exists()
+    assert runner.subcommands() == ["update", "update", "install"]
+    assert runner.installed() == " ".join(PACKAGES)
+
+
+@pytest.mark.parametrize("fail_uri", ["mirror+file:", "azure.archive.ubuntu.com"])
+def test_official_source_failure_still_fails_closed(
+    runner: Runner, fail_uri: str
+) -> None:
+    (runner.sources / "ubuntu.sources").write_text(
+        MIRROR_UBUNTU_SOURCES.format(c="resolute")
+        if fail_uri == "mirror+file:"
+        else AZURE_UBUNTU_SOURCES.format(c="resolute")
+    )
+    (runner.sources / "microsoft-prod.list").write_text(MICROSOFT_SIGNED_LIST)
+    (runner.state / "fail_uris").write_text(fail_uri + "\n")
+    (runner.state / "fail_message").write_text(
+        "E: The repository 'official resolute InRelease' is no longer signed.\n"
+    )
+    r = runner.run()
+    assert r.returncode == 1
+    assert "package index refresh failed" in r.stderr
+    assert "is no longer signed" in r.stderr
+    assert runner.subcommands() == ["update"] * 3
+    assert runner.installed() is None
+    assert not runner.fg_source.exists()
+    # Diagnostics list both the image sources and the scoped set apt used.
+    assert "apt source diagnostics" in r.stderr
+    assert "microsoft-prod.list" in r.stderr
+    assert "scoped official source set used by apt" in r.stderr
+    assert "## scope/" in r.stderr
+
+
+def test_every_apt_call_uses_only_the_scoped_official_sources(
+    runner: Runner,
+) -> None:
+    (runner.sources / "ubuntu.sources").write_text(
+        AZURE_UBUNTU_SOURCES.format(c="resolute")
+    )
+    (runner.sources / "microsoft-prod.list").write_text(MICROSOFT_SIGNED_LIST)
+    r = runner.run()
+    assert r.returncode == 0, r.stderr
+    cache_calls = (runner.state / "cache_calls.log").read_text().splitlines()
+    assert len(cache_calls) == len(PACKAGES)
+    for call in [*runner.calls(), *cache_calls]:
+        assert "-o Dir::Etc::sourcelist=" in call, call
+        assert "-o Dir::Etc::sourceparts=" in call, call
+        assert str(runner.sources) not in call, call
+    (seen,) = runner.scope_seen()
+    assert "azure.archive.ubuntu.com" in seen
+    assert "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg" in seen
+    assert "microsoft" not in seen
+    assert list(runner.scratch.iterdir()) == [], "scope directory not cleaned up"
+
+
+def test_added_source_is_part_of_the_second_scoped_refresh(runner: Runner) -> None:
+    (runner.sources / "microsoft-prod.list").write_text(MICROSOFT_SIGNED_LIST)
+    r = runner.run()
+    assert r.returncode == 0, r.stderr
+    first, second = runner.scope_seen()
+    assert first == ""
+    assert f"Signed-By: {runner.keyring}" in second
+    assert "microsoft" not in second
+
+
+def test_scope_keeps_only_verified_official_entries(runner: Runner) -> None:
+    (runner.tmp / "sources.list").write_text(
+        "# comment\n"
+        "deb http://archive.ubuntu.com/ubuntu resolute main universe\n"
+        "deb http://example.com/ubuntu resolute main\n"
+        "deb [signed-by=/usr/share/keyrings/other.gpg] http://archive.ubuntu.com/ubuntu resolute-proposed main\n"
+        "deb [ arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg ] "
+        "http://mirror.example/ubuntu resolute-updates main\n"
+    )
+    (runner.sources / "mixed.sources").write_text(
+        "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu http://evil.example/ubuntu\n"
+        "Suites: resolute-mixed\nComponents: main\n\n"
+        "Types: deb\nURIs: https://ppa.launchpadcontent.net/x/y/ubuntu\n"
+        "Suites: resolute-ppa\nComponents: main\nSigned-By: /etc/apt/keyrings/ppa.gpg\n\n"
+        "Types: deb\nURIs: http://security.ubuntu.com/ubuntu\n"
+        "Suites: resolute-security\nComponents: main universe\n"
+    )
+    r = runner.run(["curl"])
+    assert r.returncode == 0, r.stderr
+    seen = runner.scope_seen()[0]
+    assert "deb http://archive.ubuntu.com/ubuntu resolute main universe" in seen
+    assert "mirror.example/ubuntu resolute-updates" in seen
+    assert "Suites: resolute-security" in seen
+    for excluded in ("example.com", "other.gpg", "resolute-mixed", "ppa", "# comment"):
+        assert excluded not in seen, excluded
