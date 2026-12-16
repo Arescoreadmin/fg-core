@@ -1,7 +1,7 @@
 -r requirements-shared.txt
 python-multipart==0.0.34
-pydantic-settings==2.16.3
-msal==1.39.0
+pydantic-settings==2.16.4
+msal==1.40.0
 loguru==0.8.0
 python-dotenv==1.2.4
 redis==7.1.0
