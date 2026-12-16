@@ -878,3 +878,52 @@ def test_state_survives_crlf_body():
     fake = FakeGh({AVAIL.label: [{"number": 9, "labels": [], "body": crlf}]})
     _, results = mon.run_alert(_obs("UNAVAILABLE"), fake, "founder-login", NOW)
     assert results[0]["escalated"] is True  # 4th consecutive failure
+
+
+# ---------------------------- #1009 review V2 corrections (R2-1 run link, R2-3 &)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/o/r/actions/runs/1",
+        "https://github.com/o/r/actions/runs/1/attempts/2",
+    ],
+)
+def test_run_url_is_emitted_verbatim_and_clickable(url):
+    line = mon._evidence_lines({"run_url": url}, AVAIL)[0]
+    assert line == f"- Run: {url}"
+    assert "\u200b" not in line
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "https://evil.example/x",
+        "https://github.com/o/r/actions/runs/1)[x](y",
+        "https://github.com/o/r/actions/runs/1\n[x](y)",
+    ],
+)
+def test_non_run_url_is_still_neutralized(bad):
+    line = mon._evidence_lines({"run_url": bad}, AVAIL)[0]
+    assert line != f"- Run: {bad}"
+    assert "://" not in line  # autolink broken
+    assert "](" not in line.replace("\\](", "")
+
+
+def test_comment_carries_clean_run_link():
+    url = "https://github.com/o/r/actions/runs/1"
+    fake = FakeGh(_open("prod-monitor:availability"))
+    obs = _obs("UNAVAILABLE")
+    obs["run_url"] = url
+    mon.run_alert(obs, fake, None, NOW)
+    comment = next(c for c in fake.calls if c[:2] == ["issue", "comment"])
+    assert f"- Run: {url}\n" in comment[-1] + "\n"
+    assert "\u200b" not in comment[-1]
+
+
+def test_neutralize_escapes_ampersand_so_entities_stay_literal():
+    out = mon.neutralize("&commat;octocat &lbrack;x&rbrack;")
+    assert "&amp;commat;" in out and "&amp;lbrack;" in out
+    assert "&commat;" not in out.replace("&amp;commat;", "")
+    assert "@octocat" not in out

@@ -21,6 +21,12 @@
   - Disclosure wording in the docstring and the SOC entry now says exactly what is escaped.
   - **R-2 (P3, resilience):** `parse_marker` converts CRLF line endings (from web-UI edits) to LF before the anchored match. Before this, a CRLF body silently dropped the stored state, which could delay escalation.
   - Tests: 4 added and the existing mention test now also asserts on its Markdown-link input (89 total). Against the previous head 5 fail; all pass now.
+- **Correction 02 (#1009 independent review V2 HOLD 9.696):**
+  - **R2-1 (P3, regression from correction 01):** the run link passed through `neutralize`, which breaks `://`, so every issue body and comment showed an unclickable run URL. The run URL is the monitor's own value (`RUN_URL` from the workflow).
+  - R2-1 fix: when the value fully matches `RUN_URL_RE` (an anchored `https://github.com/<owner>/<repo>/actions/runs/<id>[/attempts/<n>]`), it is emitted unchanged and is clickable. Any other value is still neutralised.
+  - **R2-3 (test gap):** a new test asserts that `&commat;` / `&lbrack;` come out as `&amp;commat;` / `&amp;lbrack;` with no live `@octocat`. Removing the `&` escape now fails a test.
+  - Tests: 7 added (96 total). The 3 run-link tests fail against the previous head `52fa16143`.
+  - Mutation: 4 of 4 killed: `&` escape removed; run URL always neutralised; run URL never neutralised; run-URL regex unanchored. The source was restored byte for byte.
 - **Residual (not changed):** F-D. The worst-case observe time (about 330 s) can exceed `timeout-minutes: 5`, and the result is then a fail-closed UNKNOWN. Issues opened in the old format, with the marker last, would restart their counters once. None exist, because the monitor has never been enabled.
 
 ## fix(identity): FG-C1-TENANT-INVITE-DELEGATION-REPAIR-001 — enforce the delegation ceiling on identity admin invitations

@@ -118,6 +118,11 @@ KNOWN_STATES = {
     "STALE",
 }
 UNTRUSTED_MAX = 120
+# The monitor's own run link (RUN_URL from the workflow). Only an exact GitHub
+# Actions run URL is emitted verbatim (clickable); anything else is neutralised.
+RUN_URL_RE = re.compile(
+    r"\Ahttps://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/actions/runs/\d+(?:/attempts/\d+)?\Z"
+)
 LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 RUNBOOKS = (
     "docs/operators/disaster_recovery.md",
@@ -552,7 +557,12 @@ def decide(
 def _evidence_lines(obs: dict[str, Any] | None, kind: Kind) -> list[str]:
     obs = _d(obs)
     run_url = obs.get("run_url") or os.environ.get("RUN_URL", "unknown")
-    lines = [f"- Run: {neutralize(run_url, 200)}"]
+    shown = (
+        run_url
+        if isinstance(run_url, str) and RUN_URL_RE.match(run_url)
+        else neutralize(run_url, 200)
+    )
+    lines = [f"- Run: {shown}"]
     lines.append(
         "- Evidence artifact: `prod-availability-observation-<run_id>-<attempt>` "
         "(observation.json, retained 30 days)"
