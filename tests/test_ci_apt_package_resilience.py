@@ -559,7 +559,7 @@ def test_every_apt_call_uses_only_the_scoped_official_sources(
         assert "-o Dir::Etc::sourceparts=" in call, call
         assert str(runner.sources) not in call, call
     (seen,) = runner.scope_seen()
-    assert "azure.archive.ubuntu.com" in seen
+    assert "URIs: http://azure.archive.ubuntu.com/ubuntu/" in seen.splitlines()
     assert "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg" in seen
     assert "microsoft" not in seen
     assert list(runner.scratch.iterdir()) == [], "scope directory not cleaned up"
@@ -594,9 +594,14 @@ def test_scope_keeps_only_verified_official_entries(runner: Runner) -> None:
     )
     r = runner.run(["curl"])
     assert r.returncode == 0, r.stderr
-    seen = runner.scope_seen()[0]
-    assert "deb http://archive.ubuntu.com/ubuntu resolute main universe" in seen
-    assert "mirror.example/ubuntu resolute-updates" in seen
-    assert "Suites: resolute-security" in seen
-    for excluded in ("example.com", "other.gpg", "resolute-mixed", "ppa", "# comment"):
-        assert excluded not in seen, excluded
+    # Exact scoped content: everything else (example.com, other.gpg, the
+    # mixed-URI stanza, the PPA and comments) is excluded.
+    assert runner.scope_seen()[0].splitlines() == [
+        "deb http://archive.ubuntu.com/ubuntu resolute main universe",
+        "deb [ arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg ] "
+        "http://mirror.example/ubuntu resolute-updates main",
+        "Types: deb",
+        "URIs: http://security.ubuntu.com/ubuntu",
+        "Suites: resolute-security",
+        "Components: main universe",
+    ]
