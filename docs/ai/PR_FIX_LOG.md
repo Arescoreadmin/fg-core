@@ -27637,5 +27637,12 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - F3/F4: `trusted`, `allow-insecure`, `allow-weak` and `allow-downgrade-to-insecure` are rejected in both formats. `Signed-By` must be a single value, one field or one option, in the allowed keys.
   - F5: records corrected.
   - Tests now number 53. Reviewer mutation M11 (URI allowlist removed) and removal of the F1 initialisation are both caught.
-- **Limits:** official-URI entries without `Signed-By` are verified by apt against its configured trusted keys, not exclusively the Ubuntu archive keyring. Runner proof: run 49715838732 (scoped path ran 15 times, 0 `packages.microsoft.com` fetches).
+- **Review V2 corrections (HOLD, 9.655, no veto):**
+  - N1: CR line endings and trailing whitespace are stripped, so CRLF and trailing-space official stanzas are kept.
+  - N2: tests added for a stanza with no URIs, a line without a colon, and a stanza starting with a continuation line. These kill M12, M21 and M25.
+  - N3: records corrected.
+  - N4: the symlinked-source exclusion is recorded as an accepted limit.
+  - Tests now number 59.
+- **Mutations:** Mutations (each run under gawk and mawk; script restored and hash-checked): 15 filter mutations; 14 killed. Killed: M11 (deb822 URI allowlist), F1 initialisation, M12 (no-URIs guard), M21 (no-colon reject), M25 (leading-continuation reject), CR strip, trailing-whitespace strip, continuation-URI check, multi-line Signed-By, deb822 relaxing fields, multi-value Signed-By, duplicate Signed-By, one-line relaxing options, one-line URI allowlist. Survived as equivalent: the one-line comma-list check (a comma-joined value can never equal an allowed key path).
+- **Limits:** official-URI entries without `Signed-By` are verified by apt against its configured trusted keys, not exclusively the Ubuntu archive keyring. Symlinked source files are excluded (fail closed). Runner proof of the scoped path: run 49715838732 (head `66f5923c4`) and run 49725898624 (head `9d8bc9c50`, after the filter rewrite: 16 scoped executions, only `ubuntu.sources` kept, 0 `packages.microsoft.com` fetches). The final head's own CI run is the binding proof and is recorded in the merge packet.
 - **Not changed:** the workflows that call the script, package lists, the archive-repair path, PostgreSQL steps, release workflows.

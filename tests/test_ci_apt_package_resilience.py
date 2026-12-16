@@ -674,6 +674,11 @@ KEPT_STANZA = (
             "URIs: http://archive.ubuntu.com/ubuntu\nAllow-Downgrade-To-Insecure: yes\n",
             id="allow-downgrade",
         ),
+        pytest.param(f"Signed-By: {UBUNTU_KEY}\n", id="no-uris"),
+        pytest.param(
+            "URIs: http://archive.ubuntu.com/ubuntu\nGarbage line without colon\n",
+            id="line-without-colon",
+        ),
     ],
 )
 def test_unsafe_deb822_stanza_is_excluded(runner: Runner, stanza: str) -> None:
@@ -705,3 +710,64 @@ def test_unsafe_one_line_entry_is_excluded(runner: Runner, line: str) -> None:
     r = runner.run(["curl"])
     assert r.returncode == 0, r.stderr
     assert runner.scope_seen()[0].splitlines() == [kept]
+
+
+def test_stanza_starting_with_continuation_line_is_excluded(runner: Runner) -> None:
+    (runner.sources / "ubuntu.sources").write_text(
+        KEPT_STANZA + "\n\n http://archive.ubuntu.com/ubuntu\nTypes: deb\n"
+        "URIs: http://archive.ubuntu.com/ubuntu\nSuites: resolute-bad\nComponents: main\n"
+    )
+    r = runner.run(["curl"])
+    assert r.returncode == 0, r.stderr
+    assert runner.scope_seen()[0].splitlines() == KEPT_STANZA.splitlines()
+
+
+@pytest.mark.parametrize(
+    "stanza",
+    [
+        pytest.param(
+            "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu \n"
+            "Suites: resolute-ok\nComponents: main\t",
+            id="trailing-space-uris",
+        ),
+        pytest.param(
+            "Types: deb\nURIs: http://mirror.example/ubuntu\n"
+            f"Suites: resolute-ok\nComponents: main\nSigned-By: {UBUNTU_KEY}  ",
+            id="trailing-space-signed-by",
+        ),
+    ],
+)
+def test_official_stanza_with_trailing_whitespace_is_kept(
+    runner: Runner, stanza: str
+) -> None:
+    (runner.sources / "ubuntu.sources").write_text(stanza + "\n")
+    r = runner.run(["curl"])
+    assert r.returncode == 0, r.stderr
+    assert runner.scope_seen()[0].splitlines() == stanza.splitlines()
+
+
+def test_crlf_source_files_are_filtered_like_lf(runner: Runner) -> None:
+    unsafe = (
+        "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\n"
+        "Suites: resolute-bad\nComponents: main\nTrusted: yes"
+    )
+    signed = (
+        "Types: deb\nURIs: http://mirror.example/ubuntu\n"
+        f"Suites: resolute-signed\nComponents: main\nSigned-By: {UBUNTU_KEY}"
+    )
+    text = f"{KEPT_STANZA}\n\n{unsafe}\n\n{signed}\n"
+    (runner.sources / "ubuntu.sources").write_bytes(text.replace("\n", "\r\n").encode())
+    kept_line = "deb http://archive.ubuntu.com/ubuntu resolute main universe"
+    (runner.tmp / "sources.list").write_bytes(
+        f"deb [trusted=yes] http://archive.ubuntu.com/ubuntu resolute-bad main\r\n{kept_line}\r\n".encode()
+    )
+    r = runner.run(["curl"])
+    assert r.returncode == 0, r.stderr
+    seen = runner.scope_seen()[0]
+    assert "\r" not in seen
+    assert seen.splitlines() == [
+        kept_line,
+        *KEPT_STANZA.splitlines(),
+        "",
+        *signed.splitlines(),
+    ]

@@ -20,6 +20,8 @@
 # unsigned-by entries for a recognised official archive URI). Image-shipped
 # third-party sources (e.g. packages.microsoft.com) are left untouched on disk
 # but cannot fail the run; a failure of the official sources still fails it.
+# Accepted limit: only regular files are read (find -type f), so a symlinked
+# source file is excluded from the scope (fail closed, never widened).
 #
 # Never disables signature checking: no trusted=yes, no allow-insecure, no
 # unauthenticated packages, no imported keys, no downloaded install scripts.
@@ -138,6 +140,8 @@ official_entries() {
       relax = "^(trusted|allow-(insecure|weak|downgrade-to-insecure))$"
       reset()
     }
+    # Tolerate CRLF files and trailing whitespace (accepted by apt).
+    { sub(/\r$/, "") }
     fmt == "deb822" && /^[ \t]*$/ { flush(); next }
     fmt == "deb822" && /^[ \t]*#/ { next }
     fmt == "deb822" && /^[ \t]/ {
@@ -151,7 +155,7 @@ official_entries() {
       lines[++nlines] = $0
       if (!match($0, /^[^:]+:/)) { reject = 1; field = ""; next }
       field = tolower(substr($0, 1, RLENGTH - 1)); gsub(/[ \t]/, "", field)
-      rest = substr($0, RLENGTH + 1); nv = split(rest, v, /[ \t]+/); if (nv && v[1] == "") { for (i = 1; i < nv; i++) v[i] = v[i + 1]; nv-- }
+      rest = substr($0, RLENGTH + 1); sub(/[ \t]+$/, "", rest); nv = split(rest, v, /[ \t]+/); if (nv && v[1] == "") { for (i = 1; i < nv; i++) v[i] = v[i + 1]; nv-- }
       if (field ~ relax) reject = 1
       if (field == "uris") for (i = 1; i <= nv; i++) { nuri++; if (!(norm(v[i]) in known)) all_known = 0 }
       if (field == "signed-by") { n_sb++; sb_ok = (nv == 1 && (v[1] in keys)) }
