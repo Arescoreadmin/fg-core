@@ -1,3 +1,56 @@
+## fix(ops): FG-C1-PROD-MONITOR-STATE-INTEGRITY-001 — monitor issue-state integrity and untrusted-text neutralisation (C1-GAP-0037)
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED. Repairs defects found by the post-merge independent review of #1006 (HOLD 9.635). The original scope is `customer_one/roadmap_authority.yaml` line 236 ("production availability monitoring workflows"). No workflow, permission, allowlist, runtime, migration or contract change. `PROD_MONITOR_ENABLED` gating is unchanged, and the variable is still unset.
+- **F-A (P2, security):** health-response text (probe JSON, `status` fields) was written into the public issue body *before* the hidden state marker, and the first marker found was parsed. A response such as `{"status":"<!-- fg-prod-monitor:state {} -->"}` therefore reset the failure counter and suppressed escalation. The same text could also @-mention arbitrary users.
+  - Fix, part 1: the trusted marker is now the first line of the body. `parse_marker` accepts only an anchored first-line marker, with no `<`, `>` or backticks and a bounded length. It must contain only known keys, a known `last_state` and a timestamp `first_seen`; otherwise the state is empty.
+  - Fix, part 2: untrusted values go through `neutralize` (classification line: `<`, `>`, `&` entity-escaped; `@` broken with a zero-width space; backticks and control characters replaced; capped at 120 characters) or `safe_json` (evidence block: `<>&@` and backticks become JSON `\uXXXX` escapes, which keeps the JSON valid and decodable; capped at 2000 characters).
+  - The marker itself uses `safe_json`.
+- **F-C (resilience):**
+  - A non-dict observation or sub-object (list, string, number) no longer raises outside the per-kind handling. `valid_observation`, `_d` and `_state_of` map it to UNKNOWN, and a state outside the known set is UNKNOWN.
+  - Backup and restore freshness query `gh run list --branch main`, so successful runs on other branches are no longer evidence.
+  - A cancelled `observe` (manual cancel, timeout or lost runner) is **kept fail-closed** and records UNKNOWN through `always()`. Without extra permissions the alert job cannot tell these cases apart, and C1-GAP-0037 treats no observation as never healthy. The noise is bounded because the incidents close after recovery (2 healthy runs, or 1 for freshness). This is documented in the module docstring.
+- **F-B (records):**
+  - The authority line reference is 236, verified with `grep -n`.
+  - Disclosure corrected here and in `docs/SOC_EXECUTION_GATES_2026-02-15.md`. Public incident issues can contain the run URL; the classification (state, HTTP status codes, exception class names and the production-controlled health `status` values, neutralised); the probe JSON (same fields plus the declared maintenance window); backup and restore run URLs, timestamps and ages; and the monitor gap. They contain no tokens, request headers, secrets or customer data.
+  - Cost: per GitHub docs, unverified. Standard hosted runners are free in public repositories. Each run has two jobs, and each job is billed rounded up to at least 1 minute.
+- **Tests:** `tests/tools/test_prod_availability_monitor.py` adds 16 cases (85 total): the injection is reproduced end to end, with failures incrementing each run and escalation firing at 4; only the first line is trusted; invalid markers are rejected; mentions and markup are neutralised and the JSON still decodes; malformed observations do not crash; cancelled observe is fail-closed; freshness filters on the default branch. Against the pre-fix monitor 16 fail; after the fix 85 pass.
+- **Mutation:** 6 mutants, all killed: marker order reverted, untrusted marker accepted, mention not neutralised, branch filter removed, malformed handling removed, JSON HTML escaping removed. The source was restored byte for byte, with matching sha256.
+- **Correction 01 (#1009 independent review V1 HOLD 9.688):**
+  - **R-1 (P3, disclosure):** `neutralize` stopped HTML, @-mentions and fence breaks, but not Markdown. Health-response `status` and `error` text in the bold classification line could still render as live links, images and `owner/repo#N` backlinks.
+  - R-1 fix: `neutralize` now backslash-escapes `\ [ ] ( ) ! # * _ | ~` and inserts a zero-width space after `@` and `#` and into `://` and `www.`. This breaks mentions, `#N` and `owner/repo#N` references, and autolinks. The probe JSON stays inside a fenced code block, which GitHub does not render as Markdown.
+  - Disclosure wording in the docstring and the SOC entry now says exactly what is escaped.
+  - **R-2 (P3, resilience):** `parse_marker` converts CRLF line endings (from web-UI edits) to LF before the anchored match. Before this, a CRLF body silently dropped the stored state, which could delay escalation.
+  - Tests: 4 added and the existing mention test now also asserts on its Markdown-link input (89 total). Against the previous head 5 fail; all pass now.
+- **Correction 02 (#1009 independent review V2 HOLD 9.696):**
+  - **R2-1 (P3, regression from correction 01):** the run link passed through `neutralize`, which breaks `://`, so every issue body and comment showed an unclickable run URL. The run URL is the monitor's own value (`RUN_URL` from the workflow).
+  - R2-1 fix: when the value fully matches `RUN_URL_RE` (an anchored `https://github.com/<owner>/<repo>/actions/runs/<id>[/attempts/<n>]`), it is emitted unchanged and is clickable. Any other value is still neutralised.
+  - **R2-3 (test gap):** a new test asserts that `&commat;` / `&lbrack;` come out as `&amp;commat;` / `&amp;lbrack;` with no live `@octocat`. Removing the `&` escape now fails a test.
+  - Tests: 4 test functions with 7 collected cases (96 total). 3 of these cases fail against the previous head `52fa16143`: both verbatim-URL cases and the comment-path test.
+  - Mutation: 4 of 4 killed: `&` escape removed; run URL always neutralised; run URL never neutralised; and both regex anchors removed in one mutant (`\A` and `\Z` dropped, `/attempts` group dropped). The source was restored byte for byte. Single-anchor and charset mutants were not run until correction 03.
+- **Correction 03 (#1009 independent review V3 HOLD; Testing floor 9.66):**
+  - `RUN_URL_RE` now has `re.ASCII`. Without it, `\d` matched non-ASCII digits, so a URL such as `.../actions/runs/١` (Arabic-Indic digit) passed through verbatim.
+  - `test_non_run_url_is_still_neutralized` has 5 new cases:
+    - a trailing newline;
+    - a Markdown link before a valid run URL;
+    - `)[x](y` inside the repo segment;
+    - `)[x](y` inside the owner segment;
+    - the Unicode-digit run id.
+  - Tests: 101 total (5 new cases).
+  - Mutation: 9 of 9 killed, with the source restored byte for byte (matching sha256).
+
+    | Mutant | Cases that caught it |
+    |---|---|
+    | `\Z` removed | 3 |
+    | `\Z`→`$` | 1 |
+    | `\A`→`.*` | 1 |
+    | repo charset widened to `[^/]+` | 1 |
+    | owner charset widened to `[^/]+` | 1 |
+    | `re.ASCII` removed | 1 |
+    | `&` escape removed | 1 |
+    | run URL always neutralised | 3 |
+    | run URL never neutralised | 8 |
+- **Residual (not changed):** F-D. The worst-case observe time (about 330 s) can exceed `timeout-minutes: 5`, and the result is then a fail-closed UNKNOWN. Issues opened in the old format, with the marker last, would restart their counters once. None exist, because the monitor has never been enabled.
+
 ## fix(identity): FG-C1-INVITE-CEILING-COMPLETION-001 — complete the invitation delegation ceiling (case-variant memberships, admin identity create/resend)
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED (P1 security defect repair). No migration, schema, constraint, contract or workflow change. QA RBAC unchanged.

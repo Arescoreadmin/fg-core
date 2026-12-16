@@ -20,9 +20,30 @@ UNKNOWN; a missing or unreadable run history is UNKNOWN; UNKNOWN always alerts.
 MAINTENANCE (declared through the probe's own bounded FG_PROD_MAINTENANCE_UNTIL)
 never opens an incident and never counts as healthy.
 
-This tool never prints request headers or tokens. The probe output it records
-contains only public URLs, HTTP status codes, exception class names and the
-``status`` field of the health endpoints.
+A cancelled ``observe`` job (manual cancel, timeout, lost runner) leaves no
+observation, so ``alert`` (``always()``) records every kind as UNKNOWN. This is
+deliberate (C1-GAP-0037: no observation is never "healthy"): without extra
+permissions the alert job cannot tell an operator cancel from a timeout or a lost
+runner. The resulting UNKNOWN incidents close on their own after recovery.
+
+Issue-state integrity: the hidden state marker is always the FIRST line of the
+issue body and only a marker on that line is parsed (strict, validated). Text
+derived from the production health response is made inert before it reaches an
+issue. In the classification line (``status``/``error`` fields, HTTP status) it
+is passed through ``neutralize``: control characters removed, length capped at
+120, ``&``/``<``/``>`` entity-escaped, backticks replaced, Markdown punctuation
+(backslash and ``[ ] ( ) ! # * _ | ~``) backslash-escaped, and a zero-width space
+inserted after ``@`` and ``#`` and into ``://`` and ``www.``, so it cannot form an
+HTML comment, state marker, @-mention, link, image, autolink, issue reference
+(``#N``, ``owner/repo#N``) or emphasis. The probe JSON is shown only inside a fenced code
+block (``safe_json``: ``<>&@`` and backticks JSON-escaped, so the fence cannot be
+closed), where Markdown is not rendered.
+
+This tool never prints request headers or tokens. Public issues can contain: the
+run URL, the classification (state, HTTP status codes, exception class names and
+the health ``status`` values, made inert as above), the probe JSON (same fields plus the
+declared maintenance window), backup and restore run URLs, timestamps and ages,
+and the monitor gap.
 
 Standard library only; ``gh`` is the GitHub CLI preinstalled on hosted runners.
 """
@@ -47,6 +68,9 @@ SCHEMA = "fg-prod-availability-monitor/1"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PROBE = REPO_ROOT / "tools/testing/production/prod_api_readiness_probe.py"
 MONITOR_WORKFLOW = "prod-availability-monitor.yml"
+# Backup / restore evidence only counts when it ran on the default branch: a
+# successful run of a modified workflow on another branch is not evidence.
+DEFAULT_BRANCH = "main"
 
 # Bounded retry: at most PROBE_ATTEMPTS probe runs, PROBE_BACKOFF_SECONDS apart.
 # Worst case (both endpoints time out at 10 s each): 2 * 20 s + 30 s = 70 s.
@@ -78,7 +102,28 @@ LABEL_COLORS = {
     LABEL_ESCALATED: ("5319e7", "Unacknowledged after repeated failing runs"),
     "drill": ("fbca04", "Synthetic alert-delivery drill"),
 }
-MARKER_RE = re.compile(r"<!-- fg-prod-monitor:state (\{.*?\}) -->")
+MARKER_PREFIX = "<!-- fg-prod-monitor:state "
+# Trusted marker: anchored to the very start of the body, one line, JSON object of
+# the characters json.dumps(ensure_ascii=True) can produce minus '<', '>' and '`'.
+MARKER_RE = re.compile(r"\A<!-- fg-prod-monitor:state (\{[^\n<>`]{0,512}\}) -->\n")
+STATE_KEYS = {"failures", "healthy", "escalated", "last_state", "runs", "first_seen"}
+KNOWN_STATES = {
+    "HEALTHY",
+    "DEGRADED",
+    "UNAVAILABLE",
+    "NOT_VERIFIED",
+    "MAINTENANCE",
+    "UNKNOWN",
+    "FRESH",
+    "STALE",
+}
+UNTRUSTED_MAX = 120
+# The monitor's own run link (RUN_URL from the workflow). Only an exact GitHub
+# Actions run URL is emitted verbatim (clickable); anything else is neutralised.
+RUN_URL_RE = re.compile(
+    r"\Ahttps://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/actions/runs/\d+(?:/attempts/\d+)?\Z",
+    re.ASCII,  # \d must not match non-ASCII (e.g. Arabic-Indic) digits
+)
 LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 RUNBOOKS = (
     "docs/operators/disaster_recovery.md",
@@ -139,6 +184,53 @@ def gh(args: list[str]) -> str:
         # stderr of gh never contains the token; keep it short anyway.
         raise RuntimeError(f"gh {args[0]} failed rc={proc.returncode}")
     return proc.stdout
+
+
+def _d(raw: Any) -> dict[str, Any]:
+    """The value if it is a dict, else an empty dict (malformed observation parts)."""
+    return raw if isinstance(raw, dict) else {}
+
+
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_MD_RE = re.compile(r"[\\\[\]()!#*_|~]")
+_WWW_RE = re.compile(r"www\.", re.IGNORECASE)
+
+
+def neutralize(raw: Any, limit: int = UNTRUSTED_MAX) -> str:
+    """Render untrusted text (e.g. from the health response) inert in an issue.
+
+    Control characters are replaced and the result is capped at ``limit``
+    characters. HTML delimiters are entity-escaped, backticks replaced, Markdown
+    punctuation backslash-escaped, and a zero-width space breaks ``@`` mentions,
+    ``#N`` / ``owner/repo#N`` references and ``://`` / ``www.`` autolinks.
+    """
+    text = _CTRL_RE.sub(" ", str(raw))
+    if len(text) > limit:
+        text = text[:limit] + "..."
+    text = (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("`", "'")
+    )
+    text = _MD_RE.sub(r"\\\g<0>", text)
+    text = text.replace("@", "@\u200b").replace("#", "#\u200b")
+    text = text.replace("://", ":\u200b//")
+    return _WWW_RE.sub(lambda m: m.group(0)[:3] + "\u200b.", text)
+
+
+def safe_json(raw: Any, limit: int = 2000) -> str:
+    """JSON for a fenced issue block that untrusted values cannot break out of.
+
+    ``<``, ``>``, ``&``, ``@`` and backticks become JSON ``\\uXXXX`` escapes (same
+    value, valid JSON): no HTML comment, fence break or mention can be formed.
+    """
+    text = json.dumps(raw, sort_keys=True, ensure_ascii=True)
+    for ch in "<>&@`":
+        text = text.replace(ch, f"\\u{ord(ch):04x}")
+    if len(text) > limit:
+        text = text[:limit].rstrip("\\") + "...(truncated)"
+    return text
 
 
 # ------------------------------------------------------------------------ observe
@@ -212,34 +304,26 @@ def observe_availability(
 
 
 def last_run_time(
-    workflow: str, status: str, run: Runner
+    workflow: str, status: str, run: Runner, branch: str | None = None
 ) -> tuple[datetime | None, str | None]:
-    out = run(
-        [
-            "run",
-            "list",
-            "--workflow",
-            workflow,
-            "--status",
-            status,
-            "--limit",
-            "1",
-            "--json",
-            "createdAt,url",
-        ]
-    )
+    args = ["run", "list", "--workflow", workflow, "--status", status]
+    if branch:
+        args += ["--branch", branch]
+    out = run(args + ["--limit", "1", "--json", "createdAt,url"])
     rows = json.loads(out or "[]")
     if not rows:
         return None, None
-    return _parse_time(rows[0].get("createdAt")), rows[0].get("url")
+    row = _d(rows[0]) if isinstance(rows, list) else {}
+    return _parse_time(row.get("createdAt")), row.get("url")
 
 
 def freshness(
     workflow: str, max_age_hours: float, run: Runner, now: datetime
 ) -> dict[str, Any]:
-    """FRESH / STALE / UNKNOWN for the last successful run of ``workflow``.
+    """FRESH / STALE / UNKNOWN for the last successful run of ``workflow`` on main.
 
-    createdAt (not updatedAt) is used so a re-run of an old run never looks fresh.
+    createdAt (not updatedAt) is used so a re-run of an old run never looks fresh;
+    only runs on ``DEFAULT_BRANCH`` count.
     """
     result: dict[str, Any] = {
         "workflow": workflow,
@@ -249,7 +333,7 @@ def freshness(
         "run_url": None,
     }
     try:
-        at, url = last_run_time(workflow, "success", run)
+        at, url = last_run_time(workflow, "success", run, DEFAULT_BRANCH)
     except Exception as exc:  # gh missing, API error, rate limit, bad JSON
         result.update(state="UNKNOWN", error=type(exc).__name__)
         return result
@@ -315,23 +399,33 @@ def build_observation(
 # -------------------------------------------------------------------------- alert
 
 
+def valid_observation(obs: Any) -> dict[str, Any] | None:
+    """The observation if it is a dict with our schema, else None (all UNKNOWN)."""
+    return obs if isinstance(obs, dict) and obs.get("schema") == SCHEMA else None
+
+
+def _state_of(part: Any) -> str:
+    """A known state from one observation part; anything else is UNKNOWN."""
+    state = _d(part).get("state")
+    return state if isinstance(state, str) and state in KNOWN_STATES else "UNKNOWN"
+
+
 def kind_states(obs: dict[str, Any] | None) -> dict[str, str]:
-    """State per incident kind. A missing observation is UNKNOWN everywhere."""
-    if not isinstance(obs, dict) or obs.get("schema") != SCHEMA:
+    """State per incident kind. A missing or malformed observation is UNKNOWN."""
+    valid = valid_observation(obs)
+    if valid is None:
         return {
             "availability": "UNKNOWN",
             "backup": "UNKNOWN",
             "restore_drill": "UNKNOWN",
         }
     out: dict[str, str] = {}
-    if obs.get("drill"):
+    if valid.get("drill"):
         out["drill"] = "UNKNOWN"
     else:
-        out["availability"] = str(
-            (obs.get("availability") or {}).get("state") or "UNKNOWN"
-        )
+        out["availability"] = _state_of(valid.get("availability"))
     for k in ("backup", "restore_drill"):
-        out[k] = str((obs.get(k) or {}).get("state") or "UNKNOWN")
+        out[k] = _state_of(valid.get(k))
     return out
 
 
@@ -345,22 +439,22 @@ def is_alertable(state: str) -> bool:
 
 def classify_availability(obs: dict[str, Any] | None, failures: int) -> str:
     """Human-readable incident classification from the probe output (M2)."""
-    avail = (obs or {}).get("availability") or {}
-    state = avail.get("state", "UNKNOWN")
-    probe = avail.get("probe") or {}
-    live, ready = probe.get("live") or {}, probe.get("ready") or {}
+    avail = _d(_d(obs).get("availability"))
+    state = _state_of(avail)
+    probe = _d(avail.get("probe"))
+    live, ready = _d(probe.get("live")), _d(probe.get("ready"))
+    # Every value below comes from the production health response: neutralised.
+    lh, rh = neutralize(live.get("http_status")), neutralize(ready.get("http_status"))
     phase = "DOWN" if failures >= 2 else "FIRST_FAILURE"
     if state == "UNAVAILABLE":
         if live.get("http_status") is None and ready.get("http_status") is None:
-            detail = (
-                f"no HTTP answer (live {live.get('error')}, ready {ready.get('error')})"
-            )
+            detail = f"no HTTP answer (live {neutralize(live.get('error'))}, ready {neutralize(ready.get('error'))})"
         else:
-            detail = f"edge 5xx or no answer (live {live.get('http_status')}, ready {ready.get('http_status')})"
+            detail = f"edge 5xx or no answer (live {lh}, ready {rh})"
     elif state == "DEGRADED":
-        detail = f"process live, readiness failing (ready HTTP {ready.get('http_status')}, status {ready.get('status_field')!r})"
+        detail = f"process live, readiness failing (ready HTTP {rh}, status '{neutralize(ready.get('status_field'))}')"
     elif state == "NOT_VERIFIED":
-        detail = f"unexpected answer (live HTTP {live.get('http_status')}, ready HTTP {ready.get('http_status')})"
+        detail = f"unexpected answer (live HTTP {lh}, ready HTTP {rh})"
     else:
         detail = "monitor could not obtain a valid probe result; treated as down (fail-closed)"
     return f"{phase}: {state}: {detail}"
@@ -462,24 +556,28 @@ def decide(
 
 
 def _evidence_lines(obs: dict[str, Any] | None, kind: Kind) -> list[str]:
-    obs = obs or {}
-    lines = [f"- Run: {obs.get('run_url') or os.environ.get('RUN_URL', 'unknown')}"]
+    obs = _d(obs)
+    run_url = obs.get("run_url") or os.environ.get("RUN_URL", "unknown")
+    shown = (
+        run_url
+        if isinstance(run_url, str) and RUN_URL_RE.match(run_url)
+        else neutralize(run_url, 200)
+    )
+    lines = [f"- Run: {shown}"]
     lines.append(
         "- Evidence artifact: `prod-availability-observation-<run_id>-<attempt>` "
         "(observation.json, retained 30 days)"
     )
     if kind.key == "availability":
-        avail = obs.get("availability") or {}
-        lines.append(f"- Probe JSON sha256: `{avail.get('probe_sha256')}`")
+        avail = _d(obs.get("availability"))
+        lines.append(
+            f"- Probe JSON sha256: `{neutralize(avail.get('probe_sha256'), 64)}`"
+        )
         probe = avail.get("probe")
         if probe is not None:
-            lines.append(
-                "```json\n" + json.dumps(probe, sort_keys=True)[:2000] + "\n```"
-            )
+            lines.append("```json\n" + safe_json(probe) + "\n```")
     elif kind.key in ("backup", "restore_drill"):
-        lines.append(
-            "```json\n" + json.dumps(obs.get(kind.key), sort_keys=True) + "\n```"
-        )
+        lines.append("```json\n" + safe_json(obs.get(kind.key)) + "\n```")
     return lines
 
 
@@ -495,7 +593,11 @@ def render_body(
         if kind.key == "availability"
         else cur
     )
+    # The trusted state marker is the FIRST line, before any untrusted text, and
+    # read_issue only accepts a marker on that line.
+    marker = safe_json({**st, "first_seen": first_seen}, limit=512)
     lines = [
+        f"{MARKER_PREFIX}{marker} -->",
         f"Opened by `prod-availability-monitor` ({kind.severity}). One issue per incident kind; "
         "the monitor comments while the condition persists and closes it after recovery.",
         "",
@@ -510,8 +612,6 @@ def render_body(
         "",
         "Evidence (latest run):",
         *_evidence_lines(obs, kind),
-        "",
-        f"<!-- fg-prod-monitor:state {json.dumps({**st, 'first_seen': first_seen}, sort_keys=True)} -->",
     ]
     return "\n".join(lines)
 
@@ -535,16 +635,36 @@ def read_issue(kind: Kind, run: Runner) -> IssueState | None:
     if not rows:
         return None
     row = rows[0]  # oldest open issue is canonical; duplicates are left untouched
-    m = MARKER_RE.search(row.get("body") or "")
-    try:
-        st = json.loads(m.group(1)) if m else {}
-    except ValueError:
-        st = {}
     return IssueState(
         number=int(row["number"]),
         labels={lab.get("name", "") for lab in row.get("labels") or []},
-        state=st if isinstance(st, dict) else {},
+        state=parse_marker(row.get("body") or ""),
     )
+
+
+def parse_marker(body: str) -> dict[str, Any]:
+    """State from the trusted marker on the first body line only; else empty.
+
+    A marker anywhere else (e.g. reflected from the health response) is ignored.
+    Unknown keys, a non-state ``last_state`` or a non-timestamp ``first_seen``
+    reject the whole marker; counters are coerced later by ``decide``.
+    """
+    # Web-UI edits may save CRLF line endings; normalise before the anchored match.
+    text = body.replace("\r\n", "\n") if isinstance(body, str) else ""
+    m = MARKER_RE.match(text)
+    if not m:
+        return {}
+    try:
+        st = json.loads(m.group(1))
+    except ValueError:
+        return {}
+    if not isinstance(st, dict) or not set(st) <= STATE_KEYS:
+        return {}
+    if "last_state" in st and st["last_state"] not in KNOWN_STATES:
+        return {}
+    if "first_seen" in st and _parse_time(st["first_seen"]) is None:
+        return {}
+    return st
 
 
 def ensure_labels(names: list[str], run: Runner) -> None:
@@ -639,10 +759,11 @@ def apply(
 def run_alert(
     obs: dict[str, Any] | None, run: Runner, login: str | None, now: datetime
 ) -> tuple[int, list[dict[str, Any]]]:
+    obs = valid_observation(obs)  # malformed: None, every kind UNKNOWN
     states = kind_states(obs)
-    gap = (obs or {}).get("monitor_gap") or {}
+    gap = _d(_d(obs).get("monitor_gap"))
     gap_note = (
-        f"monitor gap: previous run {gap.get('gap_minutes')} min ago (scheduler delay or skip)"
+        f"monitor gap: previous run {neutralize(gap.get('gap_minutes'), 16)} min ago (scheduler delay or skip)"
         if gap.get("state") == "GAP"
         else None
     )
