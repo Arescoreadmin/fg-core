@@ -31,6 +31,10 @@ from api.db_models_identity import (
     TenantIdentityProvider,
     TenantInvitation,
 )
+from api.identity_administration.routes.admin import (
+    _enforce_existing_membership_ceiling,
+    _enforce_invite_delegation_ceiling,
+)
 from api.identity.store import (
     INVITATION_TRANSITIONS,
     TenantIdentityStore,
@@ -903,8 +907,12 @@ def create_invitation(
             },
         )
     resolve_authoritative_tenant(request, actor_ctx, tenant_id)
+    # Delegation ceiling before any side effect (including the blocked-config
+    # audit event below); platform.admin is exempt.
+    (invite_role,) = _enforce_invite_delegation_ceiling(actor_ctx, [body.role])
     db = _admin_db(tenant_id)
     try:
+        _enforce_existing_membership_ceiling(actor_ctx, db, tenant_id, body.email)
         try:
             policy = require_identity_configured(db, tenant_id)
         except IdentityPolicyError as exc:
@@ -941,7 +949,7 @@ def create_invitation(
                 db,
                 tenant_id=tenant_id,
                 email=body.email,
-                role=body.role,
+                role=invite_role,
                 required_provider=body.required_provider,
                 required_connection_id=body.required_connection_id,
                 created_by_user_id=body.configured_by_user_id,
@@ -964,7 +972,7 @@ def create_invitation(
                 body.identity_type == "service"
                 and flags.get("require_approval_service")
             )
-            or (body.role == "admin" and flags.get("require_approval_admin"))
+            or (invite_role == "admin" and flags.get("require_approval_admin"))
         )
         inv.approval_required = bool(approval_required)
         inv.approval_state = "pending" if approval_required else "not_required"
@@ -1049,6 +1057,12 @@ def resend_invitation(
             )
         resolve_authoritative_tenant(request, actor_ctx, inv.tenant_id)
         set_tenant_context(db, inv.tenant_id)
+        # Delegation ceiling before any side effect: the stored invitation
+        # role and every unbound row acceptance could bind for this email.
+        _enforce_invite_delegation_ceiling(actor_ctx, [inv.role])
+        _enforce_existing_membership_ceiling(
+            actor_ctx, db, inv.tenant_id, inv.email, inv.normalized_email
+        )
         now = _now()
         new_expires_at = now + timedelta(hours=72)
         inv.status = "pending"
