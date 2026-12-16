@@ -13,6 +13,7 @@ from typing import Optional, Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from api.actor_context import ActorContext
@@ -24,7 +25,12 @@ from api.db import get_sessionmaker, set_tenant_context
 from api.db_models import TenantUser
 from api.db_models_identity import TenantInvitation
 from api.identity.store import TenantIdentityStore
+from api.identity.tenant_identity_policy import (
+    IdentityPolicyError,
+    normalize_invite_email,
+)
 from api.identity.workforce_token import generate as generate_workforce_token
+from api.identity_acceptance import _normalize_email as _acceptance_normalize_email
 from api.tenant_admin_authority import assert_role_delegatable
 
 router = APIRouter(
@@ -228,26 +234,65 @@ def _enforce_invite_delegation_ceiling(
     return normalized
 
 
+def _acceptance_binding_emails(email: str, normalized_email: str | None) -> set[str]:
+    """Every ``tenant_users.email`` value acceptance may bind for an invitation.
+
+    Acceptance binds the unbound row whose email equals
+    ``_normalize_email(invitation.normalized_email or invitation.email)``, and
+    ``TenantIdentityStore.create_invitation`` stores ``normalized_email`` as
+    ``normalize_invite_email(email)``. Both canonical normalizations are
+    reused here; no new normalization policy is introduced.
+    """
+    targets = {_acceptance_normalize_email(email)}
+    if normalized_email:
+        targets.add(_acceptance_normalize_email(normalized_email))
+    # Always include the casefold target: a stored ``normalized_email`` from a
+    # legacy writer (strip().lower()) can diverge from it, and a reissued
+    # invitation is written with ``normalize_invite_email(email)``.
+    try:
+        targets.add(_acceptance_normalize_email(normalize_invite_email(email)))
+    except IdentityPolicyError:
+        pass
+    return targets
+
+
 def _enforce_existing_membership_ceiling(
-    actor: ActorContext, db: Session, tenant_id: str, email: str
+    actor: ActorContext,
+    db: Session,
+    tenant_id: str,
+    email: str,
+    normalized_email: str | None = None,
 ) -> None:
-    """Apply the delegation ceiling to an existing unbound membership row.
+    """Apply the delegation ceiling to existing unbound membership rows.
 
     Invitation acceptance (api/identity_acceptance.py) binds the existing
     unbound ``tenant_users`` row and never rewrites its role, so that row's
     role — not the invitation label — becomes the effective authority. A
     non-platform actor must not issue a usable invitation for a row whose
     role is outside the ceiling. Platform admins are not bound by it.
+
+    ``(tenant_id, email)`` uniqueness is case-sensitive, so several rows may
+    differ only by letter case or surrounding whitespace. Every unbound row
+    in the tenant whose email matches the acceptance-normalized email is
+    checked, not only an exact-case match.
     """
     if actor.has_permission("platform.admin"):
         return
-    user = (
+    targets = _acceptance_binding_emails(email, normalized_email)
+    users = (
         db.query(TenantUser)
-        .filter(TenantUser.tenant_id == tenant_id, TenantUser.email == email.strip())
-        .first()
+        .filter(
+            TenantUser.tenant_id == tenant_id,
+            or_(
+                TenantUser.email.in_(targets),
+                func.lower(func.trim(TenantUser.email)).in_(targets),
+            ),
+        )
+        .all()
     )
-    if user is not None and user.identity_binding_status != "bound":
-        assert_role_delegatable(user.role)
+    for user in users:
+        if user.identity_binding_status != "bound":
+            assert_role_delegatable(user.role)
 
 
 def _precheck_existing_membership_ceiling(
@@ -678,7 +723,9 @@ def reissue_invitation(
             (reissued_role,) = _enforce_invite_delegation_ceiling(actor, [old.role])
             # Acceptance binds the existing unbound row; its role must also
             # be within the ceiling.
-            _enforce_existing_membership_ceiling(actor, db, tenant_id, old.email)
+            _enforce_existing_membership_ceiling(
+                actor, db, tenant_id, old.email, old.normalized_email
+            )
             old.status = "revoked"
             old.revoked_at = datetime.now(timezone.utc)
             old.revoked_by_user_id = actor.subject
