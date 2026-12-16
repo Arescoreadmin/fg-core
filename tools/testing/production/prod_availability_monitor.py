@@ -121,7 +121,8 @@ UNTRUSTED_MAX = 120
 # The monitor's own run link (RUN_URL from the workflow). Only an exact GitHub
 # Actions run URL is emitted verbatim (clickable); anything else is neutralised.
 RUN_URL_RE = re.compile(
-    r"\Ahttps://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/actions/runs/\d+(?:/attempts/\d+)?\Z"
+    r"\Ahttps://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/actions/runs/\d+(?:/attempts/\d+)?\Z",
+    re.ASCII,  # \d must not match non-ASCII (e.g. Arabic-Indic) digits
 )
 LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 RUNBOOKS = (

@@ -902,6 +902,11 @@ def test_run_url_is_emitted_verbatim_and_clickable(url):
         "https://evil.example/x",
         "https://github.com/o/r/actions/runs/1)[x](y",
         "https://github.com/o/r/actions/runs/1\n[x](y)",
+        "https://github.com/o/r/actions/runs/1\n",
+        "[x](https://e.example) https://github.com/o/r/actions/runs/1",
+        "https://github.com/o/r)[x](y/actions/runs/1",
+        "https://github.com/o)[x](y/r/actions/runs/1",
+        "https://github.com/o/r/actions/runs/\u0661",  # Unicode digit run id
     ],
 )
 def test_non_run_url_is_still_neutralized(bad):
