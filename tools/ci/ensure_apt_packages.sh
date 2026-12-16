@@ -112,38 +112,63 @@ APT_SCOPE=(
 )
 
 # Print only the verified official entries of one source file: deb822 stanzas
-# or one-line entries whose Signed-By is the Ubuntu archive keyring, or which
-# have no Signed-By and use only recognised official archive URIs.
+# or one-line entries whose single Signed-By value is the Ubuntu archive
+# keyring, or which have no Signed-By and use only recognised official archive
+# URIs (apt then verifies them against its configured trusted keys). Entries
+# with signature-relaxing options, embedded (multi-line) keys, multiple
+# Signed-By values or malformed fields are dropped.
 official_entries() {
   local f="$1" fmt=list
   case "$f" in *.sources) fmt=deb822 ;; esac
   awk -v fmt="$fmt" -v uris="$official_uris" -v k1="$KEYRING" -v k2="$UBUNTU_KEYRING" '
-    BEGIN { nu = split(uris, u, " "); for (i = 1; i <= nu; i++) known[u[i]] = 1; keys[k1] = 1; keys[k2] = 1 }
     function norm(x) { sub(/\/$/, "", x); return x }
-    function flush() {
-      if (nlines && nuri && ((has_sb && sb_ok) || (!has_sb && all_known))) {
+    function reset() { nlines = 0; nuri = 0; n_sb = 0; sb_ok = 0; all_known = 1; reject = 0; field = "" }
+    function check_uris(from,   i) { for (i = from; i <= NF; i++) { nuri++; if (!(norm($i) in known)) all_known = 0 } }
+    function flush(   i) {
+      if (nlines && nuri && !reject && ((n_sb == 1 && sb_ok) || (n_sb == 0 && all_known))) {
         if (printed) print ""
         for (i = 1; i <= nlines; i++) print lines[i]
         printed = 1
       }
-      nlines = 0; nuri = 0; has_sb = 0; sb_ok = 0; all_known = 1
+      reset()
+    }
+    BEGIN {
+      nu = split(uris, u, " "); for (i = 1; i <= nu; i++) known[u[i]] = 1
+      keys[k1] = 1; keys[k2] = 1
+      relax = "^(trusted|allow-(insecure|weak|downgrade-to-insecure))$"
+      reset()
     }
     fmt == "deb822" && /^[ \t]*$/ { flush(); next }
     fmt == "deb822" && /^[ \t]*#/ { next }
+    fmt == "deb822" && /^[ \t]/ {
+      # Continuation line: belongs to the previous field.
+      lines[++nlines] = $0
+      if (field == "uris") check_uris(1)
+      else if (field == "signed-by" || field == "") reject = 1
+      next
+    }
     fmt == "deb822" {
       lines[++nlines] = $0
-      key = tolower($1)
-      if (key == "uris:") for (i = 2; i <= NF; i++) { nuri++; if (!(norm($i) in known)) all_known = 0 }
-      if (key == "signed-by:") { has_sb = 1; if (NF >= 2 && ($2 in keys)) sb_ok = 1 }
+      if (!match($0, /^[^:]+:/)) { reject = 1; field = ""; next }
+      field = tolower(substr($0, 1, RLENGTH - 1)); gsub(/[ \t]/, "", field)
+      rest = substr($0, RLENGTH + 1); nv = split(rest, v, /[ \t]+/); if (nv && v[1] == "") { for (i = 1; i < nv; i++) v[i] = v[i + 1]; nv-- }
+      if (field ~ relax) reject = 1
+      if (field == "uris") for (i = 1; i <= nv; i++) { nuri++; if (!(norm(v[i]) in known)) all_known = 0 }
+      if (field == "signed-by") { n_sb++; sb_ok = (nv == 1 && (v[1] in keys)) }
       next
     }
     /^[ \t]*deb(-src)?[ \t]/ {
       line = $0; opts = ""
       if (match(line, /\[[^]]*\]/)) { opts = substr(line, RSTART + 1, RLENGTH - 2); sub(/\[[^]]*\]/, "", line) }
       n = split(line, w, /[ \t]+/); if (w[1] == "") { for (i = 1; i < n; i++) w[i] = w[i + 1]; n-- }
-      sb = 0; ok = 0; no = split(opts, o, /[ \t]+/)
-      for (i = 1; i <= no; i++) if (o[i] ~ /^signed-by=/) { sb = 1; v = o[i]; sub(/^signed-by=/, "", v); if (v in keys) ok = 1 }
-      if ((sb && ok) || (!sb && (norm(w[2]) in known))) print $0
+      sb = 0; ok = 0; bad = 0; no = split(opts, o, /[ \t]+/)
+      for (i = 1; i <= no; i++) {
+        if (o[i] == "") continue
+        k = tolower(o[i]); sub(/[+-]?=.*/, "", k)
+        if (k ~ relax) bad = 1
+        if (k == "signed-by") { sb++; val = o[i]; sub(/^[^=]*=/, "", val); ok = (val !~ /,/ && (val in keys)) }
+      }
+      if (!bad && ((sb == 1 && ok) || (sb == 0 && (norm(w[2]) in known)))) print $0
     }
     END { if (fmt == "deb822") flush() }
   ' "$f"

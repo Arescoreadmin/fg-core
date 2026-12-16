@@ -27631,5 +27631,11 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - the added source is part of the second refresh;
   - entry filtering.
   - Seven source mutations were each caught; tests also pass with `mawk` as `awk`.
-- **Limits:** the synthetic stubs do not prove apt behaviour on a real runner. Remote proof needs a CI run on an affected image.
+- **Review V1 corrections (HOLD, 9.460):**
+  - F1: per-stanza state is now initialised in `BEGIN`. The first deb822 stanza without `Signed-By` used to be dropped, which masked the mixed-URI test.
+  - F2: URIs on continuation lines are checked, and a multi-line `Signed-By` (embedded key) is rejected.
+  - F3/F4: `trusted`, `allow-insecure`, `allow-weak` and `allow-downgrade-to-insecure` are rejected in both formats. `Signed-By` must be a single value, one field or one option, in the allowed keys.
+  - F5: records corrected.
+  - Tests now number 53. Reviewer mutation M11 (URI allowlist removed) and removal of the F1 initialisation are both caught.
+- **Limits:** official-URI entries without `Signed-By` are verified by apt against its configured trusted keys, not exclusively the Ubuntu archive keyring. Runner proof: run 49715838732 (scoped path ran 15 times, 0 `packages.microsoft.com` fetches).
 - **Not changed:** the workflows that call the script, package lists, the archive-repair path, PostgreSQL steps, release workflows.

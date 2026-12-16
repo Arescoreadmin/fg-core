@@ -584,13 +584,16 @@ def test_scope_keeps_only_verified_official_entries(runner: Runner) -> None:
         "deb [ arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg ] "
         "http://mirror.example/ubuntu resolute-updates main\n"
     )
+    # The official stanza without Signed-By is first in its file (it must be
+    # kept); the mixed-URI stanza is not first, so it is excluded on its own
+    # merits.
     (runner.sources / "mixed.sources").write_text(
-        "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu http://evil.example/ubuntu\n"
-        "Suites: resolute-mixed\nComponents: main\n\n"
+        "Types: deb\nURIs: http://security.ubuntu.com/ubuntu\n"
+        "Suites: resolute-security\nComponents: main universe\n\n"
         "Types: deb\nURIs: https://ppa.launchpadcontent.net/x/y/ubuntu\n"
         "Suites: resolute-ppa\nComponents: main\nSigned-By: /etc/apt/keyrings/ppa.gpg\n\n"
-        "Types: deb\nURIs: http://security.ubuntu.com/ubuntu\n"
-        "Suites: resolute-security\nComponents: main universe\n"
+        "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu http://evil.example/ubuntu\n"
+        "Suites: resolute-mixed\nComponents: main\n"
     )
     r = runner.run(["curl"])
     assert r.returncode == 0, r.stderr
@@ -605,3 +608,100 @@ def test_scope_keeps_only_verified_official_entries(runner: Runner) -> None:
         "Suites: resolute-security",
         "Components: main universe",
     ]
+
+
+def test_first_official_stanza_without_signed_by_is_kept(runner: Runner) -> None:
+    stanza = (
+        "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\n"
+        "Suites: resolute\nComponents: main universe"
+    )
+    (runner.sources / "ubuntu.sources").write_text(stanza + "\n")
+    r = runner.run()
+    assert r.returncode == 0, r.stderr
+    assert runner.scope_seen()[0].splitlines() == stanza.splitlines()
+    assert not runner.fg_source.exists()
+
+
+UBUNTU_KEY = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
+KEPT_STANZA = (
+    "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\n"
+    "Suites: resolute-ok\nComponents: main"
+)
+
+
+@pytest.mark.parametrize(
+    "stanza",
+    [
+        pytest.param(
+            "URIs: http://archive.ubuntu.com/ubuntu\n http://evil.example/ubuntu\n",
+            id="continuation-uri",
+        ),
+        pytest.param(
+            "URIs: http://archive.ubuntu.com/ubuntu\nSigned-By:\n"
+            " -----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n xsBNBF\n"
+            " -----END PGP PUBLIC KEY BLOCK-----\n",
+            id="embedded-key",
+        ),
+        pytest.param(
+            f"URIs: http://evil.example/ubuntu\nSigned-By: {UBUNTU_KEY}\n"
+            " /etc/apt/keyrings/evil.gpg\n",
+            id="signed-by-continuation",
+        ),
+        pytest.param(
+            f"URIs: http://evil.example/ubuntu\nSigned-By: {UBUNTU_KEY} /etc/apt/keyrings/evil.gpg\n",
+            id="multi-value-signed-by",
+        ),
+        pytest.param(
+            "URIs: http://evil.example/ubuntu\nSigned-By: /etc/apt/keyrings/evil.gpg\n"
+            f"Signed-By: {UBUNTU_KEY}\n",
+            id="duplicate-signed-by",
+        ),
+        pytest.param(
+            "URIs: http://archive.ubuntu.com/ubuntu\nTrusted: yes\n", id="trusted"
+        ),
+        pytest.param(
+            f"URIs: http://archive.ubuntu.com/ubuntu\nSigned-By: {UBUNTU_KEY}\ntrusted: yes\n",
+            id="trusted-lowercase-signed",
+        ),
+        pytest.param(
+            "URIs: http://archive.ubuntu.com/ubuntu\nAllow-Insecure: yes\n",
+            id="allow-insecure",
+        ),
+        pytest.param(
+            "URIs: http://archive.ubuntu.com/ubuntu\nALLOW-WEAK: yes\n", id="allow-weak"
+        ),
+        pytest.param(
+            "URIs: http://archive.ubuntu.com/ubuntu\nAllow-Downgrade-To-Insecure: yes\n",
+            id="allow-downgrade",
+        ),
+    ],
+)
+def test_unsafe_deb822_stanza_is_excluded(runner: Runner, stanza: str) -> None:
+    (runner.sources / "ubuntu.sources").write_text(
+        KEPT_STANZA
+        + "\n\nTypes: deb\nSuites: resolute-bad\nComponents: main\n"
+        + stanza
+    )
+    r = runner.run(["curl"])
+    assert r.returncode == 0, r.stderr
+    assert runner.scope_seen()[0].splitlines() == KEPT_STANZA.splitlines()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "deb [trusted=yes] http://archive.ubuntu.com/ubuntu resolute-bad main",
+        "deb [Trusted=yes] http://archive.ubuntu.com/ubuntu resolute-bad main",
+        f"deb [allow-insecure=yes signed-by={UBUNTU_KEY}] http://evil.example/ubuntu resolute-bad main",
+        "deb [allow-weak=yes] http://archive.ubuntu.com/ubuntu resolute-bad main",
+        "deb [allow-downgrade-to-insecure=yes] http://archive.ubuntu.com/ubuntu resolute-bad main",
+        f"deb [signed-by={UBUNTU_KEY},/etc/apt/keyrings/evil.gpg] http://evil.example/ubuntu resolute-bad main",
+        f"deb [signed-by=/etc/apt/keyrings/evil.gpg signed-by={UBUNTU_KEY}] http://evil.example/ubuntu resolute-bad main",
+    ],
+)
+def test_unsafe_one_line_entry_is_excluded(runner: Runner, line: str) -> None:
+    kept = "deb http://archive.ubuntu.com/ubuntu resolute main universe"
+    (runner.tmp / "sources.list").write_text(f"{line}\n{kept}\n")
+    r = runner.run(["curl"])
+    assert r.returncode == 0, r.stderr
+    assert runner.scope_seen()[0].splitlines() == [kept]
