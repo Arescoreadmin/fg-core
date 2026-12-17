@@ -863,10 +863,22 @@ NIGHTLY_TIMEOUT_ON = $(filter-out 0,$(NIGHTLY_TEST_TIMEOUT_SECONDS))
 NIGHTLY_TIMEOUT_ENV = $(if $(NIGHTLY_TIMEOUT_ON),PYTHONPATH=.)
 NIGHTLY_TIMEOUT_ARGS = $(if $(NIGHTLY_TIMEOUT_ON),-p tools.testing.harness.pytest_per_test_timeout --fg-per-test-timeout=$(NIGHTLY_TEST_TIMEOUT_SECONDS))
 
+# FG-CI-SECURITY-LANE-CAPACITY-001: run the same inventory as N process-isolated
+# shards (tools/ci/run_security_shards.py: resource-checked concurrency,
+# collected-ID set equality, node-ID skip allowlist, merged junit at the same
+# path). FG_SECURITY_SHARDS=1 runs the original single-process command unchanged.
+FG_SECURITY_SHARDS ?= 3
+
 fg-security-pytest: venv _require-pytest-venv
 	@mkdir -p $(JUNIT_DIR)
-	@FG_ENV=test $(NIGHTLY_TIMEOUT_ENV) $(PYTEST_ENV) $(PYTEST) -q tests/security -m "not slow" --durations=25 \
-		$(NIGHTLY_TIMEOUT_ARGS) --junitxml $(JUNIT_DIR)/fg-security.xml
+	@if [ "$(FG_SECURITY_SHARDS)" = "1" ]; then \
+	FG_ENV=test $(NIGHTLY_TIMEOUT_ENV) $(PYTEST_ENV) $(PYTEST) -q tests/security -m "not slow" --durations=25 \
+		$(NIGHTLY_TIMEOUT_ARGS) --junitxml $(JUNIT_DIR)/fg-security.xml; \
+	else \
+	FG_ENV=test $(NIGHTLY_TIMEOUT_ENV) $(PYTEST_ENV) $(PY) tools/ci/run_security_shards.py \
+		--shards "$(FG_SECURITY_SHARDS)" --root tests/security --marker "not slow" --pytest-cmd $(PYTEST) \
+		-- --durations=25 $(NIGHTLY_TIMEOUT_ARGS) --junitxml $(JUNIT_DIR)/fg-security.xml; \
+	fi
 
 fg-full-pytest: venv _require-pytest-venv
 	@mkdir -p $(JUNIT_DIR)
