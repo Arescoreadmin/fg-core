@@ -67,7 +67,7 @@ def _reset_singletons() -> None:
 
 
 @pytest.fixture
-def app(build_app, monkeypatch):
+def app(build_app, module_app_cache, monkeypatch):
     import api.ratelimit as ratelimit
 
     monkeypatch.setenv("FG_AUTH0_DOMAIN", "test.auth0.example.com")
@@ -79,7 +79,11 @@ def app(build_app, monkeypatch):
     monkeypatch.setenv("FG_RL_ENABLED", "1")
     monkeypatch.setenv("FG_RL_BACKEND", "memory")
     monkeypatch.setattr(ratelimit, "_memory_limiter", ratelimit.MemoryRateLimiter())
-    return build_app(auth_enabled=True, api_key="")
+    # One built app per module (#918 opt-in reuse, tests/conftest.py
+    # _reuse_or_build_app): the reuse key covers every FG_* variable set above;
+    # each test still gets a fresh database, cleared dependency overrides,
+    # a rebuilt middleware stack and a restored app.state.
+    return build_app(auth_enabled=True, api_key="", reuse_from=module_app_cache)
 
 
 @pytest.fixture
@@ -1058,3 +1062,40 @@ class TestAtomicity:
         with _plain_client(app) as c:
             assert _accept(c, raw).status_code == 404
         assert _binding(engine, t) == "unbound"
+
+
+# ---------------------------------------------------------------------------
+# Reuse isolation (#918): nothing set in one test is visible in the next
+# ---------------------------------------------------------------------------
+
+_LEAK: dict[str, Any] = {}
+
+
+class TestReuseIsolation:
+    def test_a_leaves_override_state_and_limiter_bucket(self, app) -> None:
+        from api.auth_dispatch import get_actor_context
+        from api.ratelimit import check_rate_limit_key
+
+        def _sentinel() -> ActorContext:  # pragma: no cover - never resolved
+            raise AssertionError("leaked override")
+
+        _LEAK["app_id"] = id(app)
+        _LEAK["override"] = _sentinel
+        app.dependency_overrides[get_actor_context] = _sentinel
+        app.state.iaa_leak_probe = True
+        assert check_rate_limit_key("iaa-leak-probe", 1.0 / 60, 1.0)[0] is True
+        assert check_rate_limit_key("iaa-leak-probe", 1.0 / 60, 1.0)[0] is False
+
+    def test_b_sees_no_override_state_or_limiter_bucket(self, app) -> None:
+        from api.auth_dispatch import get_actor_context
+        from api.ratelimit import check_rate_limit_key
+
+        if "app_id" in _LEAK:
+            # Same app object (reuse is active), yet nothing carried over.
+            assert id(app) == _LEAK["app_id"]
+            assert (
+                app.dependency_overrides.get(get_actor_context) is not _LEAK["override"]
+            )
+        assert not hasattr(app.state, "iaa_leak_probe")
+        assert app.middleware_stack is None
+        assert check_rate_limit_key("iaa-leak-probe", 1.0 / 60, 1.0)[0] is True
