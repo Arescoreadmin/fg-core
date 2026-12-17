@@ -598,8 +598,11 @@ def test_invitation_lineage_references_policy_provider_and_approver(db) -> None:
     db.commit()
     assert invitation.identity_policy_config_id == config.id
     assert invitation.required_provider_record_id == provider.id
-    assert invitation.approved_by_user_id == "approver-1"
-    assert invitation.approved_at is not None
+    # Acceptance is not an approval: approver fields are untouched
+    # (FG-C1-INVITATION-APPROVAL-AUTHORITY-REPAIR-001).
+    assert invitation.approved_by_user_id is None
+    assert invitation.approved_at is None
+    assert invitation.accepted_at is not None
     event = (
         db.query(TenantIdentityAuditEvent)
         .filter(TenantIdentityAuditEvent.event_type == "tenant.invite.binding_pending")

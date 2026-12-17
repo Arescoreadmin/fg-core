@@ -15,7 +15,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from api.actor_context import ActorContext
@@ -34,6 +34,12 @@ from api.db_models_identity import (
 from api.identity_administration.routes.admin import (
     _enforce_existing_membership_ceiling,
     _enforce_invite_delegation_ceiling,
+)
+from api.identity.invitation_approval import (
+    approval_actor,
+    assert_invitation_approvable,
+    assert_within_decision_ceiling,
+    policy_requires_approval,
 )
 from api.identity.store import (
     INVITATION_TRANSITIONS,
@@ -952,7 +958,9 @@ def create_invitation(
                 role=invite_role,
                 required_provider=body.required_provider,
                 required_connection_id=body.required_connection_id,
-                created_by_user_id=body.configured_by_user_id,
+                # Creator is the authenticated actor (separation of duties at
+                # approval depends on it); the body field is not authority.
+                created_by_user_id=actor_ctx.subject,
                 expires_at=_now() + timedelta(hours=72),
                 identity_mode_at_invite=policy.identity_mode,
                 identity_policy_config_id=config.id,
@@ -962,17 +970,8 @@ def create_invitation(
         inv.identity_type = body.identity_type
 
         # Auto-require approval based on tenant capability_flags
-        flags = config.capability_flags or {}
-        approval_required = (
-            (
-                body.identity_type in {"agent", "system", "workload"}
-                and flags.get("require_approval_non_human")
-            )
-            or (
-                body.identity_type == "service"
-                and flags.get("require_approval_service")
-            )
-            or (invite_role == "admin" and flags.get("require_approval_admin"))
+        approval_required = policy_requires_approval(
+            config.capability_flags or {}, body.identity_type, invite_role
         )
         inv.approval_required = bool(approval_required)
         inv.approval_state = "pending" if approval_required else "not_required"
@@ -1063,6 +1062,15 @@ def resend_invitation(
         _enforce_existing_membership_ceiling(
             actor_ctx, db, inv.tenant_id, inv.email, inv.normalized_email
         )
+        # A rejected approval is terminal; resend must not re-open it.
+        if inv.approval_state == "rejected":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "INVITE_APPROVAL_REJECTED",
+                    "message": "Invitation approval was rejected.",
+                },
+            )
         now = _now()
         new_expires_at = now + timedelta(hours=72)
         inv.status = "pending"
@@ -2263,21 +2271,82 @@ def get_policy_violations(
 # ── Gap 2: Identity Approval Workflows ───────────────────────────────────────
 
 
-def _admin_db_by_invitation(invitation_id: str) -> Session | None:
-    """Open an admin session for the tenant that owns this invitation."""
-    tmp_db = get_sessionmaker()()
-    try:
-        row = tmp_db.execute(
-            text("SELECT tenant_id FROM tenant_invitations WHERE id=:id"),
-            {"id": invitation_id},
-        ).fetchone()
-    finally:
-        tmp_db.close()
-    if row is None:
+def _locked_invitation_in_tenant(
+    tenant_id: str, invitation_id: str
+) -> tuple[Session, TenantInvitation]:
+    """Tenant-first, row-locked invitation lookup for approval decisions.
+
+    The caller resolves the authoritative tenant (key binding + actor session)
+    before any read; the RLS context is set and the row is selected with a
+    tenant predicate under ``FOR UPDATE``. Another tenant's invitation and a
+    missing one are the same 404, so the lookup is not an existence oracle.
+    """
+    db = _admin_db(tenant_id)
+    inv = (
+        db.query(TenantInvitation)
+        .filter(
+            TenantInvitation.id == invitation_id,
+            TenantInvitation.tenant_id == tenant_id,
+        )
+        .with_for_update()
+        .first()
+    )
+    if inv is None:
+        db.close()
+        raise HTTPException(status_code=404, detail="Invitation not found")
+    return db, inv
+
+
+def _approval_conflict(message: str) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={"code": "APPROVAL_TRANSITION_INVALID", "message": message},
+    )
+
+
+def _compare_and_set_approval(
+    db: Session, inv: TenantInvitation, from_states: set[str], values: dict[str, Any]
+) -> None:
+    """Conditional approval transition (race-safe without relying on locks).
+
+    Applies only while the invitation is still ``status='pending'`` in one of
+    ``from_states``; a concurrent decision that committed first makes this a
+    409 with no write.
+    """
+    result = db.execute(
+        update(TenantInvitation)
+        .where(
+            TenantInvitation.id == inv.id,
+            TenantInvitation.tenant_id == inv.tenant_id,
+            TenantInvitation.status == "pending",
+            TenantInvitation.approval_state.in_(sorted(from_states)),
+        )
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    if getattr(result, "rowcount", 0) != 1:
+        db.rollback()
+        raise _approval_conflict("Invitation changed concurrently")
+    db.refresh(inv)
+
+
+def _approval_details(
+    inv: TenantInvitation, previous_state: str, new_state: str, decision: str
+) -> dict[str, Any]:
+    return {
+        "previous_state": previous_state,
+        "new_state": new_state,
+        "decision": decision,
+        "role": inv.role,
+        "identity_type": inv.identity_type,
+        "invitation_status": inv.status,
+    }
+
+
+def _as_aware(value: datetime | None) -> datetime | None:
+    if value is None:
         return None
-    db = get_sessionmaker()()
-    set_tenant_context(db, row[0])
-    return db
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
 @router.post(
@@ -2290,32 +2359,43 @@ def request_approval(
     body: ApprovalActionBody,
     actor_ctx: ActorContext = Depends(require_permission("user.invite")),
 ) -> dict[str, Any]:
-    db = _admin_db_by_invitation(invitation_id)
-    if db is None:
-        raise HTTPException(status_code=404, detail="Invitation not found")
+    """Raise an invitation's requirement to approval-pending.
+
+    Allowed only for a live (``status='pending'``) invitation whose approval
+    state is ``not_required`` (``pending`` is an idempotent no-op). It can
+    never re-open a rejected decision or discard an approval.
+    """
+    actor = approval_actor(actor_ctx, body.approver_user_id)
+    # No route tenant: the key binding / actor session is the authority ("" is
+    # treated by bind_tenant_id as "none requested").
+    tenant_id = resolve_authoritative_tenant(
+        request, actor_ctx, actor_ctx.tenant_id or ""
+    )
+    db, inv = _locked_invitation_in_tenant(tenant_id, invitation_id)
     try:
-        inv = (
-            db.query(TenantInvitation)
-            .filter(TenantInvitation.id == invitation_id)
-            .first()
-        )
-        if inv is None:
-            raise HTTPException(status_code=404, detail="Invitation not found")
-        resolve_authoritative_tenant(request, actor_ctx, inv.tenant_id)
-        inv.approval_required = True
-        inv.approval_state = "pending"
+        previous = inv.approval_state
+        if inv.status != "pending" or previous not in {"not_required", "pending"}:
+            raise _approval_conflict(
+                f"Cannot request approval: approval_state is '{previous}'"
+            )
+        values: dict[str, Any] = {
+            "approval_required": True,
+            "approval_state": "pending",
+            "updated_at": _now(),
+        }
         if body.reason:
-            inv.approval_reason = body.reason
-        db.commit()
+            values["approval_reason"] = body.reason
+        _compare_and_set_approval(db, inv, {previous}, values)
         emit_identity_audit_event(
             db,
             tenant_id=inv.tenant_id,
             event_type="tenant.invite.approval_requested",
-            actor_user_id=body.approver_user_id,
+            actor_user_id=actor,
             affected_email=inv.email,
             invitation_id=inv.id,
             reason_code="approval_requested",
             identity_type=inv.identity_type,
+            details=_approval_details(inv, previous, "pending", "requested"),
         )
         db.commit()
         return {"invitation_id": invitation_id, "approval_state": "pending"}
@@ -2333,51 +2413,62 @@ def approve_invitation(
     body: ApprovalActionBody,
     actor_ctx: ActorContext = Depends(require_permission("user.invite")),
 ) -> dict[str, Any]:
-    db = _admin_db_by_invitation(invitation_id)
-    if db is None:
-        raise HTTPException(status_code=404, detail="Invitation not found")
+    """Approve a live, approval-pending invitation.
+
+    The approver is the authenticated actor. Tenant actors are bound by the
+    canonical delegation ceiling (invitation role and bindable membership
+    row) and cannot approve an invitation they created; ``platform.admin`` is
+    exempt from both but not from the state machine.
+    """
+    actor = approval_actor(actor_ctx, body.approver_user_id)
+    # No route tenant: the key binding / actor session is the authority ("" is
+    # treated by bind_tenant_id as "none requested").
+    tenant_id = resolve_authoritative_tenant(
+        request, actor_ctx, actor_ctx.tenant_id or ""
+    )
+    db, inv = _locked_invitation_in_tenant(tenant_id, invitation_id)
     try:
-        inv = (
-            db.query(TenantInvitation)
-            .filter(TenantInvitation.id == invitation_id)
-            .first()
-        )
-        if inv is None:
-            raise HTTPException(status_code=404, detail="Invitation not found")
-        resolve_authoritative_tenant(request, actor_ctx, inv.tenant_id)
-        current_state = getattr(inv, "approval_state", "not_required")
-        if current_state not in {"pending", "not_required"}:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Cannot approve: approval_state is '{current_state}'",
+        if inv.approval_state != "pending":
+            raise _approval_conflict(
+                f"Cannot approve: approval_state is '{inv.approval_state}'"
             )
-        if inv.status in {"revoked", "expired"}:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Cannot approve: invitation status is '{inv.status}'",
+        if inv.status != "pending":
+            raise _approval_conflict(
+                f"Cannot approve: invitation status is '{inv.status}'"
             )
-        inv.approval_state = "approved"
-        inv.approved_by_user_id = body.approver_user_id
-        inv.approved_at = _now()
+        expires_at = _as_aware(inv.expires_at)
+        if expires_at is None or expires_at <= _now():
+            raise _approval_conflict("Cannot approve: invitation has expired")
+        assert_invitation_approvable(actor_ctx, db, inv)
+        now = _now()
+        values: dict[str, Any] = {
+            "approval_required": True,
+            "approval_state": "approved",
+            "approved_by_user_id": actor,
+            "approved_at": now,
+            "updated_at": now,
+        }
         if body.reason:
-            inv.approval_reason = body.reason
-        db.commit()
+            values["approval_reason"] = body.reason
+        _compare_and_set_approval(db, inv, {"pending"}, values)
         emit_identity_audit_event(
             db,
             tenant_id=inv.tenant_id,
             event_type="tenant.invite.approved",
-            actor_user_id=body.approver_user_id,
+            actor_user_id=actor,
             affected_email=inv.email,
             invitation_id=inv.id,
             reason_code="approved",
             identity_type=inv.identity_type,
+            details=_approval_details(inv, "pending", "approved", "approved"),
         )
+        approved_at = _ts(inv.approved_at)
         db.commit()
         return {
             "invitation_id": invitation_id,
             "approval_state": "approved",
-            "approved_by_user_id": body.approver_user_id,
-            "approved_at": _ts(inv.approved_at),
+            "approved_by_user_id": actor,
+            "approved_at": approved_at,
         }
     finally:
         db.close()
@@ -2393,42 +2484,53 @@ def reject_approval(
     body: ApprovalActionBody,
     actor_ctx: ActorContext = Depends(require_permission("user.invite")),
 ) -> dict[str, Any]:
-    db = _admin_db_by_invitation(invitation_id)
-    if db is None:
-        raise HTTPException(status_code=404, detail="Invitation not found")
+    """Reject a pending or approved decision on a live invitation.
+
+    Rejection is terminal: in the same transaction the invitation is revoked
+    (attributed to the actor) and its acceptance token is cleared. Tenant
+    actors are bound by the canonical delegation ceiling.
+    """
+    actor = approval_actor(actor_ctx, body.approver_user_id)
+    # No route tenant: the key binding / actor session is the authority ("" is
+    # treated by bind_tenant_id as "none requested").
+    tenant_id = resolve_authoritative_tenant(
+        request, actor_ctx, actor_ctx.tenant_id or ""
+    )
+    db, inv = _locked_invitation_in_tenant(tenant_id, invitation_id)
     try:
-        inv = (
-            db.query(TenantInvitation)
-            .filter(TenantInvitation.id == invitation_id)
-            .first()
-        )
-        if inv is None:
-            raise HTTPException(status_code=404, detail="Invitation not found")
-        resolve_authoritative_tenant(request, actor_ctx, inv.tenant_id)
-        current_state = getattr(inv, "approval_state", "not_required")
-        if current_state == "rejected":
-            raise HTTPException(
-                status_code=409,
-                detail="Cannot reject: approval is already rejected",
+        previous = inv.approval_state
+        if previous not in {"pending", "approved"}:
+            raise _approval_conflict(f"Cannot reject: approval_state is '{previous}'")
+        if inv.status != "pending":
+            raise _approval_conflict(
+                f"Cannot reject: invitation status is '{inv.status}'"
             )
-        if inv.status in {"revoked", "expired"}:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Cannot reject: invitation status is '{inv.status}'",
-            )
-        inv.approval_state = "rejected"
+        assert_within_decision_ceiling(actor_ctx, db, inv)
+        values: dict[str, Any] = {
+            "approval_state": "rejected",
+            "acceptance_token_hash": None,
+            "updated_at": _now(),
+        }
         if body.reason:
-            inv.approval_reason = body.reason
-        db.commit()
+            values["approval_reason"] = body.reason
+        _compare_and_set_approval(db, inv, {previous}, values)
         emit_identity_audit_event(
             db,
             tenant_id=inv.tenant_id,
             event_type="tenant.invite.approval_rejected",
-            actor_user_id=body.approver_user_id,
+            actor_user_id=actor,
             affected_email=inv.email,
             invitation_id=inv.id,
             reason_code=body.reason or "rejected",
             identity_type=inv.identity_type,
+            details=_approval_details(inv, previous, "rejected", "rejected"),
+        )
+        _store.transition_invitation(
+            db,
+            inv,
+            to_status="revoked",
+            actor_user_id=actor,
+            reason_code="approval_rejected",
         )
         db.commit()
         return {

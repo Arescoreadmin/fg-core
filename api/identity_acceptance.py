@@ -18,7 +18,8 @@ from sqlalchemy import text as _sql
 
 from api.admin import require_internal_admin_gateway
 from api.db import get_sessionmaker, set_tenant_context
-from api.db_models_identity import TenantInvitation
+from api.db_models_identity import TenantIdentityConfig, TenantInvitation
+from api.identity.invitation_approval import assert_acceptance_approved
 from api.identity.store import TenantIdentityStore, emit_identity_audit_event
 from api.identity.workforce_token import fingerprint_for, generate as _gen_token
 from api.notifications.email import (
@@ -274,6 +275,18 @@ def accept_invitation(
                 status_code=403, detail={"code": "TENANT_NOT_AVAILABLE"}
             )
 
+        # Approval gate, read under the row lock and before any write: an
+        # invitation that requires approval (stored state or current tenant
+        # policy) activates only once approved with attribution.
+        config = (
+            db.query(TenantIdentityConfig)
+            .filter(TenantIdentityConfig.tenant_id == inv.tenant_id)
+            .first()
+        )
+        assert_acceptance_approved(
+            inv, (config.capability_flags if config is not None else None) or {}
+        )
+
         # --- Begin canonical authority sequence (single transaction) ---
 
         # Step 1: auth_started
@@ -487,7 +500,8 @@ def request_resend(token: str) -> dict:
         is_still_resendable = inv.status == "expired" or (
             inv.status == "pending" and inv_expires is not None and inv_expires < now
         )
-        if not is_still_resendable:
+        # A rejected approval is terminal: never revive it (normalized 404).
+        if not is_still_resendable or inv.approval_state == "rejected":
             raise HTTPException(
                 status_code=404, detail={"code": "INVITATION_NOT_FOUND"}
             )

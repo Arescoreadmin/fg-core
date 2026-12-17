@@ -23,7 +23,8 @@ from api.identity_administration.services import get_admin_services
 from api.identity_governance.models import IdentityLifecycleState as LifecycleState
 from api.db import get_sessionmaker, set_tenant_context
 from api.db_models import TenantUser
-from api.db_models_identity import TenantInvitation
+from api.db_models_identity import TenantIdentityConfig, TenantInvitation
+from api.identity.invitation_approval import policy_requires_approval
 from api.identity.store import TenantIdentityStore
 from api.identity.tenant_identity_policy import (
     IdentityPolicyError,
@@ -310,6 +311,15 @@ def _precheck_existing_membership_ceiling(
         db.close()
 
 
+def _tenant_capability_flags(db: Session, tenant_id: str) -> dict:
+    config = (
+        db.query(TenantIdentityConfig)
+        .filter(TenantIdentityConfig.tenant_id == tenant_id)
+        .first()
+    )
+    return dict((config.capability_flags if config is not None else None) or {})
+
+
 def _issue_canonical_invitation(
     *,
     actor: ActorContext,
@@ -363,6 +373,12 @@ def _issue_canonical_invitation(
             required_provider="auth0",
             acceptance_token_hash=fingerprint,
         )
+        # Tenant approval policy applies to every token-minting path.
+        if policy_requires_approval(
+            _tenant_capability_flags(db, tenant_id), invitation.identity_type, role
+        ):
+            invitation.approval_required = True
+            invitation.approval_state = "pending"
         db.commit()
         return invitation.id, raw_token, invitation.created_at
     except Exception:
@@ -717,6 +733,15 @@ def reissue_invitation(
                 raise HTTPException(
                     status_code=400, detail="Invitation cannot be reissued"
                 )
+            # A rejected approval is terminal; reissue must not launder it.
+            if old.approval_state == "rejected":
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "INVITE_APPROVAL_REJECTED",
+                        "message": "Invitation approval was rejected.",
+                    },
+                )
             # Delegation ceiling on the stored role, before any side effect:
             # an invitation written before the ceiling existed must not be
             # renewable by a tenant_admin.
@@ -742,6 +767,21 @@ def reissue_invitation(
                 required_provider=old.required_provider or "auth0",
                 acceptance_token_hash=fingerprint,
             )
+            # Carry the approval requirement forward. A reissue is a new grant
+            # by a possibly different actor, so a prior approval does not
+            # carry over: the new invitation awaits a fresh decision.
+            new_invitation.identity_type = old.identity_type
+            if (
+                old.approval_required
+                or old.approval_state in {"pending", "approved"}
+                or policy_requires_approval(
+                    _tenant_capability_flags(db, tenant_id),
+                    old.identity_type,
+                    reissued_role,
+                )
+            ):
+                new_invitation.approval_required = True
+                new_invitation.approval_state = "pending"
             # Capture before commit: the instance expires on commit and is
             # detached on close, so post-close attribute access fails.
             new_email = new_invitation.email
