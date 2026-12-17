@@ -745,7 +745,7 @@ def test_reversed_file_order_keeps_membership_outcomes_and_within_file_order(
     assert _manifest(junit)["file_order"] == "reversed"
     assert json.loads((work / "outcomes.json").read_text()) == before
     for i, original in enumerate(canonical):
-        groups = {}
+        groups: dict[str, list[str]] = {}
         for node in original:
             groups.setdefault(node.split("::", 1)[0], []).append(node)
         expected = [node for group in reversed(list(groups.values())) for node in group]
