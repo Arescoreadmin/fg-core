@@ -1034,6 +1034,43 @@ class TestAtomicity:
         ]
         assert len(approved) == 1
 
+    @staticmethod
+    def _assert_serial_outcome(
+        app, engine, t: str, inv_id: str, raw: str, results: dict[str, int]
+    ) -> str:
+        """Exactly one legitimate serial order occurred, with a consistent end state.
+
+        (A) reject wins: reject 200; the invitation is rejected, revoked and
+            unusable. Approve is 409, or 200 only if it committed before the
+            reject (reject is allowed from ``approved``).
+        (B) approve wins and reject loses: approve 200, reject 409; the
+            invitation stays approved, pending and live.
+        """
+        assert all(code in {200, 409} for code in results.values()), results
+        row = _row(engine, inv_id)
+        types = [e["event_type"] for e in _events(engine, inv_id)]
+        n_approved = types.count("tenant.invite.approved")
+        n_rejected = types.count("tenant.invite.approval_rejected")
+        n_revoked = types.count("tenant.invite.revoked")
+        if results["reject-approval"] == 200:
+            assert row["approval_state"] == "rejected"
+            assert row["status"] == "revoked"
+            assert row["acceptance_token_hash"] is None
+            assert (n_rejected, n_revoked) == (1, 1), types
+            assert n_approved == (1 if results["approve"] == 200 else 0), types
+            with _plain_client(app) as c:
+                assert _accept(c, raw).status_code == 404
+            assert _binding(engine, t) == "unbound"
+            return "A"
+        assert results == {"approve": 200, "reject-approval": 409}, results
+        assert row["approval_state"] == "approved"
+        assert row["status"] == "pending"
+        assert row["acceptance_token_hash"] is not None
+        assert row["revoked_by_user_id"] is None
+        assert (n_approved, n_rejected, n_revoked) == (1, 0, 0), types
+        assert _binding(engine, t) == "unbound"
+        return "B"
+
     def test_concurrent_approve_and_reject_end_consistent(self, app, engine) -> None:
         t = _tid("race2")
         inv_id, raw = _seed(engine, t)
@@ -1055,13 +1092,69 @@ class TestAtomicity:
             th.start()
         for th in threads:
             th.join()
-        assert results["reject-approval"] == 200, results
-        row = _row(engine, inv_id)
-        assert row["approval_state"] == "rejected"
-        assert row["status"] == "revoked"
-        with _plain_client(app) as c:
-            assert _accept(c, raw).status_code == 404
-        assert _binding(engine, t) == "unbound"
+        assert set(results) == {"approve", "reject-approval"}, results
+        assert self._assert_serial_outcome(app, engine, t, inv_id, raw, results) in {
+            "A",
+            "B",
+        }
+
+    def test_approve_then_reject_sequential_is_rejected_and_revoked(
+        self, app, engine
+    ) -> None:
+        t = _tid("seq-ar")
+        inv_id, raw = _seed(engine, t)
+        with _client(app, t) as c:
+            results = {
+                "approve": c.post(f"{_ADMIN}/{inv_id}/approve", json={}).status_code
+            }
+            results["reject-approval"] = c.post(
+                f"{_ADMIN}/{inv_id}/reject-approval", json={}
+            ).status_code
+        assert results == {"approve": 200, "reject-approval": 200}
+        assert self._assert_serial_outcome(app, engine, t, inv_id, raw, results) == "A"
+
+    def test_reject_then_approve_sequential_approve_is_refused(
+        self, app, engine
+    ) -> None:
+        t = _tid("seq-ra")
+        inv_id, raw = _seed(engine, t)
+        with _client(app, t) as c:
+            results = {
+                "reject-approval": c.post(
+                    f"{_ADMIN}/{inv_id}/reject-approval", json={}
+                ).status_code
+            }
+            results["approve"] = c.post(
+                f"{_ADMIN}/{inv_id}/approve", json={}
+            ).status_code
+        assert results == {"reject-approval": 200, "approve": 409}
+        assert self._assert_serial_outcome(app, engine, t, inv_id, raw, results) == "A"
+
+    def test_approve_wins_branch_end_state(self, app, engine, monkeypatch) -> None:
+        """Deterministic (B): reject read the row before approve committed."""
+        import api.admin_identity as admin_identity
+
+        t = _tid("seq-b")
+        inv_id, raw = _seed(engine, t)
+        real_ceiling = admin_identity.assert_within_decision_ceiling
+
+        def _approve_lands_first(actor, db, inv) -> None:
+            # Runs inside reject after its state check, before its write:
+            # a concurrent approve commits now, so reject's conditional
+            # transition must lose with 409 and write nothing.
+            with _client(app, t) as other:
+                assert (
+                    other.post(f"{_ADMIN}/{inv_id}/approve", json={}).status_code == 200
+                )
+            real_ceiling(actor, db, inv)
+
+        monkeypatch.setattr(
+            admin_identity, "assert_within_decision_ceiling", _approve_lands_first
+        )
+        with _client(app, t) as c:
+            rej = c.post(f"{_ADMIN}/{inv_id}/reject-approval", json={}).status_code
+        results = {"approve": 200, "reject-approval": rej}
+        assert self._assert_serial_outcome(app, engine, t, inv_id, raw, results) == "B"
 
 
 # ---------------------------------------------------------------------------
