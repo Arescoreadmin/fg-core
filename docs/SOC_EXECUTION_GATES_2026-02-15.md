@@ -9959,3 +9959,23 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 **Limits:** 59 synthetic tests. Mutations (each run under gawk and mawk; script restored and hash-checked): 15 filter mutations; 14 killed. Killed: M11 (deb822 URI allowlist), F1 initialisation, M12 (no-URIs guard), M21 (no-colon reject), M25 (leading-continuation reject), CR strip, trailing-whitespace strip, continuation-URI check, multi-line Signed-By, deb822 relaxing fields, multi-value Signed-By, duplicate Signed-By, one-line relaxing options, one-line URI allowlist. Survived as equivalent: the one-line comma-list check (a comma-joined value can never equal an allowed key path). Runner proof of the scoped path: run 49715838732 (head `66f5923c4`) and run 49725898624 (head `9d8bc9c50`, after the filter rewrite: 16 scoped executions, only `ubuntu.sources` kept, 0 `packages.microsoft.com` fetches). The final head's own CI run is the binding proof and is recorded in the merge packet. The runner where the Microsoft source returns 403 cannot be chosen. Symlinked source files are not read (`find -type f`), so they are excluded from the scope; this fails closed and is accepted.
 
 **Not changed:** workflows, triggers, permissions, required checks, package lists, the archive-repair path, runtime code, deployment and production state.
+
+## 2026-12-16 - fix(ci): run the fg-security lane as fail-closed parallel shards (FG-CI-SECURITY-LANE-CAPACITY-001)
+
+**Change (Makefile recipe change; security gate execution change):**
+- `make fg-security-pytest` now defaults to `FG_SECURITY_SHARDS=3` and runs `tools/ci/run_security_shards.py`. That tool runs the same `tests/security -m "not slow"` inventory as process-isolated pytest shards and merges their junit files into the unchanged `artifacts/ci/junit/fg-security.xml`. `FG_SECURITY_SHARDS=1` runs the original single-process command unchanged.
+- Root cause: the serial CPU-bound lane exceeded the fg-required 2400 s lane cap on slow runners, with zero failing tests (3 of 21 sampled jobs).
+
+**Security effect (gate integrity):**
+- The gate is at least as strict as before. PASS requires every shard to exit 0; executed node IDs to equal the IDs collected with the same arguments; exactly one result per node; no failures, setup or teardown errors, xfail or xpass; the skipped set to equal a one-ID allowlist (by node identity, not count); no unexpected, duplicate, cross-shard, missing or malformed results; and no inventory drift between pre-run and post-run collection.
+- Fail-closed on cancellation and on loss of the parent process. Every shard process group is terminated, then killed and reaped. A failed or cancelled run writes an extra error testcase into the merged junit, so a partial run never reads as clean.
+- Each shard runs in its own process group with its own temp, state and SQLite paths, cache, junit file and log file. No test, marker, assertion or fixture changed.
+
+**Limits:** CI speedup is measured by the PR run. The local figure is 2.5x on 32 CPUs, with identical 2019 node IDs and outcomes in serial and sharded runs; it is not a CI number. Timeouts are not claimed eliminated. 48 synthetic coordinator tests; 46/46 guard mutants killed.
+
+**Not changed:** workflows, required checks, harness lane list, timeouts and budgets, tests, runtime code, deployment and production state.
+
+
+## 2026-12-16 — PR #1011 targeted acceptance evidence correction
+
+Founder-authorized Option A follow-up preserves independent HOLD 9.615 and the first hosted 1320 s security-lane measurement. Optional reversed file-group execution preserves ownership and intra-file order; complete hosted receipts are prerequisite to an evidence-supported performance correction. Full collected/executed node inventories, outcomes, per-shard logs/JUnit, timing/resources and a hash manifest are retained. The only workflow change adds the coordinator receipt directory to the existing artifact upload; permissions and seven-day retention are unchanged. No fixture caching, test removal, timeout change, runner expansion, runtime/migration/dependency change or production operation. Final-candidate timing/repeatability and independent acceptance require actual subsequent evidence.
