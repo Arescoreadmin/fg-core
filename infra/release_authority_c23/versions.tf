@@ -64,7 +64,15 @@ data "aws_caller_identity" "register" {
       error_message = "register provider identity is not in register_account_id."
     }
     postcondition {
-      condition     = can(regex("^arn:aws[a-z-]*:sts::${var.register_account_id}:assumed-role/${var.register_operator_role_name}/[^/]+$", self.arn))
+      # Fixed structural pattern (no interpolated input), then LITERAL
+      # equality on the parsed account and role: role-name characters
+      # such as "." or "+" can never widen the match.
+      condition = try(
+        can(regex("^arn:aws(-[a-z]+)*:sts::[0-9]{12}:assumed-role/[A-Za-z0-9+=,.@_-]{1,64}/[A-Za-z0-9+=,.@_-]{2,64}$", self.arn))
+        && split(":", self.arn)[4] == var.register_account_id
+        && split("/", split(":", self.arn)[5])[1] == var.register_operator_role_name,
+        false
+      )
       error_message = "register provider must run as an assumed-role session of register_operator_role_name in register_account_id (IAM users, root and other roles are refused)."
     }
   }
@@ -79,7 +87,15 @@ data "aws_caller_identity" "anchor" {
       error_message = "anchor provider identity is not in anchor_account_id."
     }
     postcondition {
-      condition     = can(regex("^arn:aws[a-z-]*:sts::${var.anchor_account_id}:assumed-role/${var.anchor_operator_role_name}/[^/]+$", self.arn))
+      # Fixed structural pattern (no interpolated input), then LITERAL
+      # equality on the parsed account and role: role-name characters
+      # such as "." or "+" can never widen the match.
+      condition = try(
+        can(regex("^arn:aws(-[a-z]+)*:sts::[0-9]{12}:assumed-role/[A-Za-z0-9+=,.@_-]{1,64}/[A-Za-z0-9+=,.@_-]{2,64}$", self.arn))
+        && split(":", self.arn)[4] == var.anchor_account_id
+        && split("/", split(":", self.arn)[5])[1] == var.anchor_operator_role_name,
+        false
+      )
       error_message = "anchor provider must run as an assumed-role session of anchor_operator_role_name in anchor_account_id (IAM users, root and other roles are refused)."
     }
   }
