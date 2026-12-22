@@ -22,3 +22,25 @@ its own approval (`compliance_mode_authorization`).
 Design, trust assumptions, administrative separation and the cost model:
 `docs/security/FG_PRODUCTION_RELEASE_AUTHORITY_001C2_3A.md`.
 Static safety checks: `tests/test_release_authority_c23_terraform_spec.py`.
+
+## C2.3C credential and identity binding
+
+Each provider reads its own named AWS profile (`register_aws_profile`,
+`anchor_aws_profile`; both required, not `default`, must differ), so one
+ambient credential set cannot serve both accounts. Before planning, unset
+`AWS_PROFILE`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+`AWS_SESSION_TOKEN` so environment credentials cannot override the profiles.
+
+Each provider must run as a session of its authorized operator role
+(`register_operator_role_name`, `anchor_operator_role_name`) in its own
+account. `aws_caller_identity` postconditions fail the plan otherwise: other
+roles (including administrator roles), IAM users, root and swapped identities
+are refused. `allowed_account_ids` and the account-separation preconditions
+still apply.
+
+This binds the **session identity only**. An assumed-role ARN does not prove
+how the upstream credentials that assumed the role were issued; that stays a
+custody control (founder-issued temporary STS, no permanent keys).
+
+Offline regression tests (mock providers, plan only, no credentials):
+`terraform init -backend=false && terraform test` in this directory.

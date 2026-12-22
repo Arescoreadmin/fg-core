@@ -1,3 +1,11 @@
+## fix(infra): FG-C23C-TF-PROVIDER-IDENTITY-REPAIR — per-provider credentials and blocking account/role identity binding (C2.3C spec)
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED; founder-approved approach with three acceptance conditions (2026-12-22). **Infra change called out:** `infra/release_authority_c23` specification only; never applied; no backend, no resource or IAM change, no real-account plan.
+- **Defect:** providers `aws.register` and `aws.anchor` set only `region`, `allowed_account_ids` and tags. Both used one ambient credential set, so `allowed_account_ids` refused one of the two accounts and a C2.3C plan could not target both.
+- **Fix:** `register_aws_profile` / `anchor_aws_profile` (named, not `default`, must differ) set per provider. `register_operator_role_name` / `anchor_operator_role_name` plus `data "aws_caller_identity"` postconditions per provider: account must equal the provider's account and the ARN must be exactly `arn:aws:sts::<account>:assumed-role/<authorized role>/<session>`. Postconditions fail the plan; no warning-only `check` blocks. Existing `allowed_account_ids` and both account-separation preconditions unchanged.
+- **Claim boundary:** an assumed-role ARN proves the session identity only, not how the upstream credentials were issued; that stays a custody control (founder-issued temporary STS).
+- **Tests:** `infra/release_authority_c23/tests/provider_identity.tftest.hcl` (12 runs, mock providers, plan only): valid distinct roles and accounts; correct account with wrong or admin role; role-name prefix; swapped identities; ARN/account mismatch; IAM user; root; shared, `default` and path-qualified inputs. Mutation check: weakening the role binding fails the suite. `tests/test_release_authority_c23_terraform_spec.py` gains 3 static tests (CI-enforced).
+
 ## fix(deps): FG-DEP-002 — console and portal minimatch 11.0.10+ via the existing scoped override
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED (dependency vulnerability repair). Founder-approved bounded scope: raise the scoped override only. No ESLint major, no `--force` / `--legacy-peer-deps`, no change to the frontend dependency-security gate.
