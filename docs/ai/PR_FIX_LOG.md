@@ -1,3 +1,9 @@
+## docs(governance): FDR-C1-OUTCOME-GAPS-001 — register Customer One outcome gaps C1-GAP-0040..0042
+
+- **Authority:** founder registration decision 2026-12-22 (FDR-C1-OUTCOME-GAPS-001), recorded in `customer_one_program.yaml` `founder_decisions`. Registration only: no directive, no `next_sequence` change, no implementation, production operation or commercial activation.
+- **Change:** `customer_one/customer_one_gap_register.json` gains C1-GAP-0040 (client outcome measurement, P1), C1-GAP-0041 (verified remediation retesting, P1) and C1-GAP-0042 (pilot delivery economics, P0 commercial readiness). Each records dependencies, acceptance criteria, customer value, commercial impact, disposition and activation requirement (manual process acceptable). They are placed in `unscheduled_gaps`. Roadmap §10 has a reconciliation entry.
+- **Tests:** `test_audit_baseline_is_preserved_by_reconciliation` allowlist extended; new `test_outcome_gaps_registered_without_authorizing_implementation`. `check_customer_one_program.py`: OK, 42 gaps, NO_GO.
+
 ## fix(infra): FG-C23C-TF-PROVIDER-IDENTITY-REPAIR D1 follow-up — literal operator role and account binding
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED. **Infra change called out:** `infra/release_authority_c23` specification only; never applied; no resource, IAM or backend change; no real-account plan.
