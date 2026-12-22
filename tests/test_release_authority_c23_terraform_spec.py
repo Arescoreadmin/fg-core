@@ -165,3 +165,71 @@ def test_budgets_notify_and_do_not_claim_a_cap() -> None:
     assert tf.count('resource "aws_budgets_budget"') == 2
     assert "does not cap" in tf
     assert "default     = 10" in _block(tf, 'variable "monthly_budget_usd"')
+
+
+def test_each_provider_has_its_own_named_profile() -> None:
+    """C2.3C REPAIR: one ambient credential set must not serve both accounts."""
+    tf = _tf()
+    for alias in ("register", "anchor"):
+        prov = _block(tf, f'provider "aws" {{\n  alias               = "{alias}"')
+        assert f"profile             = var.{alias}_aws_profile" in prov
+        assert f"allowed_account_ids = [var.{alias}_account_id]" in prov
+        for marker in ("access_key", "secret_key", "token", "shared_credentials"):
+            assert marker not in prov
+        var = _block(tf, f'variable "{alias}_aws_profile"')
+        assert "default     =" not in var  # no default value: operator must name it
+        assert 'var.{0}_aws_profile != "default"'.format(alias) in var
+    anchor_var = _block(tf, 'variable "anchor_aws_profile"')
+    assert "var.anchor_aws_profile != var.register_aws_profile" in anchor_var
+
+
+def test_provider_identity_binding_is_blocking_and_role_exact() -> None:
+    """Identity binding uses data-source postconditions (plan-blocking), never
+    warning-only check blocks, and binds account AND exact operator role."""
+    tf = _tf()
+    assert not re.search(r'^\s*check\s+"', tf, re.M)
+    for alias in ("register", "anchor"):
+        ident = _block(tf, f'data "aws_caller_identity" "{alias}"')
+        assert f"provider = aws.{alias}" in ident
+        assert ident.count("postcondition {") == 2
+        assert f"self.account_id == var.{alias}_account_id" in ident
+        assert (
+            f"^arn:aws[a-z-]*:sts::${{var.{alias}_account_id}}:assumed-role/"
+            f"${{var.{alias}_operator_role_name}}/[^/]+$"
+        ) in ident
+        role = _block(tf, f'variable "{alias}_operator_role_name"')
+        assert "default     =" not in role
+        assert "/" not in role.split("regex(", 1)[1].split(",", 1)[0]
+    # Honest claim: session identity, not upstream credential provenance.
+    assert "does NOT prove upstream credential provenance" in tf
+    assert "does not prove how the upstream" in tf
+
+
+def test_provider_identity_mock_tests_cover_required_cases() -> None:
+    """Offline terraform-test regression suite (mock providers, plan only)."""
+    hcl = (SPEC / "tests" / "provider_identity.tftest.hcl").read_text()
+    assert hcl.count('mock_provider "aws"') == 2
+    assert "command = apply" not in hcl
+    for run in (
+        "valid_distinct_authorized_roles",
+        "valid_distinct_role_names",
+        "register_admin_role_refused",
+        "anchor_wrong_role_refused",
+        "role_name_prefix_refused",
+        "swapped_identities_refused",
+        "arn_account_mismatch_refused",
+        "iam_user_refused",
+        "root_refused",
+        "shared_profile_refused",
+        "default_profile_refused",
+        "role_name_with_path_refused",
+    ):
+        assert f'run "{run}"' in hcl, run
+    swapped = _block(hcl, 'run "swapped_identities_refused"')
+    assert (
+        "expect_failures = [data.aws_caller_identity.register, "
+        "data.aws_caller_identity.anchor]"
+    ) in swapped
+    # Only synthetic placeholder accounts appear in the test.
+    for acct in set(re.findall(r"(?<![0-9])[0-9]{12}(?![0-9])", hcl)):
+        assert len(set(acct)) == 1, acct
