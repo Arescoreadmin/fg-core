@@ -1,3 +1,11 @@
+## fix(security): FG-DEP-PILLOW-GHSA-RR9W — policy-controlled, time-bound pip-audit exception (EXC-DEP-005)
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED; founder authorization for one narrowly scoped REPAIR PR (2026-12-22). Workflow change called out: `.github/workflows/fg-required.yml` pip-audit step now runs `tools/ci/pip_audit_gate.py`.
+- **Defect:** the fail-closed pip-audit gate fails every PR on pillow 13.0.0 (CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9); no fixed release exists.
+- **Fix:** `tools/ci/pip_audit_gate.py` + `security/pip_audit_exceptions.json` (EXC-DEP-005, owner Jason, approved 2026-12-22T03:06:23Z, expires 2027-01-05T03:06:23Z, no auto-renew, `requirements.txt` scope only). Exact package/version/advisory/file match; expired, malformed, over-14-day, future-dated or mismatched records fail closed; scanner errors fail; every finding stays visible in output and the JSON report. Makefile `pip-audit` uses the same gate.
+- **Reachability:** no caller of `PIL.ImageMath` in FrostGate or any installed dependency; Pillow reaches production only via `reportlab`.
+- **Tests:** `tests/tools/test_pip_audit_gate.py` (24): exact exception, alias/case, expiry, unrelated advisory, second Pillow advisory, version and requirement-file scope, scanner error, unparseable output, malformed/over-long/auto-renew/future/missing-field records, missing register, clean scan, committed register.
+
 ## fix(identity): FG-C1-INVITATION-APPROVAL-AUTHORITY-REPAIR-001 — enforce invitation approval authority (P1)
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED (governs; P1 security defect repair). `--work-item FG-C1-INVITATION-APPROVAL-AUTHORITY-REPAIR-001` → BLOCKED (unknown-ID fail-closed default; the item is in neither the deferred nor the blocked list). The BLOCKED result is preserved, not bypassed; `customer_one/roadmap_authority.yaml` is not modified. Basis: the #1008 independent review item (b)/I-2 and the approved Lane B proposal §8. No migration, schema, contract/OpenAPI, workflow, infra or auth-config change.

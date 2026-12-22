@@ -1218,12 +1218,12 @@ ci: venv pip-audit fg-fast-ci
 ci-integration: venv itest-local
 
 pip-audit: venv
-	@echo "==> running pip-audit (no active exceptions — all advisories are blocking)"
-	@$(PY) -m pip_audit \
+	@echo "==> running pip-audit gate (exceptions only via security/pip_audit_exceptions.json; fail-closed)"
+	@$(PY) tools/ci/pip_audit_gate.py \
 		-r requirements.txt -r requirements-dev.txt
-	@$(PY) -m pip_audit \
+	@$(PY) tools/ci/pip_audit_gate.py \
 		-r requirements-migrator.txt
-	@$(PY) -m pip_audit \
+	@$(PY) tools/ci/pip_audit_gate.py \
 		-r admin_gateway/requirements.txt -r admin_gateway/requirements-dev.txt
 
 # =============================================================================

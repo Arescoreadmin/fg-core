@@ -9979,3 +9979,18 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 ## 2026-12-16 — PR #1011 targeted acceptance evidence correction
 
 Founder-authorized Option A follow-up preserves independent HOLD 9.615 and the first hosted 1320 s security-lane measurement. Optional reversed file-group execution preserves ownership and intra-file order; complete hosted receipts are prerequisite to an evidence-supported performance correction. Full collected/executed node inventories, outcomes, per-shard logs/JUnit, timing/resources and a hash manifest are retained. The only workflow change adds the coordinator receipt directory to the existing artifact upload; permissions and seven-day retention are unchanged. No fixture caching, test removal, timeout change, runner expansion, runtime/migration/dependency change or production operation. Final-candidate timing/repeatability and independent acceptance require actual subsequent evidence.
+
+## 2026-12-22 - fix(security): policy-controlled, time-bound pip-audit exception for GHSA-rr9w-vmjp-9cg9 (EXC-DEP-005)
+
+**Change (workflow step change; security gate execution change):**
+- The fg-required pip-audit step and `make pip-audit` now run `tools/ci/pip_audit_gate.py` instead of `python -m pip_audit` directly. The gate runs the same pip-audit scan per requirement set and applies exceptions only from `security/pip_audit_exceptions.json`.
+- Root cause: pillow 13.0.0 (via `reportlab`) is affected by CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9 with no fixed release, which failed every PR.
+
+**Security effect (gate integrity):**
+- Every other advisory still blocks. An exception applies only on an exact package, installed version, advisory id or alias, and scanned requirement file match, within an unexpired window of at most 14 days with no auto-renew. Expired, malformed, future-dated, over-long or mismatched records, scanner errors and unparseable output fail closed.
+- The excepted finding remains visible in the gate output and in the JSON audit report artifact. No `--ignore-vuln` flag exists.
+- Reachability: no FrostGate code or installed dependency calls `PIL.ImageMath`; the vulnerable path is not reachable.
+
+**Limits:** expires 2027-01-05T03:06:23Z; owner Jason Cosat; daily upstream fix check; retire on fix.
+
+**Not changed:** other workflow steps, required checks, timeouts, tests, runtime code, dependencies, deployment and production state.
