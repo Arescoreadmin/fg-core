@@ -439,3 +439,110 @@ run "account_id_field_mismatch_refused" {
 
   expect_failures = [data.aws_caller_identity.register]
 }
+
+# Both-provider coverage (D1 corrective closure).
+run "register_plus_similar_refused" {
+  command = plan
+
+  variables {
+    register_operator_role_name = "Frost+Gate"
+  }
+
+  override_data {
+    target = data.aws_caller_identity.register
+    values = {
+      account_id = "111111111111"
+      arn        = "arn:aws:sts::111111111111:assumed-role/FrosttGate/s1"
+    }
+  }
+
+  expect_failures = [data.aws_caller_identity.register]
+}
+
+run "anchor_dot_similar_refused" {
+  command = plan
+
+  variables {
+    anchor_operator_role_name = "Frost.Gate"
+  }
+
+  override_data {
+    target = data.aws_caller_identity.anchor
+    values = {
+      account_id = "222222222222"
+      arn        = "arn:aws:sts::222222222222:assumed-role/Frost-Gate/s1"
+    }
+  }
+
+  expect_failures = [data.aws_caller_identity.anchor]
+}
+
+run "anchor_admin_role_refused" {
+  command = plan
+
+  override_data {
+    target = data.aws_caller_identity.anchor
+    values = {
+      account_id = "222222222222"
+      arn        = "arn:aws:sts::222222222222:assumed-role/AdministratorAccess/s1"
+    }
+  }
+
+  expect_failures = [data.aws_caller_identity.anchor]
+}
+
+run "register_iam_user_refused" {
+  command = plan
+
+  override_data {
+    target = data.aws_caller_identity.register
+    values = {
+      account_id = "111111111111"
+      arn        = "arn:aws:iam::111111111111:user/operator"
+    }
+  }
+
+  expect_failures = [data.aws_caller_identity.register]
+}
+
+run "anchor_root_refused" {
+  command = plan
+
+  override_data {
+    target = data.aws_caller_identity.anchor
+    values = {
+      account_id = "222222222222"
+      arn        = "arn:aws:iam::222222222222:root"
+    }
+  }
+
+  expect_failures = [data.aws_caller_identity.anchor]
+}
+
+run "anchor_malformed_session_refused" {
+  command = plan
+
+  override_data {
+    target = data.aws_caller_identity.anchor
+    values = {
+      account_id = "222222222222"
+      arn        = "arn:aws:sts::222222222222:assumed-role/FrostGateTerraformOperator/"
+    }
+  }
+
+  expect_failures = [data.aws_caller_identity.anchor]
+}
+
+run "anchor_wrong_account_refused" {
+  command = plan
+
+  override_data {
+    target = data.aws_caller_identity.anchor
+    values = {
+      account_id = "333333333333"
+      arn        = "arn:aws:sts::333333333333:assumed-role/FrostGateTerraformOperator/s1"
+    }
+  }
+
+  expect_failures = [data.aws_caller_identity.anchor]
+}

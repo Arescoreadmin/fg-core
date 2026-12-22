@@ -240,6 +240,13 @@ def test_provider_identity_mock_tests_cover_required_cases() -> None:
         "malformed_session_refused",
         "iam_user_path_imitating_role_refused",
         "account_id_field_mismatch_refused",
+        "register_plus_similar_refused",
+        "anchor_dot_similar_refused",
+        "anchor_admin_role_refused",
+        "register_iam_user_refused",
+        "anchor_root_refused",
+        "anchor_malformed_session_refused",
+        "anchor_wrong_account_refused",
     ):
         assert f'run "{run}"' in hcl, run
     swapped = _block(hcl, 'run "swapped_identities_refused"')
