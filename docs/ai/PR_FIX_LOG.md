@@ -3,6 +3,15 @@
 - **Authority:** founder registration decision 2026-12-22 (FDR-C1-OUTCOME-GAPS-001), recorded in `customer_one_program.yaml` `founder_decisions`. Registration only: no directive, no `next_sequence` change, no implementation, production operation or commercial activation.
 - **Change:** `customer_one/customer_one_gap_register.json` gains C1-GAP-0040 (client outcome measurement, P1), C1-GAP-0041 (verified remediation retesting, P1) and C1-GAP-0042 (pilot delivery economics, P0 commercial readiness). Each records dependencies, acceptance criteria, customer value, commercial impact, disposition and activation requirement (manual process acceptable). They are placed in `unscheduled_gaps`. Roadmap §10 has a reconciliation entry.
 - **Tests:** `test_audit_baseline_is_preserved_by_reconciliation` allowlist extended; new `test_outcome_gaps_registered_without_authorizing_implementation`. `check_customer_one_program.py`: OK, 42 gaps, NO_GO.
+
+## fix(infra): FG-C23C-TF-PROVIDER-IDENTITY-REPAIR D1 follow-up — literal operator role and account binding
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED. **Infra change called out:** `infra/release_authority_c23` specification only; never applied; no resource, IAM or backend change; no real-account plan.
+- **Why a follow-up:** #1018 was merged (7361b6aca, tree 51ca71bd) at the first candidate, which its independent review scored NO_GO (9.485; D1). The D1 fix commit (2878356d3) landed on the branch about one minute after the merge, so main carries the defect. Recorded as a deviation; nothing is ratified.
+- **Defect D1 (MEDIUM, security):** the identity postconditions interpolated `var.*_operator_role_name` into a regex while role-name validation allows `.` and `+`. Role `Frost.Gate` accepted `FrostXGate` sessions (fail-open); `Frost+Gate` refused its own session.
+- **Fix:** a fixed structural ARN pattern (no interpolated input), then literal equality of the parsed account and role, inside `try(..., false)`. README: do not plan C2.3C with `-target` (targeted plans can skip the identity data sources).
+- **Tests:** `provider_identity.tftest.hcl` 12 → 28 runs (dot/plus literal role names on both providers, exact and similar-but-unauthorized roles, admin/IAM user/root/malformed session/wrong account on both providers, session suffix, malformed session, anchor ARN/account mismatch, account_id field mismatch, IAM user path imitating a role, GovCloud partition). Five mutants all fail the suite. The five D1 cases each fail against the #1018 implementation and pass here. Static spec tests assert no `${var.` inside the identity blocks and literal comparisons.
+
 ## fix(infra): FG-C23C-TF-PROVIDER-IDENTITY-REPAIR — per-provider credentials and blocking account/role identity binding (C2.3C spec)
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED; founder-approved approach with three acceptance conditions (2026-12-22). **Infra change called out:** `infra/release_authority_c23` specification only; never applied; no backend, no resource or IAM change, no real-account plan.
