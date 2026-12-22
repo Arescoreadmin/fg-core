@@ -36,7 +36,10 @@ Each provider must run as a session of its authorized operator role
 account. `aws_caller_identity` postconditions fail the plan otherwise: other
 roles (including administrator roles), IAM users, root and swapped identities
 are refused. `allowed_account_ids` and the account-separation preconditions
-still apply.
+still apply. Role and account are compared literally after a fixed
+structural ARN match, so characters such as `.` or `+` in a role name never
+widen it. Do not use `-target` for a C2.3C plan: targeted plans can skip the
+identity data sources, leaving only `allowed_account_ids`.
 
 This binds the **session identity only**. An assumed-role ARN does not prove
 how the upstream credentials that assumed the role were issued; that stays a

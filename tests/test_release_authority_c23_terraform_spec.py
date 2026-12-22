@@ -193,10 +193,18 @@ def test_provider_identity_binding_is_blocking_and_role_exact() -> None:
         assert f"provider = aws.{alias}" in ident
         assert ident.count("postcondition {") == 2
         assert f"self.account_id == var.{alias}_account_id" in ident
+        # D1 (#1018 review): no input is interpolated into a regex; the role
+        # and account are compared literally after a fixed structural match.
+        assert "${var." not in ident
         assert (
-            f"^arn:aws[a-z-]*:sts::${{var.{alias}_account_id}}:assumed-role/"
-            f"${{var.{alias}_operator_role_name}}/[^/]+$"
+            '":sts::[0-9]{12}:assumed-role/[A-Za-z0-9+=,.@_-]{1,64}/'
+            '[A-Za-z0-9+=,.@_-]{2,64}$"'
+        ).strip('"') in ident
+        assert f'split(":", self.arn)[4] == var.{alias}_account_id' in ident
+        assert (
+            f'split("/", split(":", self.arn)[5])[1] == var.{alias}_operator_role_name'
         ) in ident
+        assert "false\n" in ident  # try(..., false): parse errors fail closed
         role = _block(tf, f'variable "{alias}_operator_role_name"')
         assert "default     =" not in role
         assert "/" not in role.split("regex(", 1)[1].split(",", 1)[0]
@@ -223,6 +231,15 @@ def test_provider_identity_mock_tests_cover_required_cases() -> None:
         "shared_profile_refused",
         "default_profile_refused",
         "role_name_with_path_refused",
+        "role_name_dot_is_literal",
+        "role_name_plus_is_literal_refused",
+        "role_name_plus_exact_accepted",
+        "session_suffix_refused",
+        "anchor_arn_account_mismatch_refused",
+        "govcloud_partition_accepted",
+        "malformed_session_refused",
+        "iam_user_path_imitating_role_refused",
+        "account_id_field_mismatch_refused",
     ):
         assert f'run "{run}"' in hcl, run
     swapped = _block(hcl, 'run "swapped_identities_refused"')

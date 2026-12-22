@@ -117,7 +117,7 @@ run "register_admin_role_refused" {
     target = data.aws_caller_identity.anchor
     values = {
       account_id = "222222222222"
-      arn        = "arn:aws:sts::222222222222:assumed-role/FrostGateTerraformOperator/s"
+      arn        = "arn:aws:sts::222222222222:assumed-role/FrostGateTerraformOperator/s1"
     }
   }
 
@@ -132,7 +132,7 @@ run "anchor_wrong_role_refused" {
     target = data.aws_caller_identity.register
     values = {
       account_id = "111111111111"
-      arn        = "arn:aws:sts::111111111111:assumed-role/FrostGateTerraformOperator/s"
+      arn        = "arn:aws:sts::111111111111:assumed-role/FrostGateTerraformOperator/s1"
     }
   }
   override_data {
@@ -154,14 +154,14 @@ run "role_name_prefix_refused" {
     target = data.aws_caller_identity.register
     values = {
       account_id = "111111111111"
-      arn        = "arn:aws:sts::111111111111:assumed-role/FrostGateTerraformOperatorAdmin/s"
+      arn        = "arn:aws:sts::111111111111:assumed-role/FrostGateTerraformOperatorAdmin/s1"
     }
   }
   override_data {
     target = data.aws_caller_identity.anchor
     values = {
       account_id = "222222222222"
-      arn        = "arn:aws:sts::222222222222:assumed-role/FrostGateTerraformOperator/s"
+      arn        = "arn:aws:sts::222222222222:assumed-role/FrostGateTerraformOperator/s1"
     }
   }
 
@@ -177,14 +177,14 @@ run "swapped_identities_refused" {
     target = data.aws_caller_identity.register
     values = {
       account_id = "222222222222"
-      arn        = "arn:aws:sts::222222222222:assumed-role/FrostGateTerraformOperator/s"
+      arn        = "arn:aws:sts::222222222222:assumed-role/FrostGateTerraformOperator/s1"
     }
   }
   override_data {
     target = data.aws_caller_identity.anchor
     values = {
       account_id = "111111111111"
-      arn        = "arn:aws:sts::111111111111:assumed-role/FrostGateTerraformOperator/s"
+      arn        = "arn:aws:sts::111111111111:assumed-role/FrostGateTerraformOperator/s1"
     }
   }
 
@@ -199,14 +199,14 @@ run "arn_account_mismatch_refused" {
     target = data.aws_caller_identity.register
     values = {
       account_id = "111111111111"
-      arn        = "arn:aws:sts::333333333333:assumed-role/FrostGateTerraformOperator/s"
+      arn        = "arn:aws:sts::333333333333:assumed-role/FrostGateTerraformOperator/s1"
     }
   }
   override_data {
     target = data.aws_caller_identity.anchor
     values = {
       account_id = "222222222222"
-      arn        = "arn:aws:sts::222222222222:assumed-role/FrostGateTerraformOperator/s"
+      arn        = "arn:aws:sts::222222222222:assumed-role/FrostGateTerraformOperator/s1"
     }
   }
 
@@ -221,7 +221,7 @@ run "iam_user_refused" {
     target = data.aws_caller_identity.register
     values = {
       account_id = "111111111111"
-      arn        = "arn:aws:sts::111111111111:assumed-role/FrostGateTerraformOperator/s"
+      arn        = "arn:aws:sts::111111111111:assumed-role/FrostGateTerraformOperator/s1"
     }
   }
   override_data {
@@ -250,7 +250,7 @@ run "root_refused" {
     target = data.aws_caller_identity.anchor
     values = {
       account_id = "222222222222"
-      arn        = "arn:aws:sts::222222222222:assumed-role/FrostGateTerraformOperator/s"
+      arn        = "arn:aws:sts::222222222222:assumed-role/FrostGateTerraformOperator/s1"
     }
   }
 
@@ -286,4 +286,156 @@ run "role_name_with_path_refused" {
   }
 
   expect_failures = [var.register_operator_role_name]
+}
+
+# D1 regression: "." in a role name is literal, never a regex wildcard.
+run "role_name_dot_is_literal" {
+  command = plan
+
+  variables {
+    register_operator_role_name = "Frost.Gate"
+  }
+
+  override_data {
+    target = data.aws_caller_identity.register
+    values = {
+      account_id = "111111111111"
+      arn        = "arn:aws:sts::111111111111:assumed-role/FrostXGate/s1"
+    }
+  }
+
+  expect_failures = [data.aws_caller_identity.register]
+}
+
+# D1 regression: "+" in a role name is literal, never a regex quantifier.
+run "role_name_plus_is_literal_refused" {
+  command = plan
+
+  variables {
+    anchor_operator_role_name = "Frost+Gate"
+  }
+
+  override_data {
+    target = data.aws_caller_identity.anchor
+    values = {
+      account_id = "222222222222"
+      arn        = "arn:aws:sts::222222222222:assumed-role/FrosttttGate/s1"
+    }
+  }
+
+  expect_failures = [data.aws_caller_identity.anchor]
+}
+
+# D1 regression: the exact "+" role session is accepted (no false refusal).
+run "role_name_plus_exact_accepted" {
+  command = plan
+
+  variables {
+    register_operator_role_name = "Frost+Gate"
+    anchor_operator_role_name   = "Frost.Gate"
+  }
+
+  override_data {
+    target = data.aws_caller_identity.register
+    values = {
+      account_id = "111111111111"
+      arn        = "arn:aws:sts::111111111111:assumed-role/Frost+Gate/s1"
+    }
+  }
+  override_data {
+    target = data.aws_caller_identity.anchor
+    values = {
+      account_id = "222222222222"
+      arn        = "arn:aws:sts::222222222222:assumed-role/Frost.Gate/s1"
+    }
+  }
+}
+
+# Extra path segment after the session is refused (session anchoring).
+run "session_suffix_refused" {
+  command = plan
+
+  override_data {
+    target = data.aws_caller_identity.register
+    values = {
+      account_id = "111111111111"
+      arn        = "arn:aws:sts::111111111111:assumed-role/FrostGateTerraformOperator/s1/extra"
+    }
+  }
+
+  expect_failures = [data.aws_caller_identity.register]
+}
+
+# Anchor: right account id but ARN from another account.
+run "anchor_arn_account_mismatch_refused" {
+  command = plan
+
+  override_data {
+    target = data.aws_caller_identity.anchor
+    values = {
+      account_id = "222222222222"
+      arn        = "arn:aws:sts::333333333333:assumed-role/FrostGateTerraformOperator/s1"
+    }
+  }
+
+  expect_failures = [data.aws_caller_identity.anchor]
+}
+
+# Other partitions are accepted when account and role match exactly.
+run "govcloud_partition_accepted" {
+  command = plan
+
+  override_data {
+    target = data.aws_caller_identity.register
+    values = {
+      account_id = "111111111111"
+      arn        = "arn:aws-us-gov:sts::111111111111:assumed-role/FrostGateTerraformOperator/s1"
+    }
+  }
+}
+
+# STS session names are 2-64 characters; a 1-character session is malformed.
+run "malformed_session_refused" {
+  command = plan
+
+  override_data {
+    target = data.aws_caller_identity.register
+    values = {
+      account_id = "111111111111"
+      arn        = "arn:aws:sts::111111111111:assumed-role/FrostGateTerraformOperator/s"
+    }
+  }
+
+  expect_failures = [data.aws_caller_identity.register]
+}
+
+# IAM user whose path imitates "<role>/<session>" is refused (sts + assumed-role only).
+run "iam_user_path_imitating_role_refused" {
+  command = plan
+
+  override_data {
+    target = data.aws_caller_identity.register
+    values = {
+      account_id = "111111111111"
+      arn        = "arn:aws:iam::111111111111:user/FrostGateTerraformOperator/s1"
+    }
+  }
+
+  expect_failures = [data.aws_caller_identity.register]
+}
+
+# account_id field disagrees with an otherwise valid ARN: refused by the
+# independent account postcondition (defense in depth).
+run "account_id_field_mismatch_refused" {
+  command = plan
+
+  override_data {
+    target = data.aws_caller_identity.register
+    values = {
+      account_id = "333333333333"
+      arn        = "arn:aws:sts::111111111111:assumed-role/FrostGateTerraformOperator/s1"
+    }
+  }
+
+  expect_failures = [data.aws_caller_identity.register]
 }

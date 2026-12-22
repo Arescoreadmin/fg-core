@@ -1,3 +1,11 @@
+## fix(infra): FG-C23C-TF-PROVIDER-IDENTITY-REPAIR D1 follow-up — literal operator role and account binding
+
+- **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED. **Infra change called out:** `infra/release_authority_c23` specification only; never applied; no resource, IAM or backend change; no real-account plan.
+- **Why a follow-up:** #1018 was merged (7361b6aca, tree 51ca71bd) at the first candidate, which its independent review scored NO_GO (9.485; D1). The D1 fix commit (2878356d3) landed on the branch about one minute after the merge, so main carries the defect. Recorded as a deviation; nothing is ratified.
+- **Defect D1 (MEDIUM, security):** the identity postconditions interpolated `var.*_operator_role_name` into a regex while role-name validation allows `.` and `+`. Role `Frost.Gate` accepted `FrostXGate` sessions (fail-open); `Frost+Gate` refused its own session.
+- **Fix:** a fixed structural ARN pattern (no interpolated input), then literal equality of the parsed account and role, inside `try(..., false)`. README: do not plan C2.3C with `-target` (targeted plans can skip the identity data sources).
+- **Tests:** `provider_identity.tftest.hcl` 12 → 21 runs (dot/plus literal role names, session suffix, malformed session, anchor ARN/account mismatch, account_id field mismatch, IAM user path imitating a role, GovCloud partition). Five mutants all fail the suite. Static spec tests assert no `${var.` inside the identity blocks and literal comparisons.
+
 ## fix(infra): FG-C23C-TF-PROVIDER-IDENTITY-REPAIR — per-provider credentials and blocking account/role identity binding (C2.3C spec)
 
 - **Authorization:** `check_customer_one_roadmap.py --work-class REPAIR` → AUTHORIZED; founder-approved approach with three acceptance conditions (2026-12-22). **Infra change called out:** `infra/release_authority_c23` specification only; never applied; no backend, no resource or IAM change, no real-account plan.
