@@ -46,6 +46,60 @@ variable "anchor_account_id" {
   }
 }
 
+# C2.3C provider credential binding (REPAIR). Each provider reads its own
+# named profile, so one ambient credential set cannot serve both accounts.
+# Profiles live in the operator's AWS config at C2.3C time, never here.
+variable "register_aws_profile" {
+  description = "Named AWS profile for the register provider only. Not \"default\"; must differ from anchor_aws_profile."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.+-]{1,64}$", var.register_aws_profile)) && var.register_aws_profile != "default"
+    error_message = "register_aws_profile must be a named profile (1-64 chars [A-Za-z0-9_.+-]) and not \"default\"."
+  }
+}
+
+variable "anchor_aws_profile" {
+  description = "Named AWS profile for the anchor provider only. Not \"default\"; must differ from register_aws_profile."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.+-]{1,64}$", var.anchor_aws_profile)) && var.anchor_aws_profile != "default"
+    error_message = "anchor_aws_profile must be a named profile (1-64 chars [A-Za-z0-9_.+-]) and not \"default\"."
+  }
+
+  validation {
+    condition     = var.anchor_aws_profile != var.register_aws_profile
+    error_message = "anchor_aws_profile and register_aws_profile must differ: one credential set must not serve both accounts."
+  }
+}
+
+# Authorized operator role per account. The plan is refused unless each
+# provider's caller is a session of exactly this role in exactly its
+# account (any other role, including administrator roles, is rejected).
+# This binds the SESSION identity only; it does not prove how the upstream
+# credentials that assumed the role were issued (that is a custody control:
+# founder-issued temporary STS, no permanent keys).
+variable "register_operator_role_name" {
+  description = "IAM role name (no path) whose assumed-role session the register provider must run as."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", var.register_operator_role_name))
+    error_message = "register_operator_role_name must be an IAM role name (1-64 chars, no path)."
+  }
+}
+
+variable "anchor_operator_role_name" {
+  description = "IAM role name (no path) whose assumed-role session the anchor provider must run as."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", var.anchor_operator_role_name))
+    error_message = "anchor_operator_role_name must be an IAM role name (1-64 chars, no path)."
+  }
+}
+
 variable "migrator_principal_arn" {
   description = "IAM role ARN of the dedicated migrator runtime (the only principal that may assume the writer roles). Never the API runtime."
   type        = string
