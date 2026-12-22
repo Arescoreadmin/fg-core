@@ -202,7 +202,7 @@ def test_dependency_security_gates_audit_the_migrator_profile() -> None:
     """The SDK left requirements.txt, so the production pip-audit gates must
     audit the migrator profile explicitly (fail-closed like the others)."""
     wf = (ROOT / ".github/workflows/fg-required.yml").read_text()
-    assert re.search(r"pip_audit \\\n\s+-r requirements-migrator\.txt", wf), (
+    assert re.search(r"pip_audit_gate\.py \\\n\s+-r requirements-migrator\.txt", wf), (
         "fg-required"
     )
     mk = (ROOT / "Makefile").read_text()

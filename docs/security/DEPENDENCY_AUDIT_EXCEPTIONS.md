@@ -10,7 +10,20 @@ removal condition, review cadence, owner, and date accepted.
 
 ## Active Exceptions
 
-_No active exceptions. The pip-audit gate blocks on all advisories with no suppressions._
+### EXC-DEP-005 (active; expires 2027-01-05T03:06:23Z)
+
+| Field | Value |
+|---|---|
+| **Advisory ID** | CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9 (medium, published 2026-12-22) |
+| **Package** | pillow==13.0.0 (transitive: `reportlab` → `pillow>=9.0.0`; `requirements.txt` only) |
+| **Reason** | No patched release exists (all versions ≤ 13.0.0 affected; 13.0.0 is the latest on PyPI). The flaw is an integer-overflow crash in `PIL.ImageMath` integer divide/modulo (`INT32_MIN / -1`) on mode-`I` images, e.g. from a crafted TIFF. |
+| **Reachability evidence** | No FrostGate code and no installed dependency calls `PIL.ImageMath` (`lambda_eval`/`unsafe_eval`); Pillow's own modules do not invoke it internally. `reportlab` and `pypdf` use Pillow only for image decode/encode. Pillow is imported directly only in two tests. Not reachable from API, workers, report rendering or artifact ingestion. |
+| **Prior certification** | Repository-wide pip-audit gate failure observed on PR #1016 (fg-required, 2026-12-22). |
+| **Controls** | Exception enforced only by `tools/ci/pip_audit_gate.py` from `security/pip_audit_exceptions.json`: exact package + version + advisory id/alias + requirement file + unexpired window; max validity 14 days; no auto-renew; expired/malformed/mismatched records fail closed; the finding is still printed and written to the audit report. No `--ignore-vuln` flag. |
+| **Removal condition** | Retire immediately when a compatible Pillow release fixes the advisory; reassess immediately if any code path starts calling `PIL.ImageMath`. |
+| **Review cadence** | Daily upstream fix check. |
+| **Owner** | Jason Cosat |
+| **Date accepted** | 2026-12-22T03:06:23Z (founder authorization, "FROSTGATE CORE — PILLOW DEPENDENCY SECURITY REPAIR") |
 
 ---
 

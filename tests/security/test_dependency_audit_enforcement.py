@@ -11,7 +11,7 @@ Verifies that:
   07  requirements-shared.txt pins starlette at >=1.3.1
   08  requirements.txt pins python-multipart at >=0.0.31
   09  pip-audit CI gate has no continue-on-error suppression
-  10  Exception doc has no active entries
+  10  Active doc exceptions match the validated pip-audit exception register
 
 Scope: OFFLINE ONLY. No network I/O. No subprocess network calls.
 The live pip-audit gate lives in the CI workflow step.
@@ -308,18 +308,36 @@ def test_enforcement_09_ci_pip_audit_is_blocking() -> None:
 # ===========================================================================
 
 
-def test_enforcement_10_no_active_exceptions() -> None:
-    """After P0-DEPENDENCY-REMEDIATION-001 all exceptions are closed.
+def test_enforcement_10_active_exceptions_match_register() -> None:
+    """Every active doc exception has exactly one valid register record.
 
-    The active exceptions section must explicitly state this or contain no
-    EXC-DEP-NNN entries.
+    P0-DEPENDENCY-REMEDIATION-001 closed all exceptions; EXC-DEP-005 later
+    reintroduced one policy-controlled exception (founder-authorized). The
+    doc's active EXC-DEP ids must equal the register's ids, each record must
+    pass the gate's validation (14-day max, no auto-renew, exact scope), and
+    the doc must name the record's package==version, every advisory id and
+    its expiry, so the scope cannot drift silently.
     """
+    import json
+
+    from tools.ci import pip_audit_gate as gate
+
     text = EXCEPTIONS_DOC.read_text(encoding="utf-8")
     active_section = text.split("## Active Exceptions")[1].split(
         "## Closed Exceptions"
     )[0]
-    has_exc_entry = bool(re.search(r"### EXC-DEP-\d+", active_section))
-    assert not has_exc_entry, (
-        "Active exceptions section still contains EXC-DEP entries; "
-        "close all exceptions before shipping P0-DEPENDENCY-REMEDIATION-001"
-    )
+    doc_ids = set(re.findall(r"### (EXC-DEP-\d+)", active_section))
+    register = REPO / "security" / "pip_audit_exceptions.json"
+    records = json.loads(register.read_text(encoding="utf-8"))["exceptions"]
+    reg_ids = [r["exception_id"] for r in records]
+    assert len(reg_ids) == len(set(reg_ids)), "duplicate exception ids"
+    assert doc_ids == set(reg_ids), (doc_ids, reg_ids)
+    for rec in records:
+        # Validate against the record's own approval instant (date-independent);
+        # expiry itself is enforced fail-closed by the live gate.
+        gate.load_exceptions(register, gate._ts(rec["approved_at"]))
+        block = active_section.split(f"### {rec['exception_id']}")[1].split("### ")[0]
+        assert f"{rec['package']}=={rec['version']}" in block
+        assert rec["expires_at"] in block
+        for adv in rec["advisory_ids"]:
+            assert adv in block, adv
