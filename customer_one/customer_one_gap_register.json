@@ -2265,6 +2265,190 @@
       "remaining_limitations": [
         "Performance only"
       ]
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_acceptance_status": "NOT_STARTED",
+      "production_evidence": [],
+      "owner": "Founder",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": "FDR-C1-OUTCOME-GAPS-001",
+      "security_impact": "LOW",
+      "security_blocker": false,
+      "effort_range_days": "not estimated",
+      "effort_confidence": "LOW",
+      "id": "C1-GAP-0040",
+      "audit_stream": "A09",
+      "classification": "MISSING_CAPABILITY",
+      "milestone": "C1-08",
+      "title": "No canonical client outcome measurement (baseline, improvement indicators, satisfaction)",
+      "description": "No canonical record measures a client's outcome: no customer-specific assessment baseline, no defined governance/control improvement indicators, no evidence-backed outcome capture, no satisfaction or willingness-to-recommend record, and no separation of verified outcomes from estimates. Without it Trust but Verify cannot be shown through customer outcomes. Initial delivery may be a controlled, auditable manual process; automated longitudinal outcome intelligence is a future enhancement and not a launch prerequisite.",
+      "source_evidence": [
+        "~/Projects/frostgate-audits/FG-CUSTOMER-ONE-OUTCOME-STRATEGY/OUTCOME_RECONCILIATION_20261222.md (private archive; founder registration decision 2026-12-22)",
+        "customer_one/customer_one_gap_register.json capability matrix (no outcome-measurement capability row)"
+      ],
+      "capability_state": "MISSING",
+      "priority": "P1",
+      "severity": "MEDIUM",
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Every Customer Zero and Customer One engagement",
+      "dependencies": [
+        "C1-GAP-0012",
+        "C1-GAP-0016"
+      ],
+      "recommended_disposition": "Before commercial activation: an approved, documented manual outcome-measurement procedure exercised in Customer Zero. Automation deferred (C1-11).",
+      "estimated_effort": "S",
+      "acceptance_criteria": [
+        "Customer-specific baseline recorded from the assessed evidence at engagement start",
+        "Defined, measurable governance and control improvement indicators",
+        "Each recorded outcome references its evidence; verified outcomes distinguished from estimates and unverified claims",
+        "Customer satisfaction and willingness-to-recommend captured with consent and attributed",
+        "Records tenant-scoped; no cross-tenant aggregation without consent; privacy preserved",
+        "Procedure exercised end to end in Customer Zero"
+      ],
+      "required_tests": [
+        "Tenant-isolation check on any stored outcome record (if system-stored)"
+      ],
+      "required_evidence": [
+        "Approved manual procedure",
+        "Customer Zero outcome record with evidence references"
+      ],
+      "remaining_limitations": [
+        "Automated longitudinal outcome intelligence is a future enhancement (not a launch prerequisite)"
+      ],
+      "customer_value": "Shows the client measurable, evidence-backed improvement; basis for retention and referral",
+      "commercial_impact": "Supports renewal, referral and recurring revenue claims without unsupported assertions",
+      "activation_requirement": "REQUIRED_BEFORE_ACTIVATION_VIA_APPROVED_MANUAL_PROCESS"
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_acceptance_status": "NOT_STARTED",
+      "production_evidence": [],
+      "owner": "Founder",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": "FDR-C1-OUTCOME-GAPS-001",
+      "security_impact": "LOW",
+      "security_blocker": false,
+      "effort_range_days": "not estimated",
+      "effort_confidence": "LOW",
+      "id": "C1-GAP-0041",
+      "audit_stream": "A01",
+      "classification": "PARTIAL_IMPLEMENTATION",
+      "milestone": "C1-08",
+      "title": "Verified remediation retesting and evidence-based closure/reopen not verified end to end",
+      "description": "C1-GAP-0005 (I-4/I-4.1) accepted the customer remediation tracking loop and governed verification in local synthetic scope only; the capability matrix (FA-D25 Remediation effectiveness, PARTIALLY_EFFECTIVE) records no verified retest workflow. Not established: objective retest acceptance criteria, linkage of finding, control, remediation action and retest evidence through closure, independent verification of selected outcomes, closure only on sufficient evidence, reopen on failed retest, and preserved history. Existing I-4 capability must be mapped before any implementation is proposed. Initial delivery may be a controlled manual verification process where canonical policy permits. The pilot must not promise unlimited remediation or retesting.",
+      "source_evidence": [
+        "~/Projects/frostgate-audits/FG-CUSTOMER-ONE-OUTCOME-STRATEGY/OUTCOME_RECONCILIATION_20261222.md (private archive; founder registration decision 2026-12-22)",
+        "customer_one/customer_one_gap_register.json capability_matrix FA-D25",
+        "C1-GAP-0005"
+      ],
+      "capability_state": "IMPLEMENTED",
+      "priority": "P1",
+      "severity": "MEDIUM",
+      "customer_impact": "HIGH",
+      "commercial_blocker": true,
+      "applicable_scope": "Findings selected for retest within the bounded pilot scope",
+      "dependencies": [
+        "C1-GAP-0005",
+        "C1-GAP-0008",
+        "C1-GAP-0012"
+      ],
+      "recommended_disposition": "First map existing I-4/I-4.1 capability against the criteria (read-only). Before activation: approved manual retest procedure for a bounded number of retests. Implementation only for proven gaps, under separate authorization.",
+      "estimated_effort": "UNKNOWN",
+      "acceptance_criteria": [
+        "Finding, control, remediation action and retest evidence linked and tenant-scoped",
+        "Objective retest acceptance criteria defined per finding class",
+        "Selected remediation outcomes independently verified by a named reviewer",
+        "Finding closes only when evidence is sufficient; failed retest reopens it",
+        "Historical findings and evidence preserved (append-only); complete tenant-scoped audit trail",
+        "Pilot terms bound the number of retests"
+      ],
+      "required_tests": [
+        "Coverage mapping of I-4/I-4.1 tests against each criterion",
+        "Reopen-on-failed-retest and no-closure-without-evidence tests (if implemented)"
+      ],
+      "required_evidence": [
+        "I-4/I-4.1 coverage mapping",
+        "Customer Zero retest record"
+      ],
+      "remaining_limitations": [
+        "Unlimited retesting is out of pilot scope"
+      ],
+      "customer_value": "Client can show verified, not claimed, remediation closure",
+      "commercial_impact": "Founder-stated differentiator (FOUNDER_DIRECTIVE: verified remediation closure); basis of recurring governance",
+      "activation_requirement": "REQUIRED_BEFORE_ACTIVATION_VIA_APPROVED_MANUAL_PROCESS"
+    },
+    {
+      "program_id": "FG-CUSTOMER-ONE-001",
+      "assigned_directive": null,
+      "assigned_pr": null,
+      "status": "TRIAGED",
+      "independent_acceptance_status": "NOT_STARTED",
+      "independent_acceptance_evidence": [],
+      "production_acceptance_status": "NOT_STARTED",
+      "production_evidence": [],
+      "owner": "Founder",
+      "scope_disposition": "IN_SCOPE",
+      "founder_decision_ref": "FDR-C1-OUTCOME-GAPS-001",
+      "security_impact": "LOW",
+      "security_blocker": false,
+      "effort_range_days": "not estimated",
+      "effort_confidence": "LOW",
+      "id": "C1-GAP-0042",
+      "audit_stream": "A07",
+      "classification": "VERIFICATION_REQUIRED",
+      "milestone": "C1-08",
+      "title": "Pilot delivery economics unmeasured; $5,000 pilot sustainability unvalidated",
+      "description": "No empirical measurement exists of founder and reviewer delivery hours, infrastructure and AI consumption, or per-phase cost (evidence collection, assessment, QA, reporting, follow-up). One-time, recurring, fixed and variable costs are not separated, so fully loaded delivery cost and contribution margin for the proposed $5,000 pilot (founder decision D-1) cannot be calculated. Bounded scope and change control are not defined. Customer Zero is the source of initial measurements; missing inputs must be recorded as missing, not estimated.",
+      "source_evidence": [
+        "~/Projects/frostgate-audits/FG-CUSTOMER-ONE-OUTCOME-STRATEGY/OUTCOME_RECONCILIATION_20261222.md (private archive; founder registration decision 2026-12-22)",
+        "C1-GAP-0016",
+        "C1-GAP-0017"
+      ],
+      "capability_state": "MISSING",
+      "priority": "P0",
+      "severity": "HIGH",
+      "customer_impact": "MEDIUM",
+      "commercial_blocker": true,
+      "applicable_scope": "First paid pilot (C1-10) and its pricing decision",
+      "dependencies": [
+        "C1-GAP-0012",
+        "C1-GAP-0016",
+        "C1-GAP-0017"
+      ],
+      "recommended_disposition": "Before commercial activation: measured Customer Zero delivery cost record and margin calculation; founder pricing decision (D-1) made against it. Manual time and cost capture is sufficient.",
+      "estimated_effort": "S",
+      "acceptance_criteria": [
+        "Actual founder and reviewer hours recorded per delivery phase",
+        "Actual infrastructure and AI consumption captured from billing or usage records",
+        "Costs classified one-time, recurring, fixed and variable",
+        "Fully loaded delivery cost and contribution margin computed for the $5,000 pilot",
+        "Missing inputs listed as missing; none invented",
+        "Bounded pilot scope and change-control rules written"
+      ],
+      "required_tests": [],
+      "required_evidence": [
+        "Customer Zero delivery cost record",
+        "Margin calculation",
+        "Pilot scope and change-control definition"
+      ],
+      "remaining_limitations": [
+        "Founder hours have no market rate until founder sets one (founder input)"
+      ],
+      "customer_value": "Sustainable, clearly bounded pilot the client can rely on",
+      "commercial_impact": "Determines whether the $5,000 pilot is viable before any commercial activation",
+      "activation_requirement": "REQUIRED_BEFORE_ACTIVATION (P0 commercial readiness; manual measurement acceptable)"
     }
   ],
   "retired_gaps": [],

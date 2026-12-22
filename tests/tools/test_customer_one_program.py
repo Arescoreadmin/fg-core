@@ -221,6 +221,10 @@ def test_audit_baseline_is_preserved_by_reconciliation() -> None:
         "C1-GAP-0037",
         "C1-GAP-0038",
         "C1-GAP-0039",
+        # Customer One outcome gaps (FDR-C1-OUTCOME-GAPS-001)
+        "C1-GAP-0040",
+        "C1-GAP-0041",
+        "C1-GAP-0042",
     }
     found_by_961 = {
         "C1-GAP-0028": ("P1", "FG-C1-PG-RUNTIME-INTEGRITY-001"),
@@ -1391,3 +1395,37 @@ def test_d2_retains_accept_001_for_every_offer_and_d1_stays_open() -> None:
     )
     assert "CUSTOMER-ZERO-ACCEPT-001" in {e["id"] for e in authority["blocked"]}
     assert not roadmap._check_item(authority, "CUSTOMER-ZERO-ACCEPT-001")
+
+
+def test_outcome_gaps_registered_without_authorizing_implementation() -> None:
+    """FDR-C1-OUTCOME-GAPS-001: three outcome gaps are registered only. They
+    authorize no directive, are not sequenced, are manual-process capable and
+    do not make full automation a launch prerequisite."""
+    program, register, _ = _load()
+    gaps = {g["id"]: g for g in register["gaps"]}
+    expected = {"C1-GAP-0040": "P1", "C1-GAP-0041": "P1", "C1-GAP-0042": "P0"}
+    for gid, prio in expected.items():
+        g = gaps[gid]
+        assert g["priority"] == prio
+        assert g["status"] == "TRIAGED"
+        assert g["assigned_directive"] is None and g["assigned_pr"] is None
+        assert g["founder_decision_ref"] == "FDR-C1-OUTCOME-GAPS-001"
+        assert g["commercial_blocker"] is True and g["security_blocker"] is False
+        assert "MANUAL" in g["activation_requirement"].upper()
+        assert (
+            g["acceptance_criteria"] and g["customer_value"] and g["commercial_impact"]
+        )
+    assert "Automation deferred" in gaps["C1-GAP-0040"]["recommended_disposition"]
+    assert "C1-GAP-0005" in gaps["C1-GAP-0041"]["dependencies"]
+    assert "none invented" in " ".join(gaps["C1-GAP-0042"]["acceptance_criteria"])
+    roadmap = program["implementation_roadmap"]
+    unscheduled = {u["gap"] for u in roadmap["unscheduled_gaps"]}
+    assert set(expected) <= unscheduled
+    for d in roadmap["proposed_directives"]:
+        assert not set(expected) & set(d.get("source_gaps", []))
+    fdr = [
+        d for d in roadmap["founder_decisions"] if d["id"] == "FDR-C1-OUTCOME-GAPS-001"
+    ]
+    assert len(fdr) == 1 and "authorizes no implementation" in fdr[0]["status"]
+    gate = program["readiness_reporting"]["commercial_gate"]["verdict"]
+    assert gate == "NO_GO"

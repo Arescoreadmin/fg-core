@@ -615,3 +615,14 @@ Production NOT_VERIFIED; Customer One NO_GO; C2.3C NOT AUTHORIZED.
 - **D-2:** CUSTOMER-ZERO-ACCEPT-001 is retained as mandatory for every offer; there is no OFFER A exemption (see the §9 note). D-1 is not recorded here.
 
 No gap closes. Production NOT_VERIFIED; Customer One NO_GO; C2.3C NOT AUTHORIZED.
+
+**Reconciled 2026-12-22 (HEAD ee34eda24 — FDR-C1-OUTCOME-GAPS-001, founder registration decision).** Effective only on the founder-approved merge. Records and governance tests only.
+
+- **Registered** (status TRIAGED, no assigned directive, placed in `unscheduled_gaps`):
+  - C1-GAP-0040 (P1): client outcome measurement (baseline, improvement indicators, evidence-backed outcomes, satisfaction and willingness to recommend, verified vs estimated).
+  - C1-GAP-0041 (P1): verified remediation retesting (linked evidence, objective retest criteria, independent verification, evidence-based closure, reopen on failure, preserved history). Existing I-4/I-4.1 capability (C1-GAP-0005) is mapped first.
+  - C1-GAP-0042 (P0 commercial readiness): pilot delivery economics measured in Customer Zero before the D-1 price decision; missing inputs recorded as missing.
+- **Activation:** each is required before commercial activation but may be met through an approved, controlled manual process. Full automation is not a launch prerequisite; C1-GAP-0040 automation is deferred to C1-11.
+- **Not changed:** `next_sequence`, every proposed directive, production gates, D-1. No implementation, production operation or commercial activation is authorized.
+
+Production NOT_VERIFIED; Customer One NO_GO.
