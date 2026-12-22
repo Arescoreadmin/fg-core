@@ -1,0 +1,24 @@
+{
+  "schema": "fg-pip-audit-exceptions/v1",
+  "policy": "docs/security/DEPENDENCY_AUDIT_EXCEPTIONS.md",
+  "exceptions": [
+    {
+      "exception_id": "EXC-DEP-005",
+      "package": "pillow",
+      "version": "13.0.0",
+      "advisory_ids": [
+        "CVE-2026-137940",
+        "GHSA-rr9w-vmjp-9cg9"
+      ],
+      "requirement_files": [
+        "requirements.txt"
+      ],
+      "owner": "Jason Cosat",
+      "approved_at": "2026-12-22T03:06:23Z",
+      "expires_at": "2027-01-05T03:06:23Z",
+      "review_cadence": "daily upstream fix check",
+      "removal_condition": "Retire immediately when a compatible Pillow release fixes GHSA-rr9w-vmjp-9cg9, or reassess immediately if any code path starts calling PIL.ImageMath.",
+      "auto_renew": false
+    }
+  ]
+}

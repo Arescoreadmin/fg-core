@@ -88,21 +88,25 @@ jobs:
 
       - name: Dependency vulnerability audit (pip-audit)
         shell: bash
-        # P0-DEPENDENCY-REMEDIATION-001: all prior exceptions closed; gate is
-        # now fail-closed with no --ignore-vuln suppressions.
+        # P0-DEPENDENCY-REMEDIATION-001: fail-closed; no --ignore-vuln flags.
+        # Exceptions only via tools/ci/pip_audit_gate.py + register (max 14 days).
         # Scoped to production deps (-r requirements.txt) to exclude dev-only
         # transitive packages (e.g. standalone uv) from blocking the build.
         # See docs/security/DEPENDENCY_AUDIT_EXCEPTIONS.md for exception policy.
         run: |
           set -euo pipefail
           mkdir -p artifacts/fg-required
-          .venv/bin/python -m pip_audit \
+          # EXC-DEP-005: policy-controlled, time-bound exceptions only
+          # (security/pip_audit_exceptions.json; fail-closed on expiry/malformed).
+          .venv/bin/python tools/ci/pip_audit_gate.py \
             -r requirements.txt \
+            --report artifacts/fg-required/pip-audit.json \
             2>&1 | tee artifacts/fg-required/pip-audit.txt
           # C2.3B D9: the dedicated migrator image's complete closure
           # (the only production profile that carries the AWS SDK)
-          .venv/bin/python -m pip_audit \
+          .venv/bin/python tools/ci/pip_audit_gate.py \
             -r requirements-migrator.txt \
+            --report artifacts/fg-required/pip-audit-migrator.json \
             2>&1 | tee artifacts/fg-required/pip-audit-migrator.txt
 
       - name: Run required-tests gate resolution tests
