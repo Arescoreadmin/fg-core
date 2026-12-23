@@ -454,6 +454,65 @@ def test_production_operations_authorization_is_bounded() -> None:
         "Does NOT authorize any other proposed C1 directive or I-4",
     ):
         assert required in scope, required
+    # Stage C2.3C TEST-scope amendment (2026-12-23): one disposable c23c-test
+    # environment, phased, founder present for every AWS change, bounded spend;
+    # no production activation. The whole amendment is pinned by hash so that no
+    # sentence can be added, removed or widened without failing this test.
+    start = scope.index("Stage C2.3C TEST-scope amendment")
+    tail = "Successful C2.3C is not production release authorization."
+    # The amendment must be the final text of the scope, so nothing can be
+    # appended after the pinned span.
+    assert scope.endswith(tail)
+    # The whole D-4 scope is pinned as well, so no text can be inserted into the
+    # earlier amendments to widen this one either.
+    assert (
+        hashlib.sha256(scope.encode()).hexdigest()
+        == "f031a24a4130e02b30bda1e64207b1113c32ba7c58dd933467991a8d4be36c01"
+    )
+    amendment = scope[start:]
+    assert (
+        hashlib.sha256(amendment.encode()).hexdigest()
+        == "4144577ae1f6fd2551513c50d73664db9bebc371bcbe72da1587dcbca61192db"
+    )
+    for required in (
+        "FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3C/TEST-20261223",
+        "edd000ec70a3d2e147412b3b4b7002d9476d2082b9bbcfafece32a0e522670f0",
+        "not a founder signature",
+        "for this TEST scope only",
+        "ONE disposable test environment named c23c-test, never production",
+        "any failure stops the phase with no retry unless the founder authorizes one",
+        "Every step that changes AWS",
+        "including agent test writes in C-4) runs only while the founder is present",
+        "MFA on the management login",
+        "the founder reviews the plan",
+        "no agent runs terraform apply",
+        "GOVERNANCE retention of 1 day",
+        "no -target",
+        "founder-issued temporary credentials only",
+        "hashicorp/aws 5.100.0",
+        "over a short measured window",
+        "publisher signature",
+        "writing synthetic records only",
+        "with no permanent keys",
+        "any teardown needs its own founder authorization",
+        "notification budgets of 10 USD per month per account",
+        "any budget notification stops C2.3C",
+        "NOT authorized by this amendment: COMPLIANCE retention, any production environment",
+        "API restoration, Stage C3 to C5",
+        "CloudTrail data events and remote state backends",
+    ):
+        assert required in amendment, required
+    lane_a = next(
+        lane for lane in authority["execution_lanes"]["lanes"] if lane["id"] == "A"
+    )
+    assert "c23c-test" in " ".join(lane_a["boundary"].split())
+    op_note = next(
+        o
+        for o in program["implementation_roadmap"]["operational_items"]
+        if o["id"] == "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+    )["note"]
+    assert "Stage C2.3C TEST-scope amendment (2026-12-23)" in op_note
+    assert "no production activation" in op_note
     # Stage C2.3B closeout amendment (2026-12-10): D8/D9/D10 engineering only;
     # no production migration, deployment, Railway change or provisioning.
     for required in (
