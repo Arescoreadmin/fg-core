@@ -302,22 +302,23 @@ next_sequence:
       passes; any failure stops the phase with no retry unless the founder authorizes one.
       Every step that changes AWS (account, IAM, resource, data or configuration changes,
       including agent test writes in C-4) runs only while the founder is present in the
-      session. C-0: the founder creates two new member accounts (register and anchor) under
+      session, and every AWS session in C2.3C uses founder-issued temporary credentials only,
+      with no permanent keys. C-0: the founder creates two new member accounts (register and anchor) under
       AWS Organizations, with the existing account as management account and MFA on the
       management login (D-C1), region us-east-1 (D-C2). C-1: one operator role per account,
       scoped to the module's resources, and one test migrator role in the existing account,
       assumable only by the founder's session and deleted at close (D-C8); templates drafted
       by an agent, reviewed by a non-implementing reviewer and applied by the founder. C-2:
       after the founder verifies the HashiCorp publisher signature for the pinned AWS
-      provider (D-C10), an agent runs offline terraform init from the reviewed provider
+      provider, hashicorp/aws 5.100.0 as locked in infra/.terraform.lock.hcl (D-C10), an agent runs offline terraform init from the reviewed provider
       cache, then validate and plan under both operator sessions, with the identity
       postconditions passing and no -target; the founder reviews the plan. C-3: the founder
       runs terraform apply of the reviewed plan only (D-C6); no agent runs terraform apply;
       GOVERNANCE retention of 1 day (D-C4); local Terraform state in the private evidence
       store, sealed by sha256, with no remote backend (D-C7). C-4: an agent runs real-service
       conformance, negative-permission, latency, error-rate and cost verification (C2.3A
-      design section 8 items 2 to 7), writing synthetic records only, with founder-issued
-      temporary sessions and no permanent keys. C-5: sealed evidence; the test stack is kept
+      design section 8 items 2 to 7) over a short measured window, writing synthetic records
+      only. C-5: sealed evidence; the test stack is kept
       until the production design is decided (D-C9), and any teardown needs its own founder
       authorization. Spending ceiling: notification budgets of 10 USD per month per account;
       any budget notification stops C2.3C and is reported to the founder (D-C3). NOT

@@ -630,7 +630,7 @@ Production NOT_VERIFIED; Customer One NO_GO.
 **Reconciled 2026-12-23 (HEAD d41db4949 — FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 Stage C2.3C TEST-scope amendment).** Effective only on the founder-approved merge. Authority-only change: no runtime, migration, contract, dependency, workflow or infrastructure change.
 
 - The founder authorized Stage C2.3C for a disposable test scope (reference `FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3C/TEST-20261223`; decisions D-C1 to D-C10 accepted as recommended; acceptance receipt seal `edd000ec…70f0`, an agent transcription bound by hash). This is recorded as an amendment to the existing D-4 entry, not a new directive.
-- **Scope:** one disposable environment, `c23c-test`, never production, in phases C-0 to C-5. Each phase starts only after the previous one passes, and any failure stops it. Every step that changes AWS, including agent test writes, runs only while the founder is present.
+- **Scope:** one disposable environment, `c23c-test`, never production, in phases C-0 to C-5. Each phase starts only after the previous one passes, and any failure stops it. Every step that changes AWS, including agent test writes, runs only while the founder is present. Every AWS session uses founder-issued temporary credentials only, with no permanent keys.
   - **C-0:** two new member accounts (register and anchor) under AWS Organizations, created by the founder, in us-east-1, with MFA on the management login.
   - **C-1:** reviewed operator roles and a test migrator role, applied by the founder.
   - **C-2:** provider publisher signature verified by the founder, then an agent runs offline init, validate and plan; the founder reviews the plan.

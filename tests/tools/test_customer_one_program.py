@@ -460,10 +460,19 @@ def test_production_operations_authorization_is_bounded() -> None:
     # sentence can be added, removed or widened without failing this test.
     start = scope.index("Stage C2.3C TEST-scope amendment")
     tail = "Successful C2.3C is not production release authorization."
-    amendment = scope[start : scope.index(tail, start) + len(tail)]
+    # The amendment must be the final text of the scope, so nothing can be
+    # appended after the pinned span.
+    assert scope.endswith(tail)
+    # The whole D-4 scope is pinned as well, so no text can be inserted into the
+    # earlier amendments to widen this one either.
+    assert (
+        hashlib.sha256(scope.encode()).hexdigest()
+        == "f031a24a4130e02b30bda1e64207b1113c32ba7c58dd933467991a8d4be36c01"
+    )
+    amendment = scope[start:]
     assert (
         hashlib.sha256(amendment.encode()).hexdigest()
-        == "1885f642c5d6156d4dbbbbbb5975c35c25ac407cea1c1310a8f2ee50b0849c54"
+        == "4144577ae1f6fd2551513c50d73664db9bebc371bcbe72da1587dcbca61192db"
     )
     for required in (
         "FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3C/TEST-20261223",
@@ -479,9 +488,12 @@ def test_production_operations_authorization_is_bounded() -> None:
         "no agent runs terraform apply",
         "GOVERNANCE retention of 1 day",
         "no -target",
+        "founder-issued temporary credentials only",
+        "hashicorp/aws 5.100.0",
+        "over a short measured window",
         "publisher signature",
         "writing synthetic records only",
-        "no permanent keys",
+        "with no permanent keys",
         "any teardown needs its own founder authorization",
         "notification budgets of 10 USD per month per account",
         "any budget notification stops C2.3C",
