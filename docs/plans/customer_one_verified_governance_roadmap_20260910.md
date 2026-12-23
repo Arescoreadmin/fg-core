@@ -657,3 +657,18 @@ Production NOT_VERIFIED; Customer One NO_GO. Successful C2.3C is not production 
 
 Production NOT_VERIFIED; Customer One NO_GO.
 
+**Reconciled 2026-12-23 (HEAD 832452c99 — FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 Engineering account amendment).** Effective only on the founder-approved merge. Authority-only change: no runtime, migration, contract, dependency, workflow or infrastructure change.
+
+- The founder directed one engineering account where an agent can make the needed AWS changes without the founder doing them (reference `FG-C1-ENGINEERING-ACCOUNT-20261223`; decisions D-E1 to D-E8 in the sealed request, seal `4de42e1f…d1f7`). This is recorded as an amendment to the existing D-4 entry, after the C2.3C one, not a new directive.
+- **Scope:** ONE extra member account, `engineering`, created by the founder in the founder-present C-0 session, in its own organizational unit. Inside it only, an agent may plan and apply changes, including terraform apply, without the founder present.
+  - **Access:** IAM Identity Center only, one permission set for this account only, each sign-in approved by the founder, sessions of at most 4 hours. No IAM users, access keys or permanent credentials.
+  - **Guardrails:** attached by the founder before the first agent sign-in, after non-implementer review: service control policies (region, IAM users and keys, identity providers, Identity Center roles, leaving the organization, the organization trail, account and billing settings, S3 public access, purchase commitments) and a resource control policy limiting access to principals inside the organization.
+  - **Logging:** the organization CloudTrail trail covers the account, with logs held in the management account.
+  - **Spending ceiling:** a notification budget of 10 USD per month; any notification stops agent work there.
+  - **Data:** no production or customer data, credentials or secrets.
+- **Unchanged:** the C2.3C rules for the `c23c-test` register and anchor accounts. Work reaches them only as reviewed Terraform under the C2.3C phases, with the founder present. Engineering work is never acceptance evidence.
+- **Not authorized:** agent AWS changes outside the engineering account, cross-account access from it, any production environment, production activation, API restoration, Stage C3 to C5 and other spending.
+- No gap changes status.
+
+Production NOT_VERIFIED; Customer One NO_GO. The engineering account is never acceptance evidence and never production.
+

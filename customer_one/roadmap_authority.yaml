@@ -64,6 +64,12 @@ authority_file: "docs/plans/customer_one_verified_governance_roadmap_20260910.md
 # environment (c23c-test) and real-service verification, phases C-0 to C-5, notification budget
 # ceiling 10 USD per month per account. No COMPLIANCE retention, production environment, production
 # activation or API restoration. Not a new directive.
+# FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 Engineering account amendment (2026-12-23, founder
+# direction FG-C1-ENGINEERING-ACCOUNT-20261223, effective on founder-approved merge): ONE engineering
+# member account where an agent may apply development changes without the founder present, through
+# IAM Identity Center sessions the founder approves, behind founder-attached guardrails and a
+# 10 USD per month notification budget. Never acceptance evidence, never production. C2.3C rules for
+# the c23c-test accounts unchanged. Not a new directive.
 customer_one_program: "customer_one/customer_one_program.yaml"
 customer_one_gap_register: "customer_one/customer_one_gap_register.json"
 phase: "Identity Platform Completion → First Paying Client"
@@ -327,6 +333,46 @@ next_sequence:
       restoration, Stage C3 to C5, production data, any other spending, customer managed
       keys, CloudTrail data events and remote state backends.
       Successful C2.3C is not production release authorization.
+      Engineering account amendment (founder direction 2026-12-23, reference
+      FG-C1-ENGINEERING-ACCOUNT-20261223, founder decisions D-E1 to D-E8 in the sealed request
+      C1_ENGINEERING_ACCOUNT_REQUEST_20261223, seal sha256
+      4de42e1feec0d5359b640181e5e88a00b7589106b52ac72bc86215d73c37d1f7; effective only on the
+      founder-approved merge of this amendment; Freeze Law criteria (1) and (3) as above,
+      because agent-applied development work shortens the path to a verified Stage C while the
+      production API stays refused): ONE additional member account named engineering (D-E1),
+      created by the founder in the founder-present C-0 session alongside the two C2.3C
+      accounts, in its own organizational unit, separate from the management account, the
+      c23c-test register and anchor accounts and any production environment. Inside the
+      engineering account only, an agent may plan and apply infrastructure changes, including
+      terraform apply, and may run real-service tests without the founder present (D-E2);
+      this is development work, never acceptance evidence for C-4 or any later stage, and it
+      changes nothing in the C2.3C rules for the register and anchor accounts. Changes reach
+      the c23c-test accounts only as reviewed Terraform under the C2.3C phases, with the
+      founder present. Agent access is only through IAM Identity Center, with one permission
+      set assigned to the engineering account only, each sign-in approved by the founder in
+      the browser and a session of at most 4 hours (D-E3); no IAM users, access keys or other
+      permanent credentials; the agent never holds management account, root or c23c-test
+      credentials. Before the first agent sign-in, the founder attaches from the management
+      account guardrails drafted by an agent and reviewed by a non-implementing reviewer
+      (D-E4): service control policies on the engineering organizational unit that deny
+      regions other than us-east-1 except the global services AWS requires, IAM user and
+      access key creation, new identity providers, changes to roles managed by IAM Identity
+      Center, leaving the organization, changes to the organization CloudTrail trail and to
+      account, billing or organization settings, changes to S3 account-level Block Public
+      Access, and purchases of reserved capacity, savings plans or marketplace subscriptions;
+      and a resource control policy that limits role assumption and data access to principals
+      inside the organization. The organization CloudTrail trail covers the engineering
+      account, with logs stored in the management account and not writable from the
+      engineering account (D-E5). Spending ceiling: a notification budget of 10 USD per month
+      on the engineering account; any budget notification stops agent work in the account and
+      is reported to the founder (D-E6). No production or customer data, production
+      credentials or production secrets are placed in the engineering account (D-E7).
+      Suspending agent access, changing the guardrails or the permission set, and closing the
+      account are founder actions only (D-E8). NOT authorized by this amendment: agent-run
+      terraform apply or any agent AWS change outside the engineering account, cross-account
+      access from the engineering account, any production environment, production
+      activation, API restoration, Stage C3 to C5 and any other spending.
+      The engineering account is never acceptance evidence and never production.
     single_founder_control:
       founder_decision: "FDR-C1-SINGLE-FOUNDER-CONTROL-001 (D-G1)"
       decided_by: "Founder (Jason Cosat), 2026-12-15"
@@ -485,7 +531,9 @@ execution_lanes:
       boundary: >
         Every production activation keeps its own founder authorization (unchanged D-4 rule).
         C2.3C stays NOT authorized, except the disposable c23c-test scope named by the D-4
-        Stage C2.3C TEST-scope amendment (2026-12-23).
+        Stage C2.3C TEST-scope amendment (2026-12-23). Agent-applied changes without the
+        founder present are limited to the engineering account named by the D-4 Engineering
+        account amendment (2026-12-23).
     - id: "B"
       name: "Customer One engineering in isolated synthetic environments"
       items: ["FG-C1-CUSTOMER-REMEDIATION-LOOP-001", "FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001"]

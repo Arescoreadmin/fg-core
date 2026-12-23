@@ -460,16 +460,24 @@ def test_production_operations_authorization_is_bounded() -> None:
     # sentence can be added, removed or widened without failing this test.
     start = scope.index("Stage C2.3C TEST-scope amendment")
     tail = "Successful C2.3C is not production release authorization."
-    # The amendment must be the final text of the scope, so nothing can be
-    # appended after the pinned span.
-    assert scope.endswith(tail)
+    end = scope.index(tail) + len(tail)
+    # The Engineering account amendment (2026-12-23) follows the C2.3C one and
+    # must be the final text of the scope, so nothing can be appended after the
+    # pinned spans.
+    eng_start = scope.index("Engineering account amendment")
+    eng_tail = (
+        "The engineering account is never acceptance evidence and never production."
+    )
+    assert scope[end:eng_start] == " "
+    assert scope.endswith(eng_tail)
     # The whole D-4 scope is pinned as well, so no text can be inserted into the
-    # earlier amendments to widen this one either.
+    # earlier amendments to widen these ones either.
     assert (
         hashlib.sha256(scope.encode()).hexdigest()
-        == "f031a24a4130e02b30bda1e64207b1113c32ba7c58dd933467991a8d4be36c01"
+        == "a45189e4bdeaae691a2eaf69543516f6f0d3adcf4cf908bb761541e3c0638a4e"
     )
-    amendment = scope[start:]
+    # The C2.3C amendment text is unchanged by the engineering amendment.
+    amendment = scope[start:end]
     assert (
         hashlib.sha256(amendment.encode()).hexdigest()
         == "4144577ae1f6fd2551513c50d73664db9bebc371bcbe72da1587dcbca61192db"
@@ -502,10 +510,53 @@ def test_production_operations_authorization_is_bounded() -> None:
         "CloudTrail data events and remote state backends",
     ):
         assert required in amendment, required
+    # Engineering account amendment (2026-12-23): ONE engineering account where
+    # an agent may apply development changes without the founder present; the
+    # c23c-test rules are unchanged; never acceptance evidence or production.
+    eng = scope[eng_start:]
+    assert (
+        hashlib.sha256(eng.encode()).hexdigest()
+        == "4f593cce96928a63eb442a528324cd1ec259d6e806d0d692b3bd00b2b7930742"
+    )
+    for required in (
+        "FG-C1-ENGINEERING-ACCOUNT-20261223",
+        "4de42e1feec0d5359b640181e5e88a00b7589106b52ac72bc86215d73c37d1f7",
+        "effective only on the founder-approved merge of this amendment",
+        "ONE additional member account named engineering",
+        "created by the founder in the founder-present C-0 session",
+        "in its own organizational unit",
+        "Inside the engineering account only, an agent may plan and apply",
+        "never acceptance evidence for C-4 or any later stage",
+        "changes nothing in the C2.3C rules for the register and anchor accounts",
+        "only as reviewed Terraform under the C2.3C phases, with the founder present",
+        "only through IAM Identity Center",
+        "assigned to the engineering account only",
+        "each sign-in approved by the founder",
+        "a session of at most 4 hours",
+        "no IAM users, access keys or other permanent credentials",
+        "never holds management account, root or c23c-test credentials",
+        "Before the first agent sign-in, the founder attaches",
+        "reviewed by a non-implementing reviewer",
+        "deny regions other than us-east-1",
+        "IAM user and access key creation",
+        "changes to roles managed by IAM Identity Center",
+        "changes to the organization CloudTrail trail",
+        "a resource control policy that limits role assumption",
+        "not writable from the engineering account",
+        "a notification budget of 10 USD per month on the engineering account",
+        "any budget notification stops agent work in the account",
+        "No production or customer data, production credentials or production secrets",
+        "are founder actions only",
+        "any agent AWS change outside the engineering account",
+        "cross-account access from the engineering account",
+        "API restoration, Stage C3 to C5 and any other spending",
+    ):
+        assert required in eng, required
     lane_a = next(
         lane for lane in authority["execution_lanes"]["lanes"] if lane["id"] == "A"
     )
     assert "c23c-test" in " ".join(lane_a["boundary"].split())
+    assert "limited to the engineering account" in " ".join(lane_a["boundary"].split())
     op_note = next(
         o
         for o in program["implementation_roadmap"]["operational_items"]
@@ -513,6 +564,8 @@ def test_production_operations_authorization_is_bounded() -> None:
     )["note"]
     assert "Stage C2.3C TEST-scope amendment (2026-12-23)" in op_note
     assert "no production activation" in op_note
+    assert "Engineering account amendment (2026-12-23)" in op_note
+    assert "never acceptance evidence" in op_note
     # Stage C2.3B closeout amendment (2026-12-10): D8/D9/D10 engineering only;
     # no production migration, deployment, Railway change or provisioning.
     for required in (
