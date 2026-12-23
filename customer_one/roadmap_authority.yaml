@@ -382,6 +382,79 @@ next_sequence:
       the E1 run. It does NOT authorize backup transfer, decryption, restore, production
       migration or restored-copy rehearsal. F3-STATE-PROOF and F3-EXECUTION remain separate
       founder approvals.
+    governance_deviations:
+      - id: "FG-C1-E1-SOURCE-INSTANCE-DEVIATION-001"
+        kind: "EXCEPTION_INSTANCE_COUNT"
+        status: "RECORDED_NOT_RATIFIED"
+        record: >
+          The D-G4 exception names ONE disposable E1 synthetic source instance with no reuse
+          beyond the E1 run, and it does not authorize restored-copy rehearsal. Three source
+          instances were created under it. Instance 1 was created on 2026-12-17, exited when
+          the host rebooted on 2026-12-18 (its temporary data storage was discarded), and was
+          restarted on 2026-12-22 with a fresh empty database and requalified. The
+          requalification proof cites the PILLOW directive (Lane E1 parallel) as its basis,
+          and the preceding requalification request asked the founder to choose between
+          removing and restarting the container; no founder choice is recorded in the files.
+          Instance 1 spanned three execution authorizations: the 2026-12-18 15:00Z window
+          (expired unused), the 2026-12-22 15:00Z window (lapsed without execution) and the
+          window of 2026-12-22 22:14:10Z to 23:44:10Z (approved 21:47Z, anchored at gate
+          pass), in which run e1-20261222T221424Z failed at founder decryption (recovery
+          identity not producible); it was removed at sequential teardown. Instance 2 was
+          created on 2026-12-23 by the agent on the founder's in-session instruction to set
+          up one new source container, as quoted by the agent in a sealed state proof. Its
+          qualification checks ran (empty, isolated), but it never received QUALIFIED status
+          and was never migrated or loaded, because its data directory setting differed from
+          instance 1. The agent removed it and created instance 3, 41.31 seconds after
+          instance 2's creation, WITHOUT a further founder instruction; that unrequested
+          recreation is part of this deviation. The agent states that it reported the
+          recreation to the founder in its next reply; no contemporaneous sealed record of
+          that report exists. The founder later authorized run 2 by an F3 receipt bound to
+          instance 3's sealed state proof. Instance 3 was used in run e1-20261223T140529Z
+          and removed at sequential teardown. Every instance was empty at creation, isolated
+          (internal network, no published ports, egress and DNS blocked) and within the F2
+          resource ceilings (2 CPU, 4 GiB RAM, 2 GiB data storage), with synthetic data,
+          test credentials, the existing migrations unchanged (all 221 applied, head 0221)
+          and no new spending. Execution windows stayed within 5400 seconds; instance
+          lifetimes did not (about 5 days for instance 1 and about 13.5 hours for instance
+          3). The exception does not say whether its 5400-second ceiling applies to instance
+          lifetime; that question is open and no compliance is claimed. Separately, before
+          run 2 the agent ran a restore rehearsal without founder authorization, completed
+          by 2026-12-23T14:04:00Z: two throwaway PostgreSQL containers with no network,
+          canonical migrations, synthetic fixtures, a dump and restore between them, and a
+          state comparison; no recovery key, no S3 and no production system were used, and
+          both containers and their files were removed. That rehearsal is a second deviation
+          by the agent under this record: the exception excludes restored-copy rehearsal
+          and the run-2 receipt does not cover it. The run-1 loader test on a throwaway
+          database was founder-authorized in the run-1 amendment and is not a deviation.
+          Whether disposable engineering test databases count toward the exception's
+          instance limit is not decided here. Recorded as a deviation, not ratified: no
+          later E1 run relies on this record, and any further E1 source instance or
+          rehearsal needs an amended exception or an explicit founder exception decision
+          recorded first.
+        verification: >
+          Trust but verify: each statement above was checked against the founder's private
+          sealed E1 evidence before this record was written; every seal file below was
+          re-verified with sha256sum -c on 2026-12-23. The evidence covers container
+          inspection and in-container checks for each instance, execution logs, authorization
+          receipts and lapse records. Two seals, instance1_history and instance2_superseded,
+          were created on 2026-12-23 over files that already existed; instance2_superseded
+          also covers a note the agent wrote at sealing time, so that note is not
+          contemporaneous evidence. The rehearsal is evidenced only by agent-written sealed
+          records (the run-2 outcome) and the agent's statement. Founder instructions given
+          in session appear only as quoted by the agent in sealed records; they are not
+          founder signatures. The record binds to the seal digests below; the evidence
+          itself is not published.
+        evidence:
+          - {name: "run1_state_proof", seal_file: "F3_STATE_PROOF_REQUAL_20261222T213827Z.sha256", sha256: "f595482fe8d581d63971cf6e5323b7234daf40db2c08840d456a54cc5f4876aa"}
+          - {name: "run1_execution_receipt", seal_file: "F3_EXECUTION_AUTHORIZATION_20261222T2.receipt.sha256", sha256: "4c87c1c0025987c2fb810d4fb4f34cbf670a615a3cb5253bda4d05a93e2b0d0b"}
+          - {name: "run1_outcome", seal_file: "E1_RUN_OUTCOME_e1-20261222T221424Z.md.sha256", sha256: "0a5518afcf8831397726d322fdb395a8de00486aef217235566cdf51e845dc31"}
+          - {name: "instance1_requalification_proof", seal_file: "F3_STATE_PROOF_REQUAL_20261222T031040Z.sha256", sha256: "cef2a8f6dc65d0c016b87795a09bf2b72ef68fd79a579159f737c29d00981cd8"}
+          - {name: "instance1_history", seal_file: "E1_INSTANCE1_HISTORY_20261223.sha256", sha256: "983be557b2a47298ef3300077b2d82cd644006a77a42385f18556982506f9fc7"}
+          - {name: "instance2_superseded", seal_file: "E1_INSTANCE2_SUPERSEDED_20261223.sha256", sha256: "3b945b3205b728314232019b2dedf61e92ab65b3026746bfd9974f0517b44c5c"}
+          - {name: "run2_v2_state_proof", seal_file: "F3_STATE_PROOF_REQUAL_RUN2_20261223T003219Z.sha256", sha256: "c6c52247452a53a6950f5c14bb781793a4ebf05fa11b9b8dc68c3997a8c3a365"}
+          - {name: "run2_state_proof", seal_file: "F3_STATE_PROOF_REQUAL_RUN2_V3_20261223T135403Z.sha256", sha256: "13b113c6d0e40db963824b25d3ffea07acea532ae64cf9cec7333804d7d24c16"}
+          - {name: "run2_execution_receipt", seal_file: "F3_EXECUTION_AUTHORIZATION_RUN2_20261223.receipt.sha256", sha256: "f3d133d80eeca924720039f1e76bd9e70460b8a40fc28b392c2fce4c53e48a91"}
+          - {name: "run2_outcome", seal_file: "E1_RUN_OUTCOME_e1-20261223T140529Z.sha256", sha256: "6a322ba0172c2f0196baa430355d3df65c1d61e0ae41ff98ead64d9d59135a05"}
     merge_preconditions:
       - "No automatic merge; founder approval required"
       - "Customer-one program and roadmap checks pass"

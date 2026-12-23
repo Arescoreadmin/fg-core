@@ -27828,3 +27828,26 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - **N-5:** the overlap with the E1 deviation PR is now stated in the PR description.
   - **F-8** stays open (pre-existing module regex) and is recorded for C-2.
 
+## 2026-12-23 — docs(governance): record E1 source instance-count deviation (FG-C1-E1-SOURCE-INSTANCE-DEVIATION-001)
+
+- **Problem:** the D-G4 E1 synthetic source migration exception names ONE disposable source instance with no reuse beyond the E1 run. Three were created: run 1, an instance removed empty and never qualified, and run 2.
+- **Authority:** founder instruction 2026-12-23 ("draft the deviation PR"). Records only; follows the `governance_deviations` precedent on the I-4 entries.
+- **Change:** a `governance_deviations` record (status `RECORDED_NOT_RATIFIED`) on the D-4 entry in `customer_one/roadmap_authority.yaml`; test assertions; governance roadmap reconciliation paragraph; ROADMAP row; refreshed offline simulation evidence.
+- **Not changed:** the exception text, gap statuses, `next_sequence`, runtime, migrations, contracts, dependencies, workflows, infrastructure. Nothing is ratified.
+- **Public-repo disclosure:** no account IDs, host paths, key material or container identifiers are recorded.
+- **Independent review correction (NO_GO 9.660 on 9ec4e0ec1):**
+  - **F-1 (HIGH):** the claim that each later instance was created on explicit founder instruction was overstated. The founder instructed one container. The agent recreated instance 3 without a further instruction, and that recreation is now recorded as part of the deviation. Corrected in the record, the governance roadmap, ROADMAP and the PR description.
+  - **F-2:** instance 1's history is added: created 2026-12-17, exited in the 2026-12-18 reboot, restarted 2026-12-22, three authorization windows. Who authorized the restart is not recorded, and the record says so.
+  - **F-3:** instance 2 evidence and instance 1 history are now sealed. The seals were created 2026-12-23 over pre-existing files, plus one agent note written at sealing time; see the re-review correction below. Founder instructions are described as agent quotations in sealed records, not founder signatures.
+  - **F-4 to F-7:** "never received QUALIFIED status"; "within 41 seconds"; the 5400-second ceiling is applied to execution windows, with the lifetime question open and no compliance claimed; migration wording fixed.
+  - **F-8:** the evidence is now 10 named entries (name, seal file, sha256). The test pins the record text by sha256 and checks names, file-name shape and uniqueness. All 10 were cross-checked against the seal files.
+  - **F-9:** `--work-class REPAIR` is always AUTHORIZED, so it is not evidence for this PR. The evidence is the pinned record and its test.
+- **Re-review correction (NO_GO 9.715 on 99532d7bf, Functional and Auditability floors):**
+  - **N-1:** "the founder was told in the agent's next reply" is now attributed to the agent, with no contemporaneous sealed record.
+  - **N-2:** the verification text discloses that two seals were created 2026-12-23 over existing files, and that `INSTANCE2_NOTE.md` is an agent note written at sealing time, not contemporaneous evidence. The earlier "files unmodified" wording is corrected above.
+  - **N-3:** 41.31 s, measured from container creation times.
+  - **N-4:** the run-1 window is 22:14:10Z to 23:44:10Z (approved 21:47Z, anchored at gate pass).
+  - **N-5:** the 12-22 restart's cited basis (PILLOW directive) and the unanswered founder choice are named.
+  - **N-6:** the test pins every evidence entry to its exact name, seal file and digest, and pins the verification text by hash.
+  - **N-7:** the agent's unauthorized pre-run-2 restore rehearsal is recorded as a second agent deviation. The founder-authorized run-1 loader test is distinguished from it. Whether disposable engineering test databases count toward the instance limit is left undecided.
+

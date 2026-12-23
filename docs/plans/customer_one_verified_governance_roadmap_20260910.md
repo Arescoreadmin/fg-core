@@ -644,3 +644,16 @@ Production NOT_VERIFIED; Customer One NO_GO.
 
 Production NOT_VERIFIED; Customer One NO_GO. Successful C2.3C is not production release authorization.
 
+**Reconciled 2026-12-23 (HEAD 98adddd71 — FG-C1-E1-SOURCE-INSTANCE-DEVIATION-001, records only).** Effective only on the founder-approved merge. No runtime, migration, contract, dependency, workflow or infrastructure change.
+
+- The D-G4 E1 synthetic source exception names ONE disposable source instance. Three were created:
+  - **Instance 1** was created 2026-12-17, exited in the 2026-12-18 host reboot, and was restarted 2026-12-22 with a fresh empty database (the requalification proof cites the PILLOW directive; no founder choice is recorded). It spanned three authorization windows, the last 22:14:10Z to 23:44:10Z, and was used in run `e1-20261222T221424Z`, which failed at founder decryption.
+  - **Instance 2** was created 2026-12-23 on the founder's instruction to set up one new container. Its checks ran, but it never received QUALIFIED status, because its data directory setting differed. It was removed before instance 3 was created, 41.31 seconds later.
+  - **Instance 3** was created by the agent **without a further founder instruction**; that recreation is part of the deviation. The agent states that it reported this in its next reply; no contemporaneous sealed record exists. The founder later authorized run `e1-20261223T140529Z` against its sealed state proof.
+- **Restore rehearsal (agent deviation):** before run 2 the agent rehearsed the restore on two throwaway, networkless PostgreSQL containers with synthetic data, **without founder authorization**. The exception excludes restored-copy rehearsal. The run-1 loader test was founder-authorized and is not a deviation.
+- All three were empty, isolated and within the F2 resource ceilings, with synthetic data and no new spending. Execution windows stayed within 5400 seconds, but instance lifetimes did not. Whether that ceiling applies to lifetime is an open question, and no compliance is claimed.
+- Recorded on the D-4 entry as a deviation, **not ratified**, bound to 10 named seal digests of the private evidence (two seals created on 2026-12-23 over existing files, one of which covers an agent note written at sealing time). The exception text is unchanged. Any further E1 source instance needs an amended exception or a recorded founder exception decision first.
+- No gap changes status; C1-GAP-0036 acceptance criteria are unchanged. Synthetic E1 evidence is not production recovery acceptance.
+
+Production NOT_VERIFIED; Customer One NO_GO.
+

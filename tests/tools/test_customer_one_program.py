@@ -1405,6 +1405,96 @@ def test_single_founder_control_is_bounded_and_never_claims_independence() -> No
         "F3-STATE-PROOF and F3-EXECUTION remain separate",
     ):
         assert required in exception, required
+    # E1 source instance-count deviation (2026-12-23): recorded, not ratified;
+    # the exception text itself is unchanged. Record and verification texts are
+    # pinned by hash and every evidence entry is pinned to its exact seal digest.
+    (deviation,) = entry["governance_deviations"]
+    assert deviation["id"] == "FG-C1-E1-SOURCE-INSTANCE-DEVIATION-001"
+    assert deviation["kind"] == "EXCEPTION_INSTANCE_COUNT"
+    assert deviation["status"] == "RECORDED_NOT_RATIFIED"
+    record = " ".join(deviation["record"].split())
+    assert (
+        hashlib.sha256(record.encode()).hexdigest()
+        == "2f3b4918c9601128a0d8aab52c1ed063cb0764689cd308b1a030eb69700a0daf"
+    )
+    for required in (
+        "Three source instances were created",
+        "no founder choice is recorded in the files",
+        "as quoted by the agent in a sealed state proof",
+        "never received QUALIFIED status",
+        "41.31 seconds",
+        "WITHOUT a further founder instruction",
+        "that unrequested recreation is part of this deviation",
+        "no contemporaneous sealed record of that report exists",
+        "the agent ran a restore rehearsal without founder authorization",
+        "second deviation by the agent",
+        "no compliance is claimed",
+        "not ratified",
+        "any further E1 source instance or rehearsal needs an amended exception",
+    ):
+        assert required in record, required
+    verification = " ".join(deviation["verification"].split())
+    assert (
+        hashlib.sha256(verification.encode()).hexdigest()
+        == "6bd1618ad87354aac8285eb3f1abed8e3caf37431370936e76688549b96e20cb"
+    )
+    assert "were created on 2026-12-23 over files that already existed" in verification
+    assert "they are not founder signatures" in verification
+    assert [
+        (item["name"], item["seal_file"], item["sha256"])
+        for item in deviation["evidence"]
+    ] == [
+        (
+            "run1_state_proof",
+            "F3_STATE_PROOF_REQUAL_20261222T213827Z.sha256",
+            "f595482fe8d581d63971cf6e5323b7234daf40db2c08840d456a54cc5f4876aa",
+        ),
+        (
+            "run1_execution_receipt",
+            "F3_EXECUTION_AUTHORIZATION_20261222T2.receipt.sha256",
+            "4c87c1c0025987c2fb810d4fb4f34cbf670a615a3cb5253bda4d05a93e2b0d0b",
+        ),
+        (
+            "run1_outcome",
+            "E1_RUN_OUTCOME_e1-20261222T221424Z.md.sha256",
+            "0a5518afcf8831397726d322fdb395a8de00486aef217235566cdf51e845dc31",
+        ),
+        (
+            "instance1_requalification_proof",
+            "F3_STATE_PROOF_REQUAL_20261222T031040Z.sha256",
+            "cef2a8f6dc65d0c016b87795a09bf2b72ef68fd79a579159f737c29d00981cd8",
+        ),
+        (
+            "instance1_history",
+            "E1_INSTANCE1_HISTORY_20261223.sha256",
+            "983be557b2a47298ef3300077b2d82cd644006a77a42385f18556982506f9fc7",
+        ),
+        (
+            "instance2_superseded",
+            "E1_INSTANCE2_SUPERSEDED_20261223.sha256",
+            "3b945b3205b728314232019b2dedf61e92ab65b3026746bfd9974f0517b44c5c",
+        ),
+        (
+            "run2_v2_state_proof",
+            "F3_STATE_PROOF_REQUAL_RUN2_20261223T003219Z.sha256",
+            "c6c52247452a53a6950f5c14bb781793a4ebf05fa11b9b8dc68c3997a8c3a365",
+        ),
+        (
+            "run2_state_proof",
+            "F3_STATE_PROOF_REQUAL_RUN2_V3_20261223T135403Z.sha256",
+            "13b113c6d0e40db963824b25d3ffea07acea532ae64cf9cec7333804d7d24c16",
+        ),
+        (
+            "run2_execution_receipt",
+            "F3_EXECUTION_AUTHORIZATION_RUN2_20261223.receipt.sha256",
+            "f3d133d80eeca924720039f1e76bd9e70460b8a40fc28b392c2fce4c53e48a91",
+        ),
+        (
+            "run2_outcome",
+            "E1_RUN_OUTCOME_e1-20261223T140529Z.sha256",
+            "6a322ba0172c2f0196baa430355d3df65c1d61e0ae41ff98ead64d9d59135a05",
+        ),
+    ]
     # the older C23B CI-only boundary is untouched
     c23b = next(
         e
