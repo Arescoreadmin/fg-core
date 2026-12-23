@@ -626,3 +626,21 @@ No gap closes. Production NOT_VERIFIED; Customer One NO_GO; C2.3C NOT AUTHORIZED
 - **Not changed:** `next_sequence`, every proposed directive, production gates, D-1. No implementation, production operation or commercial activation is authorized.
 
 Production NOT_VERIFIED; Customer One NO_GO.
+
+**Reconciled 2026-12-23 (HEAD d41db4949 — FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 Stage C2.3C TEST-scope amendment).** Effective only on the founder-approved merge. Authority-only change: no runtime, migration, contract, dependency, workflow or infrastructure change.
+
+- The founder authorized Stage C2.3C for a disposable test scope (reference `FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3C/TEST-20261223`; decisions D-C1 to D-C10 accepted as recommended; acceptance receipt seal `edd000ec…70f0`, an agent transcription bound by hash). This is recorded as an amendment to the existing D-4 entry, not a new directive.
+- **Scope:** one disposable environment, `c23c-test`, never production, in phases C-0 to C-5. Each phase starts only after the previous one passes, and any failure stops it. Every step that changes AWS, including agent test writes, runs only while the founder is present. Every AWS session uses founder-issued temporary credentials only, with no permanent keys.
+  - **C-0:** two new member accounts (register and anchor) under AWS Organizations, created by the founder, in us-east-1, with MFA on the management login.
+  - **C-1:** reviewed operator roles and a test migrator role, applied by the founder.
+  - **C-2:** provider publisher signature verified by the founder, then an agent runs offline init, validate and plan; the founder reviews the plan.
+  - **C-3:** the founder applies the reviewed plan (no agent runs apply), with GOVERNANCE retention of 1 day and local sealed state.
+  - **C-4:** real-service conformance, negative-permission, latency, error-rate and cost verification with synthetic records only.
+  - **C-5:** sealed evidence; the test stack is kept, and any teardown needs its own founder authorization.
+- **Spending ceiling:** notification budgets of 10 USD per month per account. Any notification stops C2.3C.
+- **Not authorized:** COMPLIANCE retention, any production environment, production migrator wiring or activation, production credential or role changes, API restoration, Stage C3 to C5, production data, other spending, customer managed keys, CloudTrail data events and remote state backends.
+- Earlier "C2.3C NOT AUTHORIZED" statements in completed and closure records are history; for the `c23c-test` scope the D-4 amendment governs.
+- No gap changes status. C1-GAP-0013 and C1-GAP-0014 stay P0 security blockers.
+
+Production NOT_VERIFIED; Customer One NO_GO. Successful C2.3C is not production release authorization.
+
