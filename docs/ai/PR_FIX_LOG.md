@@ -27810,3 +27810,12 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - Retain full executed node/outcome mapping, collected/assigned inventories, each shard log/JUnit and manifest with SHA256SUMS. No temporary database or arbitrary environment dump is uploaded.
 - **Workflow modification:** add only `artifacts/ci/fg-security-shards/**` to the existing fg-required artifact upload. Existing permissions, seven-day retention, triggers, required checks, runner, timeouts and other upload paths are unchanged. Authorized by the founder's targeted-correction submission.
 - Add two coordinator regressions covering full receipt hashes/outcomes and reversed-order equivalence. No security tests, fixtures, assertions or mandatory skip policy changed. Required final-candidate repeatability and independent acceptance remain pending until actual evidence establishes them.
+
+## 2026-12-23 — docs(governance): record E1 source instance-count deviation (FG-C1-E1-SOURCE-INSTANCE-DEVIATION-001)
+
+- **Problem:** the D-G4 E1 synthetic source migration exception names ONE disposable source instance with no reuse beyond the E1 run. Three were created: run 1, an instance removed empty and never qualified, and run 2.
+- **Authority:** founder instruction 2026-12-23 ("draft the deviation PR"). Records only; follows the `governance_deviations` precedent on the I-4 entries.
+- **Change:** a `governance_deviations` record (status `RECORDED_NOT_RATIFIED`) on the D-4 entry in `customer_one/roadmap_authority.yaml`; test assertions; governance roadmap reconciliation paragraph; ROADMAP row; refreshed offline simulation evidence.
+- **Not changed:** the exception text, gap statuses, `next_sequence`, runtime, migrations, contracts, dependencies, workflows, infrastructure. Nothing is ratified.
+- **Public-repo disclosure:** no account IDs, host paths, key material or container identifiers are recorded.
+

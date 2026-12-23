@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -1345,6 +1346,32 @@ def test_single_founder_control_is_bounded_and_never_claims_independence() -> No
         "F3-STATE-PROOF and F3-EXECUTION remain separate",
     ):
         assert required in exception, required
+    # E1 source instance-count deviation (2026-12-23): recorded, not ratified;
+    # the exception text itself is unchanged.
+    (deviation,) = entry["governance_deviations"]
+    assert deviation["id"] == "FG-C1-E1-SOURCE-INSTANCE-DEVIATION-001"
+    assert deviation["kind"] == "EXCEPTION_INSTANCE_COUNT"
+    assert deviation["status"] == "RECORDED_NOT_RATIFIED"
+    record = " ".join(deviation["record"].split())
+    for required in (
+        "Three source instances were created",
+        "never migrated, loaded or qualified",
+        "explicit in-session founder instruction",
+        "Only the instance count exceeds the written exception",
+        "not ratified",
+        "any further E1 source instance needs an amended exception",
+    ):
+        assert required in record, required
+    assert "Trust but verify" in " ".join(deviation["verification"].split())
+    digests = deviation["evidence_sha256"]
+    assert set(digests) == {
+        f"run{n}_{kind}"
+        for n in (1, 2)
+        for kind in ("state_proof_seal", "execution_receipt_seal", "outcome_seal")
+    }
+    for value in digests.values():
+        assert re.fullmatch(r"[0-9a-f]{64}", value), value
+    assert len(set(digests.values())) == 6
     # the older C23B CI-only boundary is untouched
     c23b = next(
         e

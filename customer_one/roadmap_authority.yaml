@@ -336,6 +336,42 @@ next_sequence:
       the E1 run. It does NOT authorize backup transfer, decryption, restore, production
       migration or restored-copy rehearsal. F3-STATE-PROOF and F3-EXECUTION remain separate
       founder approvals.
+    governance_deviations:
+      - id: "FG-C1-E1-SOURCE-INSTANCE-DEVIATION-001"
+        kind: "EXCEPTION_INSTANCE_COUNT"
+        status: "RECORDED_NOT_RATIFIED"
+        record: >
+          The D-G4 exception names ONE disposable E1 synthetic source instance with no reuse
+          beyond the E1 run. Three source instances were created under it. Instance 1 was
+          qualified and used in run e1-20261222T221424Z, which failed at founder decryption
+          (recovery identity not producible) and was removed at sequential teardown.
+          Instance 2 (2026-12-23) was removed empty less than one minute after creation because
+          its data directory setting differed from instance 1; it was never migrated,
+          loaded or qualified. Instance 3 was requalified and used in run
+          e1-20261223T140529Z, which was removed at sequential teardown. Each later
+          instance was provisioned on an explicit in-session founder instruction, and run 2
+          had its own founder F3 receipt bound to a new sealed state proof. Every instance
+          was empty at creation, isolated (internal network, no published ports, egress and
+          DNS blocked), within the F2 ceilings, with synthetic data, test credentials, the
+          existing migrations unchanged and no new spending. Only the instance count exceeds
+          the written exception. Recorded as a deviation, not ratified: no later E1 run
+          relies on this record, and any further E1 source instance needs an amended
+          exception or an explicit founder exception decision recorded first.
+        verification: >
+          Trust but verify: each statement above was checked against the founder's private
+          sealed E1 evidence store before this record was written (seal files re-verified with
+          sha256sum -c on 2026-12-23): per-instance container inspection and in-container
+          checks (empty, internal network, no published ports, egress and DNS blocked, 2 CPU,
+          4 GiB), run execution logs (migrations 221 to head 0221 unchanged, sequential
+          teardown) and the in-session founder instructions. The record binds to the digests
+          below; the evidence itself is not published.
+        evidence_sha256:
+          run1_state_proof_seal: "f595482fe8d581d63971cf6e5323b7234daf40db2c08840d456a54cc5f4876aa"
+          run1_execution_receipt_seal: "4c87c1c0025987c2fb810d4fb4f34cbf670a615a3cb5253bda4d05a93e2b0d0b"
+          run1_outcome_seal: "0a5518afcf8831397726d322fdb395a8de00486aef217235566cdf51e845dc31"
+          run2_state_proof_seal: "13b113c6d0e40db963824b25d3ffea07acea532ae64cf9cec7333804d7d24c16"
+          run2_execution_receipt_seal: "f3d133d80eeca924720039f1e76bd9e70460b8a40fc28b392c2fce4c53e48a91"
+          run2_outcome_seal: "6a322ba0172c2f0196baa430355d3df65c1d61e0ae41ff98ead64d9d59135a05"
     merge_preconditions:
       - "No automatic merge; founder approval required"
       - "Customer-one program and roadmap checks pass"

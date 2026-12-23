@@ -626,3 +626,13 @@ No gap closes. Production NOT_VERIFIED; Customer One NO_GO; C2.3C NOT AUTHORIZED
 - **Not changed:** `next_sequence`, every proposed directive, production gates, D-1. No implementation, production operation or commercial activation is authorized.
 
 Production NOT_VERIFIED; Customer One NO_GO.
+
+**Reconciled 2026-12-23 (HEAD d41db4949 — FG-C1-E1-SOURCE-INSTANCE-DEVIATION-001, records only).** Effective only on the founder-approved merge. No runtime, migration, contract, dependency, workflow or infrastructure change.
+
+- The D-G4 E1 synthetic source exception names ONE disposable source instance. Three were created: one used in run `e1-20261222T221424Z` (failed at founder decryption), one removed empty about a minute after creation and never qualified, and one used in run `e1-20261223T140529Z`.
+- Each later instance was provisioned on an explicit founder instruction within the F2 ceilings, with synthetic data and no new spending. Only the instance count exceeds the written exception.
+- Recorded on the D-4 entry as a deviation, **not ratified**. The exception text is unchanged. Any further E1 source instance needs an amended exception or a recorded founder exception decision first.
+- No gap changes status; C1-GAP-0036 acceptance criteria are unchanged. Synthetic E1 evidence is not production recovery acceptance.
+
+Production NOT_VERIFIED; Customer One NO_GO.
+
