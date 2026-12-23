@@ -474,7 +474,7 @@ def test_production_operations_authorization_is_bounded() -> None:
     # earlier amendments to widen these ones either.
     assert (
         hashlib.sha256(scope.encode()).hexdigest()
-        == "a5d07531ee247ba52d4bd3db1d918b6565b338f40aeabf80193f8d682915e91e"
+        == "2d2eab6251ebde1c4785ca388d720f1505abb6f569b0922b545ca7826b332baa"
     )
     # The C2.3C amendment text is unchanged by the engineering amendment.
     amendment = scope[start:end]
@@ -516,13 +516,16 @@ def test_production_operations_authorization_is_bounded() -> None:
     eng = scope[eng_start:]
     assert (
         hashlib.sha256(eng.encode()).hexdigest()
-        == "f72f7fe0af7d2bb02a359442e50bf96165271bfd749e425be77c9c4cd8c256bf"
+        == "d99c6c0a5bc8472859866e3ae86e342da5095dcf4695375ee2c80da9818bfcee"
     )
     for required in (
         "FG-C1-ENGINEERING-ACCOUNT-20261223",
         "4de42e1feec0d5359b640181e5e88a00b7589106b52ac72bc86215d73c37d1f7",
         "3960d7f2d6aa5c21fad78e9566e8d1d38fcc05b36df41ef956f246ce21f9c9ed",
-        "an agent transcription bound by hash, not a founder signature",
+        "7902cb31d2064e1680254d92c09f892879f763f42d5e9504854fae9c4deb64b4",
+        "5bca38e286f127af97abad87991726a99fbaafac89615ca506d170c00f42ae62",
+        "agent transcriptions bound by hash, not founder signatures",
+        "an agent-stated basis not in the request",
         "effective only on the founder-approved merge of this amendment",
         "ONE additional member account named engineering",
         "created by the founder in the founder-present C-0 session",
@@ -531,29 +534,98 @@ def test_production_operations_authorization_is_bounded() -> None:
         "never acceptance evidence for C-4 or any later stage",
         "changes nothing in the C2.3C rules for the register and anchor accounts",
         "only as reviewed Terraform under the C2.3C phases, with the founder present",
-        "only through IAM Identity Center",
-        "assigned to the engineering account only",
-        "each sign-in approved by the founder",
-        "a session of at most 4 hours",
+        "a dedicated IAM Identity Center user for the agent, never the founder's user",
+        "one permission set on the engineering account only",
+        "AdministratorAccess bounded by the guardrails below",
+        "each sign-in is approved by the founder",
+        "the permission-set session are each at most 4 hours",
         "no IAM users, access keys or other permanent credentials",
         "never holds management account, root or c23c-test credentials",
-        "Before the first agent sign-in, the founder attaches",
+        "Before the first agent sign-in, the founder completes in the management account",
         "reviewed by a non-implementing reviewer",
+        "enabling IAM Identity Center and the service control and resource control policy",
         "deny regions other than us-east-1",
         "IAM user and access key creation",
         "changes to roles managed by IAM Identity Center",
-        "changes to the organization CloudTrail trail",
+        "changes to the organization CloudTrail trail, to budgets",
+        "role assumption into or data access to resources outside the engineering account",
         "a resource control policy that limits role assumption",
+        "recording management events only",
         "not writable from the engineering account",
-        "a notification budget of 10 USD per month on the engineering account",
-        "any budget notification stops agent work in the account",
+        "S3 account-level Block Public Access enabled in the engineering account",
+        "notification budgets held in the management account",
+        "10 USD per month filtered to the engineering account",
+        "10 USD per month on the management account for the trail log storage",
+        "any budget notification stops agent work in the engineering account",
         "No production or customer data, production credentials or production secrets",
         "are founder actions only",
+        "attaches a deny-all service control policy to the engineering organizational unit",
+        "Residual risk: resources an agent creates can keep acting after a session ends",
+        "not independent human custody",
         "any agent AWS change outside the engineering account",
         "cross-account access from the engineering account",
         "API restoration, Stage C3 to C5 and any other spending",
     ):
         assert required in eng, required
+
+    # Every field of the D-4 entry (not only the scope), the execution lanes,
+    # the program note, the authority header comment and the top-level keys
+    # are pinned, so no sibling key, priority, lane or note can be widened
+    # without failing this test.
+    def _norm(v: Any) -> Any:
+        if isinstance(v, str):
+            return " ".join(v.split())
+        if isinstance(v, list):
+            return [_norm(x) for x in v]
+        if isinstance(v, dict):
+            return {k: _norm(x) for k, x in v.items()}
+        return v
+
+    def _digest(v: Any) -> str:
+        return hashlib.sha256(
+            json.dumps(_norm(v), sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
+
+    assert (
+        _digest(entry)
+        == "1f5fea5d34c0e93e1784840a2f214c2591b9c5556f4bcd28ad6819b152279f93"
+    )
+    assert (
+        _digest(authority["execution_lanes"])
+        == "37240502da4e3101d2508a77cfd443eabed1c41758caced9cbf4e60764060221"
+    )
+    # Every top-level comment line of the authority file (the header notes sit
+    # between YAML keys) is pinned.
+    header = [
+        line
+        for line in (REPO / "customer_one/roadmap_authority.yaml")
+        .read_text()
+        .splitlines()
+        if line.startswith("#")
+    ]
+    assert len(header) == 69
+    assert (
+        _digest("\n".join(header))
+        == "f20ddc2a42d95d87e94e8d993a35140addfb68c28d092827bf68dfeab20bc6c2"
+    )
+    assert sorted(authority) == [
+        "active_objective",
+        "authority_date",
+        "authority_file",
+        "blocked",
+        "completed",
+        "customer_one_gap_register",
+        "customer_one_program",
+        "deferred",
+        "execution_lanes",
+        "freeze_law",
+        "goal",
+        "next_sequence",
+        "phase",
+        "precedence",
+        "schema_version",
+        "work_classes",
+    ]
     lane_a = next(
         lane for lane in authority["execution_lanes"]["lanes"] if lane["id"] == "A"
     )
@@ -568,6 +640,10 @@ def test_production_operations_authorization_is_bounded() -> None:
     assert "no production activation" in op_note
     assert "Engineering account amendment (2026-12-23)" in op_note
     assert "never acceptance evidence" in op_note
+    assert (
+        _digest(op_note)
+        == "bb0b214158bcc24160f8fbe8a4d3c98cf83c55ffeddf8a99540e37e81c8e6e0d"
+    )
     # Stage C2.3B closeout amendment (2026-12-10): D8/D9/D10 engineering only;
     # no production migration, deployment, Railway change or provisioning.
     for required in (

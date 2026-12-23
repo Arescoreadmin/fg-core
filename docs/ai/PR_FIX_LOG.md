@@ -27860,3 +27860,14 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **Not changed:** runtime code, migrations, contracts, dependencies, workflows, `infra/`, gap statuses, other `next_sequence` entries, the C2.3C rules. No AWS action is taken by this PR.
 - **Deferred:** the stale #1021 and #1022 ROADMAP row wording goes to the separate records-only PR, so this diff stays the amendment.
 - **Public-repo disclosure:** no account IDs, emails, organization IDs or role ARNs are recorded.
+- **Independent review correction (NO_GO 9.440 on 831fa796c):** the founder accepted corrections D-E3a, D-E4a, D-E5a, D-E6a and D-E8a ("yes, accept the five corrections and send for review"; corrections seal `7902cb31…64b4`, acceptance receipt `5bca38e2…ae62`, an agent transcription bound by hash), cited in the amendment.
+  - **F1:** a dedicated IAM Identity Center user for the agent, never the founder's user; the sign-in and permission-set sessions are each at most 4 hours.
+  - **F2:** suspension is a founder-attached deny-all SCP on the engineering OU; residual risk of resources that outlive a session is recorded.
+  - **F3:** budgets are held in the management account; SCPs deny budget changes; any notification stops agent work.
+  - **F4:** SCPs deny role assumption into, and data access to, resources outside the engineering account.
+  - **F5:** the accepted AdministratorAccess breadth is stated and pinned.
+  - **F6:** prerequisites before the first agent sign-in are listed as founder actions (Identity Center and policy types, guardrails, organization trail and log bucket, S3 Block Public Access, budgets); a 10 USD per month notification budget on the management account covers trail log storage.
+  - **F7:** the trail records management events only.
+  - **F8:** the residual-risk and "not independent human custody" statements are carried over; the Freeze Law reasoning is marked as agent-stated.
+  - **F9:** the test now also pins the whole D-4 entry, the execution lanes, the program note, every top-level comment line and the top-level key set. Mutation-checked on a copy with a passing baseline (55/55): 15 mutations, each confirmed applied where intended, all fail, including the reviewer's 8 survivors.
+  - **F10:** the ROADMAP row uses the 3-cell format of the #1021 precedent.
