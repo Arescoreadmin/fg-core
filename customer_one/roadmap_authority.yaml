@@ -336,7 +336,10 @@ next_sequence:
       Engineering account amendment (founder direction 2026-12-23, reference
       FG-C1-ENGINEERING-ACCOUNT-20261223, founder decisions D-E1 to D-E8 in the sealed request
       C1_ENGINEERING_ACCOUNT_REQUEST_20261223, seal sha256
-      4de42e1feec0d5359b640181e5e88a00b7589106b52ac72bc86215d73c37d1f7; effective only on the
+      4de42e1feec0d5359b640181e5e88a00b7589106b52ac72bc86215d73c37d1f7, accepted as
+      recommended; founder acceptance receipt C1_ENGINEERING_ACCOUNT_FOUNDER_ACCEPTANCE_20261223,
+      seal sha256 3960d7f2d6aa5c21fad78e9566e8d1d38fcc05b36df41ef956f246ce21f9c9ed, an agent
+      transcription bound by hash, not a founder signature; effective only on the
       founder-approved merge of this amendment; Freeze Law criteria (1) and (3) as above,
       because agent-applied development work shortens the path to a verified Stage C while the
       production API stays refused): ONE additional member account named engineering (D-E1),

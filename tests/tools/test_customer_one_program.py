@@ -474,7 +474,7 @@ def test_production_operations_authorization_is_bounded() -> None:
     # earlier amendments to widen these ones either.
     assert (
         hashlib.sha256(scope.encode()).hexdigest()
-        == "a45189e4bdeaae691a2eaf69543516f6f0d3adcf4cf908bb761541e3c0638a4e"
+        == "a5d07531ee247ba52d4bd3db1d918b6565b338f40aeabf80193f8d682915e91e"
     )
     # The C2.3C amendment text is unchanged by the engineering amendment.
     amendment = scope[start:end]
@@ -516,11 +516,13 @@ def test_production_operations_authorization_is_bounded() -> None:
     eng = scope[eng_start:]
     assert (
         hashlib.sha256(eng.encode()).hexdigest()
-        == "4f593cce96928a63eb442a528324cd1ec259d6e806d0d692b3bd00b2b7930742"
+        == "f72f7fe0af7d2bb02a359442e50bf96165271bfd749e425be77c9c4cd8c256bf"
     )
     for required in (
         "FG-C1-ENGINEERING-ACCOUNT-20261223",
         "4de42e1feec0d5359b640181e5e88a00b7589106b52ac72bc86215d73c37d1f7",
+        "3960d7f2d6aa5c21fad78e9566e8d1d38fcc05b36df41ef956f246ce21f9c9ed",
+        "an agent transcription bound by hash, not a founder signature",
         "effective only on the founder-approved merge of this amendment",
         "ONE additional member account named engineering",
         "created by the founder in the founder-present C-0 session",
