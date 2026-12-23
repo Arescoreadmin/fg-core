@@ -6,6 +6,7 @@ Extended by FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 (C1-03 reconciliation).
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 import subprocess
@@ -1347,31 +1348,50 @@ def test_single_founder_control_is_bounded_and_never_claims_independence() -> No
     ):
         assert required in exception, required
     # E1 source instance-count deviation (2026-12-23): recorded, not ratified;
-    # the exception text itself is unchanged.
+    # the exception text itself is unchanged. The record text is pinned by hash and
+    # every claim is bound to a named, sealed evidence file.
     (deviation,) = entry["governance_deviations"]
     assert deviation["id"] == "FG-C1-E1-SOURCE-INSTANCE-DEVIATION-001"
     assert deviation["kind"] == "EXCEPTION_INSTANCE_COUNT"
     assert deviation["status"] == "RECORDED_NOT_RATIFIED"
     record = " ".join(deviation["record"].split())
+    assert (
+        hashlib.sha256(record.encode()).hexdigest()
+        == "2b01280a995c208dfdfaeb1c3830732e37a63cb64b75c13b29b92b4454e5a2e5"
+    )
     for required in (
         "Three source instances were created",
-        "never migrated, loaded or qualified",
-        "explicit in-session founder instruction",
-        "Only the instance count exceeds the written exception",
+        "the files do not record who authorized that restart",
+        "as quoted by the agent in a sealed state proof",
+        "never received QUALIFIED status",
+        "WITHOUT a further founder instruction",
+        "that unrequested recreation is part of this deviation",
+        "no compliance is claimed",
         "not ratified",
         "any further E1 source instance needs an amended exception",
     ):
         assert required in record, required
-    assert "Trust but verify" in " ".join(deviation["verification"].split())
-    digests = deviation["evidence_sha256"]
-    assert set(digests) == {
-        f"run{n}_{kind}"
-        for n in (1, 2)
-        for kind in ("state_proof_seal", "execution_receipt_seal", "outcome_seal")
-    }
-    for value in digests.values():
-        assert re.fullmatch(r"[0-9a-f]{64}", value), value
-    assert len(set(digests.values())) == 6
+    verification = " ".join(deviation["verification"].split())
+    assert "Trust but verify" in verification
+    assert "they are not founder signatures" in verification
+    evidence = deviation["evidence"]
+    assert [item["name"] for item in evidence] == [
+        "run1_state_proof",
+        "run1_execution_receipt",
+        "run1_outcome",
+        "instance1_requalification_proof",
+        "instance1_history",
+        "instance2_superseded",
+        "run2_v2_state_proof",
+        "run2_state_proof",
+        "run2_execution_receipt",
+        "run2_outcome",
+    ]
+    for item in evidence:
+        assert re.fullmatch(r"[A-Za-z0-9_.-]+\.sha256", item["seal_file"]), item
+        assert re.fullmatch(r"[0-9a-f]{64}", item["sha256"]), item
+    assert len({item["sha256"] for item in evidence}) == len(evidence)
+    assert len({item["seal_file"] for item in evidence}) == len(evidence)
     # the older C23B CI-only boundary is untouched
     c23b = next(
         e

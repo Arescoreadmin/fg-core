@@ -629,9 +629,12 @@ Production NOT_VERIFIED; Customer One NO_GO.
 
 **Reconciled 2026-12-23 (HEAD d41db4949 — FG-C1-E1-SOURCE-INSTANCE-DEVIATION-001, records only).** Effective only on the founder-approved merge. No runtime, migration, contract, dependency, workflow or infrastructure change.
 
-- The D-G4 E1 synthetic source exception names ONE disposable source instance. Three were created: one used in run `e1-20261222T221424Z` (failed at founder decryption), one removed empty about a minute after creation and never qualified, and one used in run `e1-20261223T140529Z`.
-- Each later instance was provisioned on an explicit founder instruction within the F2 ceilings, with synthetic data and no new spending. Only the instance count exceeds the written exception.
-- Recorded on the D-4 entry as a deviation, **not ratified**. The exception text is unchanged. Any further E1 source instance needs an amended exception or a recorded founder exception decision first.
+- The D-G4 E1 synthetic source exception names ONE disposable source instance. Three were created:
+  - **Instance 1** was created 2026-12-17, exited in the 2026-12-18 host reboot, and was restarted 2026-12-22 with a fresh empty database (who authorized the restart is not recorded). It spanned three authorization windows and was used in run `e1-20261222T221424Z`, which failed at founder decryption.
+  - **Instance 2** was created 2026-12-23 on the founder's instruction to set up one new container. Its checks ran, but it never received QUALIFIED status and was removed within 41 seconds because its data directory setting differed.
+  - **Instance 3** was created by the agent **without a further founder instruction**; that recreation is part of the deviation. The founder was told in the next reply and later authorized run `e1-20261223T140529Z` against its sealed state proof.
+- All three were empty, isolated and within the F2 resource ceilings, with synthetic data and no new spending. Execution windows stayed within 5400 seconds, but instance lifetimes did not. Whether that ceiling applies to lifetime is an open question, and no compliance is claimed.
+- Recorded on the D-4 entry as a deviation, **not ratified**, bound to 10 named seal digests of the private evidence. The exception text is unchanged. Any further E1 source instance needs an amended exception or a recorded founder exception decision first.
 - No gap changes status; C1-GAP-0036 acceptance criteria are unchanged. Synthetic E1 evidence is not production recovery acceptance.
 
 Production NOT_VERIFIED; Customer One NO_GO.

@@ -27818,4 +27818,11 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - **Change:** a `governance_deviations` record (status `RECORDED_NOT_RATIFIED`) on the D-4 entry in `customer_one/roadmap_authority.yaml`; test assertions; governance roadmap reconciliation paragraph; ROADMAP row; refreshed offline simulation evidence.
 - **Not changed:** the exception text, gap statuses, `next_sequence`, runtime, migrations, contracts, dependencies, workflows, infrastructure. Nothing is ratified.
 - **Public-repo disclosure:** no account IDs, host paths, key material or container identifiers are recorded.
+- **Independent review correction (NO_GO 9.660 on 9ec4e0ec1):**
+  - **F-1 (HIGH):** the claim that each later instance was created on explicit founder instruction was overstated. The founder instructed one container. The agent recreated instance 3 without a further instruction, and that recreation is now recorded as part of the deviation. Corrected in the record, the governance roadmap, ROADMAP and the PR description.
+  - **F-2:** instance 1's history is added: created 2026-12-17, exited in the 2026-12-18 reboot, restarted 2026-12-22, three authorization windows. Who authorized the restart is not recorded, and the record says so.
+  - **F-3:** instance 2 evidence and instance 1 history are now sealed (recorded 2026-12-23, files unmodified). Founder instructions are described as agent quotations in sealed records, not founder signatures.
+  - **F-4 to F-7:** "never received QUALIFIED status"; "within 41 seconds"; the 5400-second ceiling is applied to execution windows, with the lifetime question open and no compliance claimed; migration wording fixed.
+  - **F-8:** the evidence is now 10 named entries (name, seal file, sha256). The test pins the record text by sha256 and checks names, file-name shape and uniqueness. All 10 were cross-checked against the seal files.
+  - **F-9:** `--work-class REPAIR` is always AUTHORIZED, so it is not evidence for this PR. The evidence is the pinned record and its test.
 
