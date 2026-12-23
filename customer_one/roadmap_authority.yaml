@@ -381,7 +381,8 @@ next_sequence:
       budgets held in the management account, 10 USD per month filtered to the engineering
       account and 10 USD per month on the management account for the trail log storage, each
       notifying the founder; any budget notification stops agent work in the engineering
-      account and is reported to the founder. No production or customer data, production
+      account and is reported to the founder, and the founder then suspends agent access as
+      below (D-E6a, D-E8a). No production or customer data, production
       credentials or production secrets are placed in the engineering account (D-E7).
       Suspending agent access, changing the guardrails or the permission set, and closing the
       account are founder actions only; suspending means the founder attaches a deny-all

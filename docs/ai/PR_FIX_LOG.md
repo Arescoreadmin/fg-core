@@ -27871,3 +27871,10 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - **F8:** the residual-risk and "not independent human custody" statements are carried over; the Freeze Law reasoning is marked as agent-stated.
   - **F9:** the test now also pins the whole D-4 entry, the execution lanes, the program note, every top-level comment line and the top-level key set. Mutation-checked on a copy with a passing baseline (55/55): 15 mutations, each confirmed applied where intended, all fail, including the reviewer's 8 survivors.
   - **F10:** the ROADMAP row uses the 3-cell format of the #1021 precedent.
+- **Review 2 correction (NO_GO 9.635 on 5a7286d77):**
+  - **N1:** the accepted D-E6a clause had been dropped in transcription; restored: after any budget notification the founder suspends agent access (deny-all SCP). Mirrored in the plan paragraph and ROADMAP row; pinned. No new founder decision (already-accepted text).
+  - **N2:** the governance plan reconciliation paragraph is now pinned by hash.
+  - **N3:** recorded in the private C-0 guided steps: the founder alone holds the agent Identity Center user's password and MFA; not authority text.
+  - **N4:** the strict structure pins moved to their own test, `test_production_operations_authority_structure_is_pinned`, with messages naming what changed.
+  - **N5:** the PR description is refreshed.
+  - Mutation-checked on a copy with a passing baseline (56/56): 17 mutations, each confirmed applied (YAML re-parsed), all fail at least one of the two tests, including the plan-paragraph widening and removal of the restored clause.

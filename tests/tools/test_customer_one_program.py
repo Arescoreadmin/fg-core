@@ -474,7 +474,7 @@ def test_production_operations_authorization_is_bounded() -> None:
     # earlier amendments to widen these ones either.
     assert (
         hashlib.sha256(scope.encode()).hexdigest()
-        == "2d2eab6251ebde1c4785ca388d720f1505abb6f569b0922b545ca7826b332baa"
+        == "612586c090d51a91628cbdd6bc20250752ce3220cc0c439628dfb5782092ac43"
     )
     # The C2.3C amendment text is unchanged by the engineering amendment.
     amendment = scope[start:end]
@@ -516,7 +516,7 @@ def test_production_operations_authorization_is_bounded() -> None:
     eng = scope[eng_start:]
     assert (
         hashlib.sha256(eng.encode()).hexdigest()
-        == "d99c6c0a5bc8472859866e3ae86e342da5095dcf4695375ee2c80da9818bfcee"
+        == "cd650aab78962c1135af79f770c9ac1961151d0e729ec5ae93e00fe796bdb543"
     )
     for required in (
         "FG-C1-ENGINEERING-ACCOUNT-20261223",
@@ -557,6 +557,7 @@ def test_production_operations_authorization_is_bounded() -> None:
         "10 USD per month filtered to the engineering account",
         "10 USD per month on the management account for the trail log storage",
         "any budget notification stops agent work in the engineering account",
+        "the founder then suspends agent access as below (D-E6a, D-E8a)",
         "No production or customer data, production credentials or production secrets",
         "are founder actions only",
         "attaches a deny-all service control policy to the engineering organizational unit",
@@ -568,64 +569,6 @@ def test_production_operations_authorization_is_bounded() -> None:
     ):
         assert required in eng, required
 
-    # Every field of the D-4 entry (not only the scope), the execution lanes,
-    # the program note, the authority header comment and the top-level keys
-    # are pinned, so no sibling key, priority, lane or note can be widened
-    # without failing this test.
-    def _norm(v: Any) -> Any:
-        if isinstance(v, str):
-            return " ".join(v.split())
-        if isinstance(v, list):
-            return [_norm(x) for x in v]
-        if isinstance(v, dict):
-            return {k: _norm(x) for k, x in v.items()}
-        return v
-
-    def _digest(v: Any) -> str:
-        return hashlib.sha256(
-            json.dumps(_norm(v), sort_keys=True, ensure_ascii=False).encode()
-        ).hexdigest()
-
-    assert (
-        _digest(entry)
-        == "1f5fea5d34c0e93e1784840a2f214c2591b9c5556f4bcd28ad6819b152279f93"
-    )
-    assert (
-        _digest(authority["execution_lanes"])
-        == "37240502da4e3101d2508a77cfd443eabed1c41758caced9cbf4e60764060221"
-    )
-    # Every top-level comment line of the authority file (the header notes sit
-    # between YAML keys) is pinned.
-    header = [
-        line
-        for line in (REPO / "customer_one/roadmap_authority.yaml")
-        .read_text()
-        .splitlines()
-        if line.startswith("#")
-    ]
-    assert len(header) == 69
-    assert (
-        _digest("\n".join(header))
-        == "f20ddc2a42d95d87e94e8d993a35140addfb68c28d092827bf68dfeab20bc6c2"
-    )
-    assert sorted(authority) == [
-        "active_objective",
-        "authority_date",
-        "authority_file",
-        "blocked",
-        "completed",
-        "customer_one_gap_register",
-        "customer_one_program",
-        "deferred",
-        "execution_lanes",
-        "freeze_law",
-        "goal",
-        "next_sequence",
-        "phase",
-        "precedence",
-        "schema_version",
-        "work_classes",
-    ]
     lane_a = next(
         lane for lane in authority["execution_lanes"]["lanes"] if lane["id"] == "A"
     )
@@ -640,10 +583,6 @@ def test_production_operations_authorization_is_bounded() -> None:
     assert "no production activation" in op_note
     assert "Engineering account amendment (2026-12-23)" in op_note
     assert "never acceptance evidence" in op_note
-    assert (
-        _digest(op_note)
-        == "bb0b214158bcc24160f8fbe8a4d3c98cf83c55ffeddf8a99540e37e81c8e6e0d"
-    )
     # Stage C2.3B closeout amendment (2026-12-10): D8/D9/D10 engineering only;
     # no production migration, deployment, Railway change or provisioning.
     for required in (
@@ -700,6 +639,106 @@ def test_production_operations_authorization_is_bounded() -> None:
     # I-4 was authorized by #991 (Lane B), not by D-4 or this amendment.
     assert roadmap["I-4"]["status"] == "AUTHORIZED"
     assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
+
+
+def _norm(v: Any) -> Any:
+    if isinstance(v, str):
+        return " ".join(v.split())
+    if isinstance(v, list):
+        return [_norm(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _norm(x) for k, x in v.items()}
+    return v
+
+
+def _digest(v: Any) -> str:
+    return hashlib.sha256(
+        json.dumps(_norm(v), sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
+
+
+_REPIN = (
+    "deliberate authority change? re-pin only with a founder-approved amendment"
+    " and an independent review"
+)
+
+
+def test_production_operations_authority_structure_is_pinned() -> None:
+    """Engineering account amendment (2026-12-23), review hardening: every field
+    of the D-4 entry (not only the scope), the execution lanes, the program
+    note, every top-level comment line of the authority file, its top-level
+    keys and the governance plan reconciliation paragraph are pinned, so no
+    sibling key, priority, lane, note, header or plan text can be widened
+    without failing. These pins change with every authority amendment; the
+    messages say what moved."""
+    program, _register, authority = _load()
+    entry = next(
+        e
+        for e in authority["next_sequence"]
+        if e["id"] == "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+    )
+    assert (
+        _digest(entry)
+        == "d3e159ef1e71fdabfaba8540f4503a84103ac9aaf6e33ed7079d154c6820b13b"
+    ), f"D-4 entry changed; {_REPIN}"
+    assert (
+        _digest(authority["execution_lanes"])
+        == "37240502da4e3101d2508a77cfd443eabed1c41758caced9cbf4e60764060221"
+    ), f"execution_lanes changed; {_REPIN}"
+    header = [
+        line
+        for line in (REPO / "customer_one/roadmap_authority.yaml")
+        .read_text()
+        .splitlines()
+        if line.startswith("#")
+    ]
+    assert (
+        _digest("\n".join(header))
+        == "f20ddc2a42d95d87e94e8d993a35140addfb68c28d092827bf68dfeab20bc6c2"
+    ), f"roadmap_authority.yaml comment lines changed ({len(header)}); {_REPIN}"
+    assert sorted(authority) == [
+        "active_objective",
+        "authority_date",
+        "authority_file",
+        "blocked",
+        "completed",
+        "customer_one_gap_register",
+        "customer_one_program",
+        "deferred",
+        "execution_lanes",
+        "freeze_law",
+        "goal",
+        "next_sequence",
+        "phase",
+        "precedence",
+        "schema_version",
+        "work_classes",
+    ], f"top-level keys changed; {_REPIN}"
+    op_note = next(
+        o
+        for o in program["implementation_roadmap"]["operational_items"]
+        if o["id"] == "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+    )["note"]
+    assert (
+        _digest(op_note)
+        == "bb0b214158bcc24160f8fbe8a4d3c98cf83c55ffeddf8a99540e37e81c8e6e0d"
+    ), f"program note changed; {_REPIN}"
+    plan = (
+        REPO / "docs/plans/customer_one_verified_governance_roadmap_20260910.md"
+    ).read_text()
+    start = plan.index(
+        "**Reconciled 2026-12-23 (HEAD 832452c99 — "
+        "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 Engineering account amendment).**"
+    )
+    tail = (
+        "Production NOT_VERIFIED; Customer One NO_GO. The engineering account is "
+        "never acceptance evidence and never production."
+    )
+    end = plan.index(tail, start) + len(tail)
+    assert (
+        _digest(plan[start:end])
+        == "4c3a28585516e7c1f10d8b5c2fad3f9e3177e099ee94f3a101a48da6022fd84c"
+    ), f"plan reconciliation paragraph changed; {_REPIN}"
 
 
 def test_existing_authority_items_are_preserved() -> None:
