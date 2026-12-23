@@ -58,6 +58,12 @@ authority_file: "docs/plans/customer_one_verified_governance_roadmap_20260910.md
 # offer). Not a new directive. No production recovery acceptance, no backup, transfer,
 # decryption, restore, production migration, spending or production activation; C2.3C NOT
 # AUTHORIZED.
+# FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 Stage C2.3C TEST-scope amendment (2026-12-23, founder
+# authorization FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3C/TEST-20261223, effective on founder-approved
+# merge): the D-4 scope names provisioning of the release authority stores as ONE disposable test
+# environment (c23c-test) and real-service verification, phases C-0 to C-5, notification budget
+# ceiling 10 USD per month per account. No COMPLIANCE retention, production environment, production
+# activation or API restoration. Not a new directive.
 customer_one_program: "customer_one/customer_one_program.yaml"
 customer_one_gap_register: "customer_one/customer_one_gap_register.json"
 phase: "Identity Platform Completion → First Paying Client"
@@ -281,6 +287,37 @@ next_sequence:
       or any migration in production, production image deployment or migrator activation,
       Railway configuration changes, AWS procurement, provisioning or real-service testing
       (C2.3C stays NOT authorized), production credential or role changes.
+      Stage C2.3C TEST-scope amendment (founder authorization 2026-12-23, reference
+      FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3C/TEST-20261223, founder decisions D-C1 to D-C10
+      accepted as recommended in the sealed request C23C_AUTHORIZATION_REQUEST_20261223;
+      effective only on the founder-approved merge of this amendment; supersedes the earlier
+      "C2.3C is NOT authorized" statements for this TEST scope only; Freeze Law criteria (1) and
+      (3) as above, because the production API stays refused until Stage C is active and the
+      real-service behaviour of the release authority stores is unverified): provisioning of
+      the infra/release_authority_c23 module as ONE disposable test environment named
+      c23c-test, never production, in phases that each start only after the previous phase
+      passes; any failure stops the phase with no retry unless the founder authorizes one.
+      C-0: the founder creates two new member accounts (register and anchor) under AWS
+      Organizations, with the existing account as management account (D-C1), region us-east-1
+      (D-C2). C-1: one operator role per account, scoped to the module's resources, and one
+      test migrator role in the existing account, assumable only by the founder's session and
+      deleted at close (D-C8); templates drafted by an agent, reviewed by a non-implementing
+      reviewer and applied by the founder. C-2: after the founder verifies the HashiCorp
+      publisher signature for the pinned AWS provider (D-C10), offline terraform init from the
+      reviewed provider cache, then validate and plan under both operator sessions, with the
+      identity postconditions passing and no -target. C-3: the founder runs terraform apply of
+      the reviewed plan only (D-C6), with GOVERNANCE retention of 1 day (D-C4) and local
+      Terraform state in the private evidence store, sealed by sha256, with no remote backend
+      (D-C7). C-4: real-service conformance, negative-permission, latency, error-rate and cost
+      verification (C2.3A design section 8 items 2 to 7), writing synthetic records only, with
+      founder-issued temporary sessions and no permanent keys. C-5: sealed evidence; the test
+      stack is kept until the production design is decided (D-C9). Spending ceiling:
+      notification budgets of 10 USD per month per account; any budget notification stops
+      C2.3C and is reported to the founder (D-C3). NOT authorized by this amendment:
+      COMPLIANCE retention, any production environment, production migrator wiring or
+      activation, production credential or role changes, API restoration, Stage C3 to C5,
+      production data, any other spending, customer managed keys and remote state backends.
+      Successful C2.3C is not production release authorization.
     single_founder_control:
       founder_decision: "FDR-C1-SINGLE-FOUNDER-CONTROL-001 (D-G1)"
       decided_by: "Founder (Jason Cosat), 2026-12-15"
@@ -365,7 +402,8 @@ execution_lanes:
       allocation: "30% planning preference"
       boundary: >
         Every production activation keeps its own founder authorization (unchanged D-4 rule).
-        C2.3C stays NOT authorized.
+        C2.3C stays NOT authorized, except the disposable c23c-test scope named by the D-4
+        Stage C2.3C TEST-scope amendment (2026-12-23).
     - id: "B"
       name: "Customer One engineering in isolated synthetic environments"
       items: ["FG-C1-CUSTOMER-REMEDIATION-LOOP-001", "FG-C1-CUSTOMER-REMEDIATION-CLOSEOUT-001"]

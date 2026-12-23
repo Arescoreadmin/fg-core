@@ -453,6 +453,39 @@ def test_production_operations_authorization_is_bounded() -> None:
         "Does NOT authorize any other proposed C1 directive or I-4",
     ):
         assert required in scope, required
+    # Stage C2.3C TEST-scope amendment (2026-12-23): one disposable c23c-test
+    # environment, phased, bounded spend; no production activation.
+    for required in (
+        "Stage C2.3C TEST-scope amendment",
+        "FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3C/TEST-20261223",
+        "effective only on the founder-approved merge of this amendment",
+        "for this TEST scope only",
+        "ONE disposable test environment named c23c-test, never production",
+        "any failure stops the phase with no retry unless the founder authorizes one",
+        "the founder runs terraform apply of the reviewed plan only",
+        "GOVERNANCE retention of 1 day",
+        "no -target",
+        "publisher signature",
+        "writing synthetic records only",
+        "no permanent keys",
+        "notification budgets of 10 USD per month per account",
+        "any budget notification stops C2.3C",
+        "NOT authorized by this amendment: COMPLIANCE retention, any production environment",
+        "API restoration, Stage C3 to C5",
+        "Successful C2.3C is not production release authorization",
+    ):
+        assert required in scope, required
+    lane_a = next(
+        lane for lane in authority["execution_lanes"]["lanes"] if lane["id"] == "A"
+    )
+    assert "c23c-test" in " ".join(lane_a["boundary"].split())
+    op_note = next(
+        o
+        for o in program["implementation_roadmap"]["operational_items"]
+        if o["id"] == "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+    )["note"]
+    assert "Stage C2.3C TEST-scope amendment (2026-12-23)" in op_note
+    assert "no production activation" in op_note
     # Stage C2.3B closeout amendment (2026-12-10): D8/D9/D10 engineering only;
     # no production migration, deployment, Railway change or provisioning.
     for required in (

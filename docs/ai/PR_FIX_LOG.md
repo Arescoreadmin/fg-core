@@ -27810,3 +27810,12 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
 - Retain full executed node/outcome mapping, collected/assigned inventories, each shard log/JUnit and manifest with SHA256SUMS. No temporary database or arbitrary environment dump is uploaded.
 - **Workflow modification:** add only `artifacts/ci/fg-security-shards/**` to the existing fg-required artifact upload. Existing permissions, seven-day retention, triggers, required checks, runner, timeouts and other upload paths are unchanged. Authorized by the founder's targeted-correction submission.
 - Add two coordinator regressions covering full receipt hashes/outcomes and reversed-order equivalence. No security tests, fixtures, assertions or mandatory skip policy changed. Required final-candidate repeatability and independent acceptance remain pending until actual evidence establishes them.
+
+## 2026-12-23 — chore(roadmap): FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 Stage C2.3C TEST-scope amendment (authority only)
+
+- **Authority:** founder authorization 2026-12-23 ("accept all ten and draft the authority PR") of the sealed request `C23C_AUTHORIZATION_REQUEST_20261223` (private evidence store), decisions D-C1 to D-C10 as recommended. Amends the existing D-4 entry; not a new directive. Effective only on the founder-approved merge.
+- **Change:** `customer_one/roadmap_authority.yaml` header comment, D-4 scope amendment text and Lane A boundary; `customer_one/customer_one_program.yaml` operational item note; governance roadmap reconciliation paragraph; ROADMAP row; `tests/tools/test_customer_one_program.py` assertions for the bounded scope; refreshed offline simulation evidence.
+- **Earlier text preserved:** the C2.3 and C2.3B "C2.3C is NOT authorized" statements stay as history; the amendment supersedes them for the `c23c-test` scope only.
+- **Not changed:** runtime code, migrations, contracts, dependencies, workflows, `infra/release_authority_c23`, gap statuses, other `next_sequence` entries. No AWS action is taken by this PR.
+- **Public-repo disclosure:** no account IDs, emails, bucket names or role ARNs are recorded.
+
