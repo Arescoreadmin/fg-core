@@ -6,6 +6,7 @@ Extended by FG-C1-AUDIT-ACCEPTANCE-AUTHORITY-001 (C1-03 reconciliation).
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import subprocess
 import sys
@@ -454,27 +455,41 @@ def test_production_operations_authorization_is_bounded() -> None:
     ):
         assert required in scope, required
     # Stage C2.3C TEST-scope amendment (2026-12-23): one disposable c23c-test
-    # environment, phased, bounded spend; no production activation.
+    # environment, phased, founder present for every AWS change, bounded spend;
+    # no production activation. The whole amendment is pinned by hash so that no
+    # sentence can be added, removed or widened without failing this test.
+    start = scope.index("Stage C2.3C TEST-scope amendment")
+    tail = "Successful C2.3C is not production release authorization."
+    amendment = scope[start : scope.index(tail, start) + len(tail)]
+    assert (
+        hashlib.sha256(amendment.encode()).hexdigest()
+        == "1885f642c5d6156d4dbbbbbb5975c35c25ac407cea1c1310a8f2ee50b0849c54"
+    )
     for required in (
-        "Stage C2.3C TEST-scope amendment",
         "FG-PRODUCTION-RELEASE-AUTHORITY-001C2.3C/TEST-20261223",
-        "effective only on the founder-approved merge of this amendment",
+        "edd000ec70a3d2e147412b3b4b7002d9476d2082b9bbcfafece32a0e522670f0",
+        "not a founder signature",
         "for this TEST scope only",
         "ONE disposable test environment named c23c-test, never production",
         "any failure stops the phase with no retry unless the founder authorizes one",
-        "the founder runs terraform apply of the reviewed plan only",
+        "Every step that changes AWS",
+        "including agent test writes in C-4) runs only while the founder is present",
+        "MFA on the management login",
+        "the founder reviews the plan",
+        "no agent runs terraform apply",
         "GOVERNANCE retention of 1 day",
         "no -target",
         "publisher signature",
         "writing synthetic records only",
         "no permanent keys",
+        "any teardown needs its own founder authorization",
         "notification budgets of 10 USD per month per account",
         "any budget notification stops C2.3C",
         "NOT authorized by this amendment: COMPLIANCE retention, any production environment",
         "API restoration, Stage C3 to C5",
-        "Successful C2.3C is not production release authorization",
+        "CloudTrail data events and remote state backends",
     ):
-        assert required in scope, required
+        assert required in amendment, required
     lane_a = next(
         lane for lane in authority["execution_lanes"]["lanes"] if lane["id"] == "A"
     )
