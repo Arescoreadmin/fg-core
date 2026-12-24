@@ -27851,3 +27851,30 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - **N-6:** the test pins every evidence entry to its exact name, seal file and digest, and pins the verification text by hash.
   - **N-7:** the agent's unauthorized pre-run-2 restore rehearsal is recorded as a second agent deviation. The founder-authorized run-1 loader test is distinguished from it. Whether disposable engineering test databases count toward the instance limit is left undecided.
 
+
+## 2026-12-23 — chore(roadmap): FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 Engineering account amendment (authority only)
+
+- **Authority:** founder direction 2026-12-23 ("I want to create one that will be an engineering account so that Claude can sign in and create the changes that are needed so I do not have to do it"; "yes, draft the engineering account amendment"). Decisions D-E1 to D-E8 are in the sealed request `C1_ENGINEERING_ACCOUNT_REQUEST_20261223` (private evidence store, seal `4de42e1f…d1f7`). The founder accepted all eight as recommended ("yes, accept all eight and start the review"); acceptance receipt `C1_ENGINEERING_ACCOUNT_FOUNDER_ACCEPTANCE_20261223` (seal `3960d7f2…c9ed`, an agent transcription bound by hash, not a founder signature) is cited in the amendment. Amends the existing D-4 entry; not a new directive. Effective only on the founder-approved merge.
+- **Change:** `customer_one/roadmap_authority.yaml` header comment, D-4 scope amendment text appended after the C2.3C amendment, Lane A boundary; `customer_one/customer_one_program.yaml` operational item note; governance roadmap reconciliation paragraph; ROADMAP row; `tests/tools/test_customer_one_program.py` pins; refreshed offline simulation evidence.
+- **Test design:** the C2.3C amendment keeps its existing sha256 pin (`4144577a…`), now taken from its start to its closing sentence, so this PR provably does not change it. The new amendment must end the scope, follows the C2.3C one with a single space, and is pinned by sha256; the whole D-4 scope pin is updated. Mutation-checked on a copy with a passing baseline: appended text, a widened session limit, a changed C2.3C sentence and text inserted between the amendments each fail.
+- **Not changed:** runtime code, migrations, contracts, dependencies, workflows, `infra/`, gap statuses, other `next_sequence` entries, the C2.3C rules. No AWS action is taken by this PR.
+- **Deferred:** the stale #1021 and #1022 ROADMAP row wording goes to the separate records-only PR, so this diff stays the amendment.
+- **Public-repo disclosure:** no account IDs, emails, organization IDs or role ARNs are recorded.
+- **Independent review correction (NO_GO 9.440 on 831fa796c):** the founder accepted corrections D-E3a, D-E4a, D-E5a, D-E6a and D-E8a ("yes, accept the five corrections and send for review"; corrections seal `7902cb31…64b4`, acceptance receipt `5bca38e2…ae62`, an agent transcription bound by hash), cited in the amendment.
+  - **F1:** a dedicated IAM Identity Center user for the agent, never the founder's user; the sign-in and permission-set sessions are each at most 4 hours.
+  - **F2:** suspension is a founder-attached deny-all SCP on the engineering OU; residual risk of resources that outlive a session is recorded.
+  - **F3:** budgets are held in the management account; SCPs deny budget changes; any notification stops agent work.
+  - **F4:** SCPs deny role assumption into, and data access to, resources outside the engineering account.
+  - **F5:** the accepted AdministratorAccess breadth is stated and pinned.
+  - **F6:** prerequisites before the first agent sign-in are listed as founder actions (Identity Center and policy types, guardrails, organization trail and log bucket, S3 Block Public Access, budgets); a 10 USD per month notification budget on the management account covers trail log storage.
+  - **F7:** the trail records management events only.
+  - **F8:** the residual-risk and "not independent human custody" statements are carried over; the Freeze Law reasoning is marked as agent-stated.
+  - **F9:** the test now also pins the whole D-4 entry, the execution lanes, the program note, every top-level comment line and the top-level key set. Mutation-checked on a copy with a passing baseline (55/55): 15 mutations, each confirmed applied where intended, all fail, including the reviewer's 8 survivors.
+  - **F10:** the ROADMAP row uses the 3-cell format of the #1021 precedent.
+- **Review 2 correction (NO_GO 9.635 on 5a7286d77):**
+  - **N1:** the accepted D-E6a clause had been dropped in transcription; restored: after any budget notification the founder suspends agent access (deny-all SCP). Mirrored in the plan paragraph and ROADMAP row; pinned. No new founder decision (already-accepted text).
+  - **N2:** the governance plan reconciliation paragraph is now pinned by hash.
+  - **N3:** recorded in the private C-0 guided steps: the founder alone holds the agent Identity Center user's password and MFA; not authority text.
+  - **N4:** the strict structure pins moved to their own test, `test_production_operations_authority_structure_is_pinned`, with messages naming what changed.
+  - **N5:** the PR description is refreshed.
+  - Mutation-checked on a copy with a passing baseline (56/56): 17 mutations, each confirmed applied (YAML re-parsed), all fail at least one of the two tests, including the plan-paragraph widening and removal of the restored clause.

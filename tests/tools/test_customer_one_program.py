@@ -460,16 +460,24 @@ def test_production_operations_authorization_is_bounded() -> None:
     # sentence can be added, removed or widened without failing this test.
     start = scope.index("Stage C2.3C TEST-scope amendment")
     tail = "Successful C2.3C is not production release authorization."
-    # The amendment must be the final text of the scope, so nothing can be
-    # appended after the pinned span.
-    assert scope.endswith(tail)
+    end = scope.index(tail) + len(tail)
+    # The Engineering account amendment (2026-12-23) follows the C2.3C one and
+    # must be the final text of the scope, so nothing can be appended after the
+    # pinned spans.
+    eng_start = scope.index("Engineering account amendment")
+    eng_tail = (
+        "The engineering account is never acceptance evidence and never production."
+    )
+    assert scope[end:eng_start] == " "
+    assert scope.endswith(eng_tail)
     # The whole D-4 scope is pinned as well, so no text can be inserted into the
-    # earlier amendments to widen this one either.
+    # earlier amendments to widen these ones either.
     assert (
         hashlib.sha256(scope.encode()).hexdigest()
-        == "f031a24a4130e02b30bda1e64207b1113c32ba7c58dd933467991a8d4be36c01"
+        == "612586c090d51a91628cbdd6bc20250752ce3220cc0c439628dfb5782092ac43"
     )
-    amendment = scope[start:]
+    # The C2.3C amendment text is unchanged by the engineering amendment.
+    amendment = scope[start:end]
     assert (
         hashlib.sha256(amendment.encode()).hexdigest()
         == "4144577ae1f6fd2551513c50d73664db9bebc371bcbe72da1587dcbca61192db"
@@ -502,10 +510,70 @@ def test_production_operations_authorization_is_bounded() -> None:
         "CloudTrail data events and remote state backends",
     ):
         assert required in amendment, required
+    # Engineering account amendment (2026-12-23): ONE engineering account where
+    # an agent may apply development changes without the founder present; the
+    # c23c-test rules are unchanged; never acceptance evidence or production.
+    eng = scope[eng_start:]
+    assert (
+        hashlib.sha256(eng.encode()).hexdigest()
+        == "cd650aab78962c1135af79f770c9ac1961151d0e729ec5ae93e00fe796bdb543"
+    )
+    for required in (
+        "FG-C1-ENGINEERING-ACCOUNT-20261223",
+        "4de42e1feec0d5359b640181e5e88a00b7589106b52ac72bc86215d73c37d1f7",
+        "3960d7f2d6aa5c21fad78e9566e8d1d38fcc05b36df41ef956f246ce21f9c9ed",
+        "7902cb31d2064e1680254d92c09f892879f763f42d5e9504854fae9c4deb64b4",
+        "5bca38e286f127af97abad87991726a99fbaafac89615ca506d170c00f42ae62",
+        "agent transcriptions bound by hash, not founder signatures",
+        "an agent-stated basis not in the request",
+        "effective only on the founder-approved merge of this amendment",
+        "ONE additional member account named engineering",
+        "created by the founder in the founder-present C-0 session",
+        "in its own organizational unit",
+        "Inside the engineering account only, an agent may plan and apply",
+        "never acceptance evidence for C-4 or any later stage",
+        "changes nothing in the C2.3C rules for the register and anchor accounts",
+        "only as reviewed Terraform under the C2.3C phases, with the founder present",
+        "a dedicated IAM Identity Center user for the agent, never the founder's user",
+        "one permission set on the engineering account only",
+        "AdministratorAccess bounded by the guardrails below",
+        "each sign-in is approved by the founder",
+        "the permission-set session are each at most 4 hours",
+        "no IAM users, access keys or other permanent credentials",
+        "never holds management account, root or c23c-test credentials",
+        "Before the first agent sign-in, the founder completes in the management account",
+        "reviewed by a non-implementing reviewer",
+        "enabling IAM Identity Center and the service control and resource control policy",
+        "deny regions other than us-east-1",
+        "IAM user and access key creation",
+        "changes to roles managed by IAM Identity Center",
+        "changes to the organization CloudTrail trail, to budgets",
+        "role assumption into or data access to resources outside the engineering account",
+        "a resource control policy that limits role assumption",
+        "recording management events only",
+        "not writable from the engineering account",
+        "S3 account-level Block Public Access enabled in the engineering account",
+        "notification budgets held in the management account",
+        "10 USD per month filtered to the engineering account",
+        "10 USD per month on the management account for the trail log storage",
+        "any budget notification stops agent work in the engineering account",
+        "the founder then suspends agent access as below (D-E6a, D-E8a)",
+        "No production or customer data, production credentials or production secrets",
+        "are founder actions only",
+        "attaches a deny-all service control policy to the engineering organizational unit",
+        "Residual risk: resources an agent creates can keep acting after a session ends",
+        "not independent human custody",
+        "any agent AWS change outside the engineering account",
+        "cross-account access from the engineering account",
+        "API restoration, Stage C3 to C5 and any other spending",
+    ):
+        assert required in eng, required
+
     lane_a = next(
         lane for lane in authority["execution_lanes"]["lanes"] if lane["id"] == "A"
     )
     assert "c23c-test" in " ".join(lane_a["boundary"].split())
+    assert "limited to the engineering account" in " ".join(lane_a["boundary"].split())
     op_note = next(
         o
         for o in program["implementation_roadmap"]["operational_items"]
@@ -513,6 +581,8 @@ def test_production_operations_authorization_is_bounded() -> None:
     )["note"]
     assert "Stage C2.3C TEST-scope amendment (2026-12-23)" in op_note
     assert "no production activation" in op_note
+    assert "Engineering account amendment (2026-12-23)" in op_note
+    assert "never acceptance evidence" in op_note
     # Stage C2.3B closeout amendment (2026-12-10): D8/D9/D10 engineering only;
     # no production migration, deployment, Railway change or provisioning.
     for required in (
@@ -569,6 +639,106 @@ def test_production_operations_authorization_is_bounded() -> None:
     # I-4 was authorized by #991 (Lane B), not by D-4 or this amendment.
     assert roadmap["I-4"]["status"] == "AUTHORIZED"
     assert program["readiness_reporting"]["commercial_gate"]["verdict"] == "NO_GO"
+
+
+def _norm(v: Any) -> Any:
+    if isinstance(v, str):
+        return " ".join(v.split())
+    if isinstance(v, list):
+        return [_norm(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _norm(x) for k, x in v.items()}
+    return v
+
+
+def _digest(v: Any) -> str:
+    return hashlib.sha256(
+        json.dumps(_norm(v), sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
+
+
+_REPIN = (
+    "deliberate authority change? re-pin only with a founder-approved amendment"
+    " and an independent review"
+)
+
+
+def test_production_operations_authority_structure_is_pinned() -> None:
+    """Engineering account amendment (2026-12-23), review hardening: every field
+    of the D-4 entry (not only the scope), the execution lanes, the program
+    note, every top-level comment line of the authority file, its top-level
+    keys and the governance plan reconciliation paragraph are pinned, so no
+    sibling key, priority, lane, note, header or plan text can be widened
+    without failing. These pins change with every authority amendment; the
+    messages say what moved."""
+    program, _register, authority = _load()
+    entry = next(
+        e
+        for e in authority["next_sequence"]
+        if e["id"] == "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+    )
+    assert (
+        _digest(entry)
+        == "d3e159ef1e71fdabfaba8540f4503a84103ac9aaf6e33ed7079d154c6820b13b"
+    ), f"D-4 entry changed; {_REPIN}"
+    assert (
+        _digest(authority["execution_lanes"])
+        == "37240502da4e3101d2508a77cfd443eabed1c41758caced9cbf4e60764060221"
+    ), f"execution_lanes changed; {_REPIN}"
+    header = [
+        line
+        for line in (REPO / "customer_one/roadmap_authority.yaml")
+        .read_text()
+        .splitlines()
+        if line.startswith("#")
+    ]
+    assert (
+        _digest("\n".join(header))
+        == "f20ddc2a42d95d87e94e8d993a35140addfb68c28d092827bf68dfeab20bc6c2"
+    ), f"roadmap_authority.yaml comment lines changed ({len(header)}); {_REPIN}"
+    assert sorted(authority) == [
+        "active_objective",
+        "authority_date",
+        "authority_file",
+        "blocked",
+        "completed",
+        "customer_one_gap_register",
+        "customer_one_program",
+        "deferred",
+        "execution_lanes",
+        "freeze_law",
+        "goal",
+        "next_sequence",
+        "phase",
+        "precedence",
+        "schema_version",
+        "work_classes",
+    ], f"top-level keys changed; {_REPIN}"
+    op_note = next(
+        o
+        for o in program["implementation_roadmap"]["operational_items"]
+        if o["id"] == "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
+    )["note"]
+    assert (
+        _digest(op_note)
+        == "bb0b214158bcc24160f8fbe8a4d3c98cf83c55ffeddf8a99540e37e81c8e6e0d"
+    ), f"program note changed; {_REPIN}"
+    plan = (
+        REPO / "docs/plans/customer_one_verified_governance_roadmap_20260910.md"
+    ).read_text()
+    start = plan.index(
+        "**Reconciled 2026-12-23 (HEAD 832452c99 — "
+        "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001 Engineering account amendment).**"
+    )
+    tail = (
+        "Production NOT_VERIFIED; Customer One NO_GO. The engineering account is "
+        "never acceptance evidence and never production."
+    )
+    end = plan.index(tail, start) + len(tail)
+    assert (
+        _digest(plan[start:end])
+        == "4c3a28585516e7c1f10d8b5c2fad3f9e3177e099ee94f3a101a48da6022fd84c"
+    ), f"plan reconciliation paragraph changed; {_REPIN}"
 
 
 def test_existing_authority_items_are_preserved() -> None:
