@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from typing import Optional
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -44,7 +44,10 @@ def _safe_return_to(value: Optional[str]) -> Optional[str]:
     parts = urlsplit(value)
     if parts.scheme or parts.netloc:
         return None
-    return value
+    # Reconstruct the redirect from validated URL components rather
+    # than returning the original user-supplied string.
+    # CWE-601 remediation tracked under CodeQL #125.
+    return urlunsplit(("", "", parts.path, parts.query, parts.fragment))
 
 
 def get_oidc_client(config: AuthConfig = Depends(get_auth_config)) -> OIDCClient:

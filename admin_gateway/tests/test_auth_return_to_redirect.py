@@ -152,6 +152,68 @@ def test_callback_revalidates_stored_value(oidc_client):
     assert cb.headers["location"] == DEFAULT
 
 
+# --- _safe_return_to unit tests (CodeQL #125 structural fix) ------------------
+# The fix reconstructs from urlsplit components instead of returning the
+# original user-supplied string, breaking the taint chain CodeQL tracks from
+# the query-parameter source to the RedirectResponse sink.
+
+
+def test_safe_return_to_reconstruction_simple():
+    from admin_gateway.routers.auth import _safe_return_to
+
+    result = _safe_return_to("/admin/tenants")
+    assert result == "/admin/tenants"
+    # Result must have no scheme or netloc — confirming reconstruction integrity.
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(result)
+    assert parts.scheme == "" and parts.netloc == ""
+
+
+def test_safe_return_to_preserves_query_string():
+    from admin_gateway.routers.auth import _safe_return_to
+
+    result = _safe_return_to("/admin/tenants/t-1?tab=keys")
+    assert result == "/admin/tenants/t-1?tab=keys"
+
+
+def test_safe_return_to_preserves_fragment():
+    from admin_gateway.routers.auth import _safe_return_to
+
+    result = _safe_return_to("/admin/tenants/t-1?tab=keys#audit")
+    assert result == "/admin/tenants/t-1?tab=keys#audit"
+
+
+def test_safe_return_to_reconstruction_never_contains_netloc():
+    from admin_gateway.routers.auth import _safe_return_to
+    from urllib.parse import urlsplit
+
+    # For every hostile input the function must return None (not a redirect target).
+    for hostile in HOSTILE:
+        assert _safe_return_to(hostile) is None, f"expected None for {hostile!r}"
+
+    # For every safe input the reconstructed result must never introduce a netloc.
+    for safe in SAFE:
+        result = _safe_return_to(safe)
+        assert result is not None, f"expected non-None for {safe!r}"
+        parts = urlsplit(result)
+        assert parts.scheme == "" and parts.netloc == "", (
+            f"reconstruction introduced scheme/netloc for {safe!r}: {result!r}"
+        )
+
+
+def test_safe_return_to_returns_none_for_none():
+    from admin_gateway.routers.auth import _safe_return_to
+
+    assert _safe_return_to(None) is None
+
+
+def test_safe_return_to_returns_none_for_empty():
+    from admin_gateway.routers.auth import _safe_return_to
+
+    assert _safe_return_to("") is None
+
+
 # --- Dev-bypass login (the sink CodeQL #125 reported) -------------------------
 
 
