@@ -30,6 +30,7 @@ import threading
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 import pytest
@@ -525,8 +526,12 @@ def test_customer_authorization_receipts_over_http(rt: Runtime) -> None:
             {"target": "app.example.com", "type": "fqdn", "operations": ["web_headers"]}
         ],
         "authorized_operations": ["web_headers"],
-        "window_start": "2026-11-29T00:00:00Z",
-        "window_end": "2026-12-30T00:00:00Z",
+        "window_start": (datetime.now(timezone.utc) - timedelta(days=30)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
+        "window_end": (datetime.now(timezone.utc) + timedelta(days=30)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
     }
     before = rt.rows("fa_customer_authorization_receipts")
     r = _fa(rt, "POST", f"/engagements/{eng_a}/customer-authorizations", "A", json=body)
