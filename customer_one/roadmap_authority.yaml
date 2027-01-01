@@ -210,6 +210,33 @@ next_sequence:
     independent_acceptance_requirement: >
       Required after merge. Merging does not close C1-GAP-0003; it moves to
       independent validation and needs independent acceptance evidence.
+    independent_acceptance_reconciliation: >
+      D-966 ACCEPT (PASS), D-967 CONDITIONAL ACCEPT, D-969 CONDITIONAL ACCEPT,
+      D-974 CONDITIONAL ACCEPT — all per founder direction
+      FG-FOUNDER-CONSOLIDATED-GOVERNANCE-DIRECTION-001/20261231T000000Z/GOVERNANCE_DIRECTION_RECORD.json
+      (sha256 d8f18ab2464c7dffada8ae7d86a489f0e45c089fe841674ed221c6a4ca12e700), dated 2026-12-31.
+      A33 blocker acceptance dispositions supplied per governance direction record; A33
+      formal closure requires explicit I-3 acceptance grant separately.
+      RF-002 acceptance evidence provided: #966 acceptance ACCEPT and #967 acceptance
+      CONDITIONAL ACCEPT supplied 2026-12-31. RF-002 is NOT marked resolved by this record;
+      explicit I-3 acceptance grant and C1-GAP-0003 closure record required separately.
+      Conditions carried: AC-03 signed-body disclosure conditions (OPEN — PR #993 records
+      historical AC-03 resolution within its accepted scope; subsequently inherited
+      signed-body disclosure conditions and the newly adopted disclosure-hardening policy
+      require scoped reconciliation; historical acceptance is preserved; F1/F2 not
+      implemented);
+      C1-GAP-0034/I-9/I-11 (deferred); A15 CI run-ID linkage gap (D-969); historical
+      pytest rc=1 on PG16/PG18 (date-bomb, corrected on main by PR #1025 (2efaa346a),
+      not relabeled).
+    i3_formal_acceptance_status: >
+      NOT_GRANTED — I-3/I-3.1 formal acceptance grant has not been recorded.
+      Acceptance dispositions for D-966, D-967, D-969 and D-974 are documented in
+      FG-FOUNDER-CONSOLIDATED-GOVERNANCE-DIRECTION-001/20261231T000000Z/GOVERNANCE_DIRECTION_RECORD.json
+      but the governance direction record itself states i3_acceptance_not_granted=true.
+      C1-GAP-0003 remains OPEN: closure requires an explicit founder grant and a
+      separate roadmap amendment. AC-03 corrective implementation
+      (FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001, F1/F2) not yet authorized or
+      implemented; required before Customer One production acceptance.
 
   - id: "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
     title: "Customer One production acceptance operations (phase C1-01): deployment containment, production schema reconciliation, release authority Stage C, runtime credential separation, availability monitoring and current restore proof"
