@@ -13,6 +13,15 @@ Read these files for authoritative product state:
 - `docs/plans/customer_one_verified_governance_roadmap_20260910.md` — sequencing authority (NEXT vs DEFERRED)
 - `ROADMAP.md` — merged PR status ledger (not a sequencing authority)
 - `BLUEPRINT_STAGED.md` — governance compliance gates
+- `docs/engineering/FROSTGATE_ENGINEERING_DOCTRINE.md` — permanent nine-section engineering standard; read before any material design or PR; agent memory alone is not acceptable evidence of compliance
+
+---
+
+## Engineering Doctrine (permanent)
+
+`docs/engineering/FROSTGATE_ENGINEERING_DOCTRINE.md` sets the quality, security, commercial, and execution
+standard for all work. Every material feature or PR must be scored against all eight dimensions in §9 before
+review. Label unverified competitive claims `NOT_MEASURED`.
 
 ---
 
