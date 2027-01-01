@@ -5,11 +5,12 @@
 Before proposing or implementing any change, Codex MUST:
 1) Read `CODEX.md`
 2) Read `CLAUDE.md`
-3) Read `SYSTEM.md` — authoritative product state (architecture, what is built, tech stack)
-4) Read `docs/plans/customer_one_verified_governance_roadmap_20260910.md` — **Level-2 sequencing authority** (what is authorized NEXT vs DEFERRED); supersedes `artifacts/audits/canonical_roadmap/FROSTGATE_CANONICAL_ROADMAP.md` for sequencing decisions
-5) Read `ROADMAP.md` — Level-3 status ledger (merged PR tracker only; not a sequencing authority)
-6) Read `docs/ai/PR_FIX_LOG.md` (if present)
-7) Read `docs/ai/GOTCHAS.md` (if present)
+3) Read `docs/engineering/FROSTGATE_ENGINEERING_DOCTRINE.md` — permanent nine-section engineering standard; every PR must score all eight §9 dimensions; label unverified competitive claims `NOT_MEASURED`
+4) Read `SYSTEM.md` — authoritative product state (architecture, what is built, tech stack)
+5) Read `docs/plans/customer_one_verified_governance_roadmap_20260910.md` — **Level-2 sequencing authority** (what is authorized NEXT vs DEFERRED); supersedes `artifacts/audits/canonical_roadmap/FROSTGATE_CANONICAL_ROADMAP.md` for sequencing decisions
+6) Read `ROADMAP.md` — Level-3 status ledger (merged PR tracker only; not a sequencing authority)
+7) Read `docs/ai/PR_FIX_LOG.md` (if present)
+8) Read `docs/ai/GOTCHAS.md` (if present)
 
 **Preflight gate:** Before proposing any new capability, classify it as NEXT, REPAIR, or DEFERRED using `tools/ci/check_customer_one_roadmap.py --work-class <CLASS>`. A DEFERRED or UNKNOWN classification blocks the proposal.
 
@@ -127,6 +128,11 @@ Backward Compatibility:
 Migration/Rollback Plan:
 Residual Risks:
 Competitive/Moat Impact:
+Quality Evidence:
+Future Extensibility:
+Automation Value:
+Commercial Value:
+Data Governance:
 
 ## Fix Persistence Requirement (Hard)
 
@@ -152,5 +158,5 @@ When modifying behavior that intersects a prior logged fix:
 Never leave stale or misleading fix records.
 
 ---
-Last reviewed: 2026-05-27
+Last reviewed: 2027-01-01
 Owner: FrostGate Core Maintainers
