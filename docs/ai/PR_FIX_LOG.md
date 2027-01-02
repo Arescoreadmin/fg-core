@@ -27887,3 +27887,10 @@ This subsystem is NOT standalone. It is a tenant-scoped component of the Field A
   - **N4:** the strict structure pins moved to their own test, `test_production_operations_authority_structure_is_pinned`, with messages naming what changed.
   - **N5:** the PR description is refreshed.
   - Mutation-checked on a copy with a passing baseline (56/56): 17 mutations, each confirmed applied (YAML re-parsed), all fail at least one of the two tests, including the plan-paragraph widening and removal of the restored clause.
+
+
+## 2027-01-02 — test(governance): FG-C1-AC03-CORRECTIVE-AUTHORIZATION-001 CI repair (PR #1031)
+
+- **Failure:** on `1889f02d` the required fg-fast lane (Guard and fg-required) failed one contract test, `tests/tools/test_customer_one_program.py::test_merged_next_items_are_reconciled_without_claiming_acceptance`. It pinned the old four-item `next_sequence`; this PR adds `FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001` before `FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001`. Migrations Replay and CI Required failed only because the PG16/PG18 jobs were skipped after Guard failed.
+- **Change:** the pinned sequence includes the new entry; new `test_ac03_corrective_authorization_is_bounded` pins it as NEXT, source gap C1-GAP-0003, P0, effective only on founder-approved merge, no migration, no production release grant, T-01 to T-13 contract, and not in `completed`. Offline simulation evidence refreshed for the new tree (GREEN 6/6).
+- **Not changed:** runtime code, migrations, schemas, contracts, workflows, CI config, infra, the authority entry itself. Authorization is still effective only on founder-approved merge.
