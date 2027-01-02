@@ -230,8 +230,8 @@ def test_pillow_13_1_0_clean_scan_passes_with_empty_register(tmp_path):
 
     Regression: after EXC-DEP-005 retirement the exception register is empty.
     A clean pip-audit result for pillow 13.1.0 must exit 0 with no blocking
-    or excepted findings. If a future advisory reintroduces a vuln for 13.1.0,
-    this test will fail correctly (rc 1, blocking non-empty).
+    or excepted findings. This is a policy-unit fixture, not live advisory
+    evidence or a dependency-resolution constraint test.
     """
     rc, report = _main(
         tmp_path,
