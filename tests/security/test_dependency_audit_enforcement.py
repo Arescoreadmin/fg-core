@@ -55,7 +55,7 @@ _INSTALLED_VERSION_FLOORS: list[tuple[str, str]] = [
     ("starlette", "1.3.1"),
     ("python-multipart", "0.0.31"),
     ("certifi", "2026.10.23"),
-    ("pillow", "13.0.0"),
+    ("pillow", "13.1.0"),
     ("urllib3", "2.8.0"),
     ("dnspython", "2.9.0"),
     ("pypdf", "6.21.2"),
@@ -165,7 +165,7 @@ def test_enforcement_03_makefile_exceptions_match_active_doc() -> None:
         ("starlette", "1.3.1", "requirements-shared.txt"),
         ("python-multipart", "0.0.31", "requirements.txt"),
         ("certifi", "2026.10.23", "constraints.txt"),
-        ("pillow", "13.0.0", "constraints.txt"),
+        ("pillow", "13.1.0", "constraints.txt"),
         ("urllib3", "2.8.0", "constraints.txt"),
     ],
 )

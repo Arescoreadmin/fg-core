@@ -208,15 +208,13 @@ def test_clean_scan_passes(tmp_path):
 
 def test_committed_register_is_valid_and_scoped():
     doc = json.loads(Path("security/pip_audit_exceptions.json").read_text())
-    assert len(doc["exceptions"]) == 1
-    rec = doc["exceptions"][0]
-    assert (
-        rec["package"] == "pillow"
-        and rec["version"] == "13.0.0"
-        and rec["auto_renew"] is False
+    # EXC-DEP-005 retired 2027-01-02: Pillow 13.1.0 fixes GHSA-rr9w-vmjp-9cg9.
+    assert doc["exceptions"] == [], (
+        "EXC-DEP-005 retired; register must be empty until a new exception is filed"
     )
-    assert set(rec["advisory_ids"]) == {"CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"}
-    assert rec["requirement_files"] == ["requirements.txt"]
+    assert doc["schema"] == "fg-pip-audit-exceptions/v1"
+    # Empty register must still be parseable by the gate (returns []).
     gate.load_exceptions(
-        Path("security/pip_audit_exceptions.json"), gate._ts(rec["approved_at"])
+        Path("security/pip_audit_exceptions.json"),
+        dt.datetime(2027, 1, 2, tzinfo=dt.timezone.utc),
     )

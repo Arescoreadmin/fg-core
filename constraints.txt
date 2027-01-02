@@ -17,9 +17,9 @@ mako==1.4.3
 # certifi: multiple root-cert CVEs. Patched in 2026.10.23.
 certifi>=2026.10.23
 
-# pillow: multiple image-processing CVEs. Patched in 13.0.0 (reportlab>=4.0.0
-# has no upper bound on pillow, so the major bump is safe).
-pillow>=13.0.0
+# pillow: GHSA-rr9w-vmjp-9cg9 fixed in 13.1.0 (EXC-DEP-005 retired 2027-01-02).
+# reportlab>=4.0.0 has no upper bound on pillow; the minor bump is safe.
+pillow>=13.1.0
 
 # urllib3: PYSEC-2026-4175/4176/4177. Patched in 2.8.0. Pulled in via
 # requests and sentry-sdk, both direct production deps.
