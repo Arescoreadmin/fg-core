@@ -70,6 +70,14 @@ authority_file: "docs/plans/customer_one_verified_governance_roadmap_20260910.md
 # a dedicated IAM Identity Center user with founder-approved sessions, behind founder-completed
 # guardrails and budgets held in the management account. Never acceptance evidence, never
 # production. C2.3C rules for the c23c-test accounts unchanged. Not a new directive.
+# FG-AC03-REFERENCE-DISCLOSURE-AUTHORITY-001 (2027-01-02, founder authorization required, effective
+# on founder-approved merge): minimum additive schema extension to FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001
+# for T-02 reference-grant enforcement. Authorizes one durable reference-grant relation, migration
+# 0222 with RLS, bounded grant lifecycle (issuance/expiration/revocation), and integration with
+# existing identity, membership, evidence, asset and delivery authorities; canonical authority:
+# services/field_assessment/customer_disclosure.py. No separate service, competing permission
+# authority, UI expansion, production activation, I-3 acceptance, or production release authorization.
+# Sequenced after FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001. Authorization not effective until merge.
 customer_one_program: "customer_one/customer_one_program.yaml"
 customer_one_gap_register: "customer_one/customer_one_gap_register.json"
 phase: "Identity Platform Completion → First Paying Client"
@@ -279,7 +287,7 @@ next_sequence:
       constitute effective implementation authorization; authorization becomes
       effective only on founder-approved merge of this entry.
     does_not_satisfy: "FG-DEL-PORTAL-PDF-001 gate 5 (requires completed implementation + independent validation, not this authorization PR)"
-    does_not_grant: "I-3 acceptance, production release authorization"
+    does_not_grant: "I-3 acceptance, production release authorization, reference-grant schema authorization (sequenced to FG-AC03-REFERENCE-DISCLOSURE-AUTHORITY-001)"
     acceptance_contract:
       - "T-01: source_attribution, compiled_by, evidence_envelope_id, evidence_ref_ids, asset_id — no value crosses tenant or engagement boundary"
       - "T-02: evidence_envelope_id, evidence_ref_ids, asset_id each require active recipient membership AND reference-scoped grant; fail-closed, no enumeration"
@@ -306,6 +314,87 @@ next_sequence:
     independent_acceptance_requirement: >
       Required before merge eligibility. A party other than the implementing engineer
       must execute T-01 through T-13 and produce a signed acceptance record.
+      Author-only evaluation of any dimension is not acceptable (Engineering Doctrine §2, §9).
+
+  - id: "FG-AC03-REFERENCE-DISCLOSURE-AUTHORITY-001"
+    title: "AC-03 reference-disclosure grant authority: durable reference-grant relation, migration 0222 with RLS, bounded grant lifecycle"
+    work_class: "FOUNDER_AUTHORIZED"
+    status: NEXT
+    priority: "P0 (Customer One NO_GO blocker, sequenced after FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001)"
+    program: "FG-CUSTOMER-ONE-001"
+    source_gaps: ["C1-GAP-0003"]
+    canonical_authority: "services/field_assessment/customer_disclosure.py"
+    sequenced_after: "FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001"
+    baseline: "main 771e15170103fb2341e119469dac424022ef58e0"
+    authorized_by: >
+      Founder authorization required. Effective only on founder-approved merge of this
+      authorization entry. Authorization not yet effective.
+    scope: >
+      Minimum additive schema extension to FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001 required
+      for T-01 through T-13 reference-level grant enforcement. Canonical authority:
+      services/field_assessment/customer_disclosure.py. Reuses existing identity, membership,
+      resource, engagement, release and delivery authorities. Explicitly permits:
+      (1) One additive durable reference-grant relation (schema only; no separate service, no
+      competing permission authority, no UI expansion).
+      (2) One numbered migration (0222) with applicable RLS protections on the reference-grant
+      table; tenant-scoped isolation required.
+      (3) Bounded grant issuance, expiration and revocation contracts; every grant carries a
+      mandatory expiration; revocation is permanent.
+      (4) Integration with existing evidence, asset and delivery authorities for
+      recipient authorization before signing and at every retrieval.
+      (5) Focused regression tests and PostgreSQL (PG16 and PG18) runtime tests for
+      grant lifecycle correctness under restricted role.
+      No migration beyond 0222. No competing permission authority. No separate service.
+      No UI expansion. No modification to existing governed field policy, approved
+      source_attribution allowlist, membership authority, or historical signed bytes.
+      Legitimate I-14 asset_id visibility preserved for authorized recipients.
+    does_not_grant: >
+      Production release authorization; I-3 acceptance; FG-DEL-PORTAL-PDF-001 gate 5;
+      any schema change beyond the one additive reference-grant relation; any modification
+      to existing membership, identity, resource, engagement, or release authority semantics;
+      any new disclosure path not covered by T-01 through T-13 and TG-01 through TG-09.
+    does_not_modify: >
+      Existing governed field policy (governed_field_policy.py); historical signed bytes;
+      approved source_attribution allowlist; membership authority; evidence, asset,
+      engagement or release authority semantics.
+    security_contract:
+      - "SC-01: Active membership AND exact-reference authorization required for every governed field access; either condition absent = deny"
+      - "SC-02: Tenant and engagement scope enforced at every grant check; cross-tenant and cross-engagement references denied without data leak"
+      - "SC-03: Grant issuance requires explicitly authorized issuer; no self-granting or unauthorized delegation permitted"
+      - "SC-04: Every grant carries a mandatory expiration; auditable revocation semantics required; no grace window after expiration"
+      - "SC-05: Grant identity is immutable after issuance; revoked grants cannot be reactivated"
+      - "SC-06: Default-deny on missing, expired, or unavailable authority; fail-closed under outage or authority unavailability"
+      - "SC-07: Database-enforced scope integrity via RLS on the reference-grant table; tenant isolation enforced at DB layer"
+      - "SC-08: Explicit concurrency and revocation semantics: concurrent revoke+access resolved deterministically in favor of deny"
+      - "SC-09: Recipient authorization checked before signing and at every retrieval; not cached across requests"
+      - "SC-10: Approved audience binding for shared signed artifacts; recipient scope verified before artifact delivery; no cross-recipient bleed"
+      - "SC-11: Historical artifact immutability preserved; eligibility enforcement for customer delivery unchanged"
+      - "SC-12: Disclosure permission separated from raw evidence retrieval; reference-grant covers customer-facing projection only"
+      - "SC-13: No automatic retrospective grants; existing memberships do not inherit reference grants without explicit authorized issuance"
+    acceptance_contract:
+      - "T-01 through T-13: all existing AC-03 acceptance requirements retained unchanged"
+      - "TG-01: grant issuance requires authorized issuer; self-grant denied; unauthorized delegation denied; verified by test"
+      - "TG-02: expired grant denied at check time; no grace window; expiration enforced in DB and application layer; verified by test"
+      - "TG-03: revoked grant denied immediately; concurrent revoke+access resolved as deny; verified by test"
+      - "TG-04: revocation is permanent; revoked grant identity cannot be reused or reactivated; verified by test"
+      - "TG-05: concurrency: two concurrent grant-check paths for the same reference return consistent deny/allow; verified by test"
+      - "TG-06: database isolation — RLS on reference-grant table enforces tenant scope; cross-tenant grant check returns deny; verified on PG16 and PG18"
+      - "TG-07: shared signed artifact audience — signed body delivered to recipient A under their grant is not accessible to recipient B without an independent valid grant"
+      - "TG-08 (negative): grant present but membership revoked — access denied; membership check takes precedence over grant"
+      - "TG-09: all grant lifecycle tests pass on PG16 and PG18 under restricted role"
+    doctrine_dimensions_required:
+      - "Security and tenant isolation: fail-closed on grant checks; RLS on reference-grant table; no cross-tenant path"
+      - "Quality and independent verification: non-author execution of T-01..T-13 + TG-01..TG-09; ≥9.7/10; no self-award"
+      - "Scalability and resilience: grant check adds no unbounded query; fail-closed under outage or authority unavailability"
+      - "Future extensibility: reference-grant relation is the canonical extension point for disclosure scoping; no hardcoded recipients"
+      - "Automation and operational efficiency: regression guard enforces grant lifecycle invariants without manual review"
+      - "Commercial value: reference-grant correctness satisfies T-02 — a Customer One production prerequisite"
+      - "Competitive differentiation: NOT_MEASURED — no external benchmark applicable"
+      - "Evidence and data governance: grant issuance/revocation/expiration logged; historical signed bytes unmodified"
+    independent_acceptance_requirement: >
+      Required before merge eligibility. A party other than the implementing engineer
+      must execute T-01 through T-13 and TG-01 through TG-09 and produce a signed
+      acceptance record at ≥9.7/10 across all eight Engineering Doctrine §9 dimensions.
       Author-only evaluation of any dimension is not acceptable (Engineering Doctrine §2, §9).
 
   - id: "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
