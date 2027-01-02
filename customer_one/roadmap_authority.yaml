@@ -281,8 +281,9 @@ next_sequence:
       EXC-DEP-005 retirement (FG-DEL-PORTAL-PDF-001 gate 1), I-3/I-3.1 acceptance
       (gate 3) and this AC-03 implementation (gate 5) are entry gates for
       FG-DEL-PORTAL-PDF-001 implementation authorization — they are not established
-      prerequisites for DEL-001 itself. EXC-DEP-005 remains BLOCKED_UPSTREAM; no
-      upstream release date is committed here. An AUTHORIZED result from
+      prerequisites for DEL-001 itself. EXC-DEP-005 retirement candidate
+      fix/dep-pillow-exc-dep-005-retirement (1cc24ef61) pending founder-approved merge;
+      effective upon merge only. An AUTHORIZED result from
       check_customer_one_roadmap.py against an unmerged working tree does not
       constitute effective implementation authorization; authorization becomes
       effective only on founder-approved merge of this entry.

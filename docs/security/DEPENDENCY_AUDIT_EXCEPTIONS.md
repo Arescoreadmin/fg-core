@@ -143,4 +143,4 @@ An audit that cannot run (registry unreachable, malformed output, timeout) is
   flag(s) in `Makefile` in the same commit.
 - **Review:** any dependency PR must check whether active exceptions can be closed.
 
-_Last updated: 2026-11-17_
+_Last updated: 2027-01-02 — EXC-DEP-005 retired; Pillow 13.1.0 fixes GHSA-rr9w-vmjp-9cg9._
