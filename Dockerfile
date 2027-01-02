@@ -19,8 +19,8 @@ RUN apt-get update && \
 
 # Install Python deps
 # Adjust if you’re using poetry/uv; this assumes requirements.txt in repo root.
-COPY requirements-shared.txt requirements.txt ./
-RUN pip install --prefix=/install -r requirements.txt
+COPY requirements-shared.txt requirements.txt constraints.txt ./
+RUN pip install -c constraints.txt --prefix=/install -r requirements.txt
 
 # Filter source in an intermediate stage: deleting after a runtime COPY would
 # leave migrator bytes in the final image's lower layers. API/identity-worker

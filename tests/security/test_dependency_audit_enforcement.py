@@ -55,7 +55,7 @@ _INSTALLED_VERSION_FLOORS: list[tuple[str, str]] = [
     ("starlette", "1.3.1"),
     ("python-multipart", "0.0.31"),
     ("certifi", "2026.10.23"),
-    ("pillow", "13.0.0"),
+    ("pillow", "13.1.0"),
     ("urllib3", "2.8.0"),
     ("dnspython", "2.9.0"),
     ("pypdf", "6.21.2"),
@@ -165,7 +165,7 @@ def test_enforcement_03_makefile_exceptions_match_active_doc() -> None:
         ("starlette", "1.3.1", "requirements-shared.txt"),
         ("python-multipart", "0.0.31", "requirements.txt"),
         ("certifi", "2026.10.23", "constraints.txt"),
-        ("pillow", "13.0.0", "constraints.txt"),
+        ("pillow", "13.1.0", "constraints.txt"),
         ("urllib3", "2.8.0", "constraints.txt"),
     ],
 )
@@ -341,3 +341,31 @@ def test_enforcement_10_active_exceptions_match_register() -> None:
         assert rec["expires_at"] in block
         for adv in rec["advisory_ids"]:
             assert adv in block, adv
+
+
+# ===========================================================================
+# Test 11 — Dockerfile pip install passes -c constraints.txt
+# ===========================================================================
+
+
+def test_enforcement_11_dockerfile_uses_constraints_for_pip_install() -> None:
+    """The root Dockerfile must pass -c constraints.txt to pip install.
+
+    Without this, image builds resolve transitive deps (e.g. pillow via
+    reportlab) independently of the canonical version floors in constraints.txt,
+    allowing a future build to install a version below the patched minimum.
+    """
+    dockerfile = REPO / "Dockerfile"
+    text = dockerfile.read_text(encoding="utf-8")
+    pip_lines = [
+        line.strip()
+        for line in text.splitlines()
+        if "pip install" in line and "requirements.txt" in line
+    ]
+    assert pip_lines, "No pip install -r requirements.txt line found in Dockerfile"
+    for line in pip_lines:
+        assert "-c constraints.txt" in line, (
+            f"Dockerfile pip install line missing '-c constraints.txt': {line!r}; "
+            "transitive deps (e.g. pillow via reportlab) must be floored by the "
+            "canonical constraint file"
+        )

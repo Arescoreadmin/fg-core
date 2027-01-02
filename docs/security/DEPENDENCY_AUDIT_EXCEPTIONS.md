@@ -10,24 +10,20 @@ removal condition, review cadence, owner, and date accepted.
 
 ## Active Exceptions
 
-### EXC-DEP-005 (active; expires 2027-01-05T03:06:23Z)
-
-| Field | Value |
-|---|---|
-| **Advisory ID** | CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9 (medium, published 2026-12-22) |
-| **Package** | pillow==13.0.0 (transitive: `reportlab` → `pillow>=9.0.0`; `requirements.txt` only) |
-| **Reason** | No patched release exists (all versions ≤ 13.0.0 affected; 13.0.0 is the latest on PyPI). The flaw is an integer-overflow crash in `PIL.ImageMath` integer divide/modulo (`INT32_MIN / -1`) on mode-`I` images, e.g. from a crafted TIFF. |
-| **Reachability evidence** | No FrostGate code and no installed dependency calls `PIL.ImageMath` (`lambda_eval`/`unsafe_eval`); Pillow's own modules do not invoke it internally. `reportlab` and `pypdf` use Pillow only for image decode/encode. Pillow is imported directly only in two tests. Not reachable from API, workers, report rendering or artifact ingestion. |
-| **Prior certification** | Repository-wide pip-audit gate failure observed on PR #1016 (fg-required, 2026-12-22). |
-| **Controls** | Exception enforced only by `tools/ci/pip_audit_gate.py` from `security/pip_audit_exceptions.json`: exact package + version + advisory id/alias + requirement file + unexpired window; max validity 14 days; no auto-renew; expired/malformed/mismatched records fail closed; the finding is still printed and written to the audit report. No `--ignore-vuln` flag. |
-| **Removal condition** | Retire immediately when a compatible Pillow release fixes the advisory; reassess immediately if any code path starts calling `PIL.ImageMath`. |
-| **Review cadence** | Daily upstream fix check. |
-| **Owner** | Jason Cosat |
-| **Date accepted** | 2026-12-22T03:06:23Z (founder authorization, "FROSTGATE CORE — PILLOW DEPENDENCY SECURITY REPAIR") |
+_No active exceptions._
 
 ---
 
 ## Closed Exceptions
+
+### EXC-DEP-005 (closed 2027-01-02)
+
+| Field | Value |
+|---|---|
+| **Advisory ID** | CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9 |
+| **Package** | pillow==13.0.0 |
+| **Closed date** | 2027-01-02 |
+| **Resolution** | Pillow 13.1.0 published 2027-01-02; pip-audit 0 findings on 13.1.0 (`"vulns": []`). `constraints.txt` floor raised from `>=13.0.0` to `>=13.1.0`. Exception removed from `security/pip_audit_exceptions.json`. Reachability was confirmed unchanged: no FrostGate code calls `PIL.ImageMath`. See FG-EXC-DEP-005 in `docs/ai/PR_FIX_LOG.md`. |
 
 ### EXC-DEP-001 (closed 2026-10-28)
 
@@ -147,4 +143,4 @@ An audit that cannot run (registry unreachable, malformed output, timeout) is
   flag(s) in `Makefile` in the same commit.
 - **Review:** any dependency PR must check whether active exceptions can be closed.
 
-_Last updated: 2026-11-17_
+_Last updated: 2027-01-02 — EXC-DEP-005 retired; Pillow 13.1.0 fixes GHSA-rr9w-vmjp-9cg9._

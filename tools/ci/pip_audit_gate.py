@@ -3,7 +3,7 @@
 
 Runs pip-audit for the given requirement files and fails on every finding
 unless an exception in security/pip_audit_exceptions.json matches it
-EXACTLY: package (case-insensitive), installed version, advisory id or
+EXACTLY: package (case-insensitive), resolved version, advisory id or
 alias, one of the scanned requirement files, and an unexpired window.
 Expired, malformed, auto-renewing, over-long (>14 days) or unused-but-
 mismatched records never suppress anything. Every finding, excepted or
@@ -19,9 +19,11 @@ import datetime as dt
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 MAX_VALIDITY = dt.timedelta(days=14)
+CONSTRAINTS = Path(__file__).resolve().parents[2] / "constraints.txt"
 REQUIRED = (
     "exception_id",
     "package",
@@ -89,10 +91,31 @@ def load_exceptions(path: Path, now: dt.datetime) -> list[dict]:
 
 
 def run_pip_audit(req_files: list[str], runner=subprocess.run) -> dict:
-    cmd = [sys.executable, "-m", "pip_audit", "-f", "json"]
-    for r in req_files:
-        cmd += ["-r", r]
-    proc = runner(cmd, capture_output=True, text=True)
+    # -r audits an independently resolved environment, not the installed venv.
+    # pip-audit forwards requirements-file constraint directives to pip; it has
+    # no -c CLI flag. Keep original req_files for exception scope/report identity.
+    try:
+        CONSTRAINTS.read_text()
+        with tempfile.TemporaryDirectory(prefix="fg-pip-audit-") as directory:
+            requirements = Path(directory) / "requirements.txt"
+            paths = [CONSTRAINTS, *(Path(r).resolve() for r in req_files)]
+            if any("\n" in str(p) or "\r" in str(p) for p in paths):
+                raise GateError("requirements paths must not contain newlines")
+            requirements.write_text(
+                f'-c "{CONSTRAINTS}"\n' + "".join(f'-r "{p}"\n' for p in paths[1:])
+            )
+            cmd = [
+                sys.executable,
+                "-m",
+                "pip_audit",
+                "-f",
+                "json",
+                "-r",
+                str(requirements),
+            ]
+            proc = runner(cmd, capture_output=True, text=True)
+    except OSError as exc:
+        raise GateError(f"audit requirements unavailable: {exc}") from exc
     # pip-audit exits 1 when vulnerabilities are found; any other non-zero is a scanner error.
     if proc.returncode not in (0, 1):
         raise GateError(

@@ -1,4 +1,9 @@
-"""Adversarial tests for the policy-controlled pip-audit gate (EXC-DEP-005)."""
+"""Adversarial tests for the policy-controlled pip-audit gate.
+
+EXC-DEP-005 (pillow 13.0.0 / GHSA-rr9w-vmjp-9cg9) retired 2027-01-02.
+Exception fixture and adversarial tests are retained to prevent re-introduction;
+the committed register is now empty and gate must pass for pillow>=13.1.0.
+"""
 
 from __future__ import annotations
 
@@ -208,15 +213,31 @@ def test_clean_scan_passes(tmp_path):
 
 def test_committed_register_is_valid_and_scoped():
     doc = json.loads(Path("security/pip_audit_exceptions.json").read_text())
-    assert len(doc["exceptions"]) == 1
-    rec = doc["exceptions"][0]
-    assert (
-        rec["package"] == "pillow"
-        and rec["version"] == "13.0.0"
-        and rec["auto_renew"] is False
+    # EXC-DEP-005 retired 2027-01-02: Pillow 13.1.0 fixes GHSA-rr9w-vmjp-9cg9.
+    assert doc["exceptions"] == [], (
+        "EXC-DEP-005 retired; register must be empty until a new exception is filed"
     )
-    assert set(rec["advisory_ids"]) == {"CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"}
-    assert rec["requirement_files"] == ["requirements.txt"]
+    assert doc["schema"] == "fg-pip-audit-exceptions/v1"
+    # Empty register must still be parseable by the gate (returns []).
     gate.load_exceptions(
-        Path("security/pip_audit_exceptions.json"), gate._ts(rec["approved_at"])
+        Path("security/pip_audit_exceptions.json"),
+        dt.datetime(2027, 1, 2, tzinfo=dt.timezone.utc),
     )
+
+
+def test_pillow_13_1_0_clean_scan_passes_with_empty_register(tmp_path):
+    """Pillow 13.1.0 reports no vulns; empty register must not block it.
+
+    Regression: after EXC-DEP-005 retirement the exception register is empty.
+    A clean pip-audit result for pillow 13.1.0 must exit 0 with no blocking
+    or excepted findings. This is a policy-unit fixture, not live advisory
+    evidence or a dependency-resolution constraint test.
+    """
+    rc, report = _main(
+        tmp_path,
+        _register(tmp_path),  # empty register
+        [{"name": "pillow", "version": "13.1.0", "vulns": []}],
+    )
+    assert rc == 0
+    data = json.loads(report.read_text())
+    assert data["blocking"] == [] and data["excepted"] == []
