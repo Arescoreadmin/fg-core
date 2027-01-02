@@ -398,7 +398,7 @@ next_sequence:
       - "TG-15 (negative): disclosure grant present — raw evidence retrieval still denied; reference-grant does not independently authorize evidence artifact access"
     doctrine_dimensions_required:
       - "Security and tenant isolation: fail-closed on grant checks; RLS on reference-grant table; no cross-tenant path"
-      - "Quality and independent verification: non-author execution of T-01..T-13 + TG-01..TG-09; ≥9.7/10; no self-award"
+      - "Quality and independent verification: non-author execution of T-01..T-13 + TG-01..TG-15; ≥9.7/10; no self-award"
       - "Scalability and resilience: grant check adds no unbounded query; fail-closed under outage or authority unavailability"
       - "Future extensibility: reference-grant relation is the canonical extension point for disclosure scoping; no hardcoded recipients"
       - "Automation and operational efficiency: regression guard enforces grant lifecycle invariants without manual review"
@@ -407,7 +407,7 @@ next_sequence:
       - "Evidence and data governance: grant issuance/revocation/expiration logged; historical signed bytes unmodified"
     independent_acceptance_requirement: >
       Required before merge eligibility. A party other than the implementing engineer
-      must execute T-01 through T-13 and TG-01 through TG-09 and produce a signed
+      must execute T-01 through T-13 and TG-01 through TG-15 and produce a signed
       acceptance record at ≥9.7/10 across all eight Engineering Doctrine §9 dimensions.
       Author-only evaluation of any dimension is not acceptable (Engineering Doctrine §2, §9).
 
