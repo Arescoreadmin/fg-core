@@ -1,3 +1,17 @@
+## 2027-01-02 — EXC-DEP-005 constrained audit resolution — PR #1033
+
+**Reviewer:** Codex (implementer review; independent/human approval pending) | **Classification:** SOC-HIGH-002 (security gate input change: `tools/ci/pip_audit_gate.py`).
+
+**Scope:** The gate's independent requirements resolution now receives a temporary requirements file containing the canonical repository `constraints.txt` via a supported `-c` file directive, plus absolute `-r` directives for all original audit profiles. Docker dependency installation also copies and applies canonical constraints. There is no pip-audit `-c` CLI flag, and the installed application environment is not substituted for requirements-resolution coverage.
+
+**Threat review:** Missing/unreadable constraints, resolver/scanner errors and malformed reports fail closed. Every finding still reaches the original exact package/version/advisory/file/time exception evaluator and JSON report. The committed exception register remains empty: no exception renewal, `--ignore-vuln`, audit bypass, fallback or advisory suppression. Synthetic resolver tests capture the exact generated gate input; vulnerable-version control succeeds unconstrained and fails under the canonical floor. The offline fixture omits only disposable tool-upgrade bootstrap, not resolution; production audit behavior is unchanged except for tightened constraints.
+
+**Evidence and boundaries:** 51 focused tests and lint/format checks previously passed on the corrective implementation. Historical 65/65 PDF results remain author-reported with their original commit/tree and Pillow version. Both local live audit profiles remain NOT_VERIFIED (scanner 1/gate 2 during isolated tool bootstrap). CI must pass both live audits, all mandatory checks and approval before merge. Customer One NO_GO; production NOT_VERIFIED. No schema, migration, application authorization, tenant/RLS, API contract, CI workflow or production configuration changes.
+
+**CI reconciliation:** The first PR run stopped on stale offline-simulation evidence and this missing SOC update; PG proof jobs skipped downstream of Guard. Refresh only the existing synthetic evidence through its canonical runner; do not weaken freshness, SOC synchronization or aggregate PG/CI gates.
+
+---
+
 ## 2026-11-10 — L14-PORTAL-TRUTH-001 customer grant isolation and report authority — `fix/l14-portal-truth-001`
 
 **Reviewer:** Codex (pending human SOC review) | **Classification:** SOC-HIGH-002 (portal authorization boundary and generated route inventory).
