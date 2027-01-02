@@ -296,6 +296,7 @@ def test_merged_next_items_are_reconciled_without_claiming_acceptance() -> None:
         "CUSTOMER-ZERO-RUN3-HUMAN-COST-REVIEW-001",
         "L14",
         "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
+        "FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001",
         "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
     ]
     completed = {e["id"]: e for e in authority["completed"]}
@@ -309,6 +310,26 @@ def test_merged_next_items_are_reconciled_without_claiming_acceptance() -> None:
         assert entry["independent_acceptance"] == "NOT_EVIDENCED"
         assert entry["production_acceptance"] == "NOT_EVIDENCED"
         assert "authorized_by" in entry and "scope" in entry  # history kept
+
+
+def test_ac03_corrective_authorization_is_bounded() -> None:
+    _, _, authority = _load()
+    entry = next(
+        e
+        for e in authority["next_sequence"]
+        if e["id"] == "FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001"
+    )
+    assert entry["status"] == "NEXT"
+    assert entry["source_gaps"] == ["C1-GAP-0003"]
+    assert entry["priority"].startswith("P0")
+    assert "Effective only on" in entry["authorized_by"]
+    assert "No migration" in entry["scope"]
+    assert "production release authorization" in entry["does_not_grant"]
+    assert [c.split(":")[0].split(" ")[0] for c in entry["acceptance_contract"]] == [
+        f"T-{n:02d}" for n in range(1, 14)
+    ]
+    completed_ids = {e["id"] for e in authority["completed"]}
+    assert entry["id"] not in completed_ids
 
 
 def test_first_engineering_authorization_is_bounded() -> None:
