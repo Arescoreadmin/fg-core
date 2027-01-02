@@ -238,6 +238,75 @@ next_sequence:
       (FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001, F1/F2) not yet authorized or
       implemented; required before Customer One production acceptance.
 
+  - id: "FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001"
+    title: "AC-03 F1/F2 customer-facing disclosure boundary corrections (five governed fields)"
+    work_class: "FOUNDER_AUTHORIZED"
+    status: NEXT
+    priority: "P0 (Customer One NO_GO blocker)"
+    program: "FG-CUSTOMER-ONE-001"
+    source_gaps: ["C1-GAP-0003"]
+    baseline: "main 183dac946af3ed303653c0c793bd8cf2b747cb92"
+    authorized_by: >
+      Founder (FG-FOUNDER-CONSOLIDATED-GOVERNANCE-DIRECTION-001/20261231T000000Z,
+      sha256 d8f18ab2464c7dffada8ae7d86a489f0e45c089fe841674ed221c6a4ca12e700).
+      Effective only on founder-approved merge of this authorization entry.
+      Policy adopted 2026-12-31; authorization not effective until merge.
+    historical_acceptance: >
+      PR #993 (f5881ee7c) records AC-03 resolution within its accepted scope
+      (evidence_ref_ids, evidence_envelope_id, source_attribution classified as opaque
+      engagement references; asset_id as CROSS_REFERENCE). That acceptance is preserved
+      and not retroactively rewritten. This entry addresses subsequently inherited
+      signed-body disclosure conditions and the newly adopted disclosure-hardening policy.
+    scope: >
+      Five governed fields: source_attribution, compiled_by, evidence_envelope_id,
+      evidence_ref_ids, asset_id. F1: source_attribution replaced from exact approved
+      allowlist before signing; unknown/malformed values use canonical fallback; internal
+      canonical value preserved. F2: compiled_by confirmed/suppressed in signed body.
+      evidence_envelope_id / evidence_ref_ids: recipient membership AND reference-level
+      authorization enforced in code, fail-closed. asset_id: engagement-scope validation
+      and recipient authorization required. Historical signed bytes immutable;
+      noncompliant historical artifacts withheld from customer delivery pending governed
+      regeneration. No migration. No schema change. No contract change. No CI change.
+      No security gate change. Governance serializer path already clean.
+    dependency_clarification: >
+      EXC-DEP-005 retirement (FG-DEL-PORTAL-PDF-001 gate 1), I-3/I-3.1 acceptance
+      (gate 3) and this AC-03 implementation (gate 5) are entry gates for
+      FG-DEL-PORTAL-PDF-001 implementation authorization — they are not established
+      prerequisites for DEL-001 itself. EXC-DEP-005 remains BLOCKED_UPSTREAM; no
+      upstream release date is committed here. An AUTHORIZED result from
+      check_customer_one_roadmap.py against an unmerged working tree does not
+      constitute effective implementation authorization; authorization becomes
+      effective only on founder-approved merge of this entry.
+    does_not_satisfy: "FG-DEL-PORTAL-PDF-001 gate 5 (requires completed implementation + independent validation, not this authorization PR)"
+    does_not_grant: "I-3 acceptance, production release authorization"
+    acceptance_contract:
+      - "T-01: source_attribution, compiled_by, evidence_envelope_id, evidence_ref_ids, asset_id — no value crosses tenant or engagement boundary"
+      - "T-02: evidence_envelope_id, evidence_ref_ids, asset_id each require active recipient membership AND reference-scoped grant; fail-closed, no enumeration"
+      - "T-03: unrecognized source_attribution values return canonical policy-approved fallback; raw internal tokens never appear in any signed customer-facing field"
+      - "T-04: disclosure controls applied before signing; projection verified against signed body for all five fields"
+      - "T-05: internal canonical source_attribution preserved in non-customer paths; verified by round-trip"
+      - "T-06: zero bytes of previously signed bodies modified; SHA-256 round-trip against archived envelopes passes"
+      - "T-07: all disclosure tests pass on PG16 and PG18 under restricted role"
+      - "T-08: same disclosure rules apply across all customer-facing serializers; no divergence"
+      - "T-09 (negative): unauthorized reference despite valid membership — denied, no data leak, no enumeration"
+      - "T-10 (negative): cross-tenant and cross-engagement reference — denied without data leak"
+      - "T-11 (negative): unauthorized asset_id — fail-closed 403"
+      - "T-12 (negative): historical noncompliant artifact delivery — withheld; verified by test"
+      - "T-13 (negative): unknown source_attribution — canonical fallback returned; no raw token in response"
+    doctrine_dimensions_required:
+      - "Security and tenant isolation: fail-closed on all five fields; no cross-tenant path"
+      - "Quality and independent verification: non-author execution of full contract; ≥9.7/10; no self-award"
+      - "Scalability and resilience: disclosure path adds no unbounded query; fail-closed under outage"
+      - "Future extensibility: allowlist registry is the canonical extension point; no hardcoded tokens"
+      - "Automation and operational efficiency: regression guard test_customer_disclosure_boundary.py:774 enforces invariant without manual review"
+      - "Commercial value: customer disclosure correctness is a Customer One production prerequisite"
+      - "Competitive differentiation: NOT_MEASURED — no external benchmark applicable"
+      - "Evidence and data governance: historical signed bytes preserved; withheld artifacts logged; internal provenance retained"
+    independent_acceptance_requirement: >
+      Required before merge eligibility. A party other than the implementing engineer
+      must execute T-01 through T-13 and produce a signed acceptance record.
+      Author-only evaluation of any dimension is not acceptable (Engineering Doctrine §2, §9).
+
   - id: "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001"
     title: "Customer One production acceptance operations (phase C1-01): deployment containment, production schema reconciliation, release authority Stage C, runtime credential separation, availability monitoring and current restore proof"
     work_class: "FOUNDER_AUTHORIZED"
