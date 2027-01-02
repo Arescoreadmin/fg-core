@@ -297,6 +297,7 @@ def test_merged_next_items_are_reconciled_without_claiming_acceptance() -> None:
         "L14",
         "FG-C1-PORTAL-GOVERNED-DELIVERY-001",
         "FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001",
+        "FG-AC03-REFERENCE-DISCLOSURE-AUTHORITY-001",
         "FG-C1-PRODUCTION-ACCEPTANCE-OPERATIONS-001",
     ]
     completed = {e["id"]: e for e in authority["completed"]}
@@ -715,7 +716,7 @@ def test_production_operations_authority_structure_is_pinned() -> None:
     ]
     assert (
         _digest("\n".join(header))
-        == "f20ddc2a42d95d87e94e8d993a35140addfb68c28d092827bf68dfeab20bc6c2"
+        == "150bf7fae545f582e85b66cd27c66aa1b6c2e485df09f626c0a9aa93bd1ef5b6"
     ), f"roadmap_authority.yaml comment lines changed ({len(header)}); {_REPIN}"
     assert sorted(authority) == [
         "active_objective",
