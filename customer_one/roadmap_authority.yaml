@@ -235,8 +235,9 @@ next_sequence:
       but the governance direction record itself states i3_acceptance_not_granted=true.
       C1-GAP-0003 remains OPEN: closure requires an explicit founder grant and a
       separate roadmap amendment. AC-03 corrective implementation
-      (FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001, F1/F2) not yet authorized or
-      implemented; required before Customer One production acceptance.
+      (FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001, F1/F2) authorized pending founder
+      merge of FG-C1-AC03-CORRECTIVE-AUTHORIZATION-001; implementation not yet
+      complete; required before Customer One production acceptance.
 
   - id: "FG-C1-AC03-CORRECTIVE-IMPLEMENTATION-001"
     title: "AC-03 F1/F2 customer-facing disclosure boundary corrections (five governed fields)"
@@ -265,8 +266,8 @@ next_sequence:
       evidence_envelope_id / evidence_ref_ids: recipient membership AND reference-level
       authorization enforced in code, fail-closed. asset_id: engagement-scope validation
       and recipient authorization required. Historical signed bytes immutable;
-      noncompliant historical artifacts withheld from customer delivery pending governed
-      regeneration. No migration. No schema change. No contract change. No CI change.
+      noncompliant or unverifiable historical artifacts withheld from customer delivery
+      pending governed regeneration. No migration. No schema change. No contract change. No CI change.
       No security gate change. Governance serializer path already clean.
     dependency_clarification: >
       EXC-DEP-005 retirement (FG-DEL-PORTAL-PDF-001 gate 1), I-3/I-3.1 acceptance
@@ -283,7 +284,7 @@ next_sequence:
       - "T-01: source_attribution, compiled_by, evidence_envelope_id, evidence_ref_ids, asset_id — no value crosses tenant or engagement boundary"
       - "T-02: evidence_envelope_id, evidence_ref_ids, asset_id each require active recipient membership AND reference-scoped grant; fail-closed, no enumeration"
       - "T-03: unrecognized source_attribution values return canonical policy-approved fallback; raw internal tokens never appear in any signed customer-facing field"
-      - "T-04: disclosure controls applied before signing; projection verified against signed body for all five fields"
+      - "T-04: disclosure controls applied before signing; projection verified against signed body for all five fields; prohibited compiled_by identity must not appear in any customer-facing signed body or projection"
       - "T-05: internal canonical source_attribution preserved in non-customer paths; verified by round-trip"
       - "T-06: zero bytes of previously signed bodies modified; SHA-256 round-trip against archived envelopes passes"
       - "T-07: all disclosure tests pass on PG16 and PG18 under restricted role"
@@ -291,7 +292,7 @@ next_sequence:
       - "T-09 (negative): unauthorized reference despite valid membership — denied, no data leak, no enumeration"
       - "T-10 (negative): cross-tenant and cross-engagement reference — denied without data leak"
       - "T-11 (negative): unauthorized asset_id — fail-closed 403"
-      - "T-12 (negative): historical noncompliant artifact delivery — withheld; verified by test"
+      - "T-12 (negative): historical noncompliant or unverifiable artifact delivery — withheld from customer delivery; verified by test"
       - "T-13 (negative): unknown source_attribution — canonical fallback returned; no raw token in response"
     doctrine_dimensions_required:
       - "Security and tenant isolation: fail-closed on all five fields; no cross-tenant path"
